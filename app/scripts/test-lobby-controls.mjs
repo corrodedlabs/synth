@@ -186,6 +186,20 @@ const sharedUrl = await host.evaluate(async () => {
   return shared?.url ?? null;
 });
 check("share sheet receives the invite link", sharedUrl === inviteUrl);
+// the WhatsApp button opens a chat with the invite message, link included — window.open stubbed
+const whatsApp = await host.evaluate(async () => {
+  let opened = null;
+  window.open = (url) => {
+    opened = url;
+    return null;
+  };
+  document.getElementById("share-whatsapp").click();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  return opened;
+});
+check("WhatsApp invite opens wa.me with the invite link",
+  typeof whatsApp === "string" && whatsApp.startsWith("https://wa.me/?text=") &&
+  decodeURIComponent(whatsApp.split("text=")[1]).includes(inviteUrl));
 const invited = await browser.newPage({ viewport: { width: 1280, height: 800 } });
 invited.on("pageerror", (error) => errors.push(`[invited] ${error}`));
 await invited.goto(inviteUrl);

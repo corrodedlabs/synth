@@ -151,6 +151,7 @@ export class UiOverlay {
   private speedButton = element("speed-button") as HTMLButtonElement;
   private joinLinkButton = element("join-link") as HTMLButtonElement;
   private shareInviteButton = element("share-invite") as HTMLButtonElement;
+  private shareWhatsAppButton = element("share-whatsapp") as HTMLButtonElement;
   private emoteButton = element("emote-button") as HTMLButtonElement;
   private emoteStrip = element("emote-strip");
   private emoteBubbles = new Map<number, HTMLElement>();
@@ -297,6 +298,12 @@ export class UiOverlay {
       this.setJoinTarget(null);
       this.hide(this.startScreen);
       callbacks.onJoinLink(this.playerNameInput.value, target);
+    });
+
+    // WhatsApp is where tables of 28 get filled: a message with the invite link, ready to send.
+    this.shareWhatsAppButton.addEventListener("click", () => {
+      if (this.currentRoomName === null) return;
+      window.open(whatsAppInvite(this.currentRoomName), "_blank", "noopener");
     });
 
     this.shareInviteButton.addEventListener("click", () => {
@@ -1109,6 +1116,12 @@ function element(id: string): HTMLElement {
 
 export function trumpRevealCaption(revealer: string | null): string {
   return revealer === null ? "Trump revealed" : `${revealer} revealed trump`;
+}
+
+// A WhatsApp link that opens a chat with the invite message ready to send.
+export function whatsAppInvite(roomName: string): string {
+  const text = `Come play 28 with me! Join my table "${roomName}": ${inviteLink(roomName)}`;
+  return `https://wa.me/?text=${encodeURIComponent(text)}`;
 }
 
 // A shareable URL that drops a friend straight into this table. Dev-server

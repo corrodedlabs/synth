@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>How to play 28 (Twenty-Eight): card game rules</title>
+    <meta name="description" content="The rules of 28, the trick-taking card game for four players in two teams: card points, bidding from 16, the secret trump, the tricks and scoring. Then play it free online." />
+    <link rel="canonical" href="https://respawnfi.com/rules/" />
+    <link rel="icon" type="image/png" href="/icons/favicon-64.png" />
+    <meta property="og:type" content="article" />
+    <meta property="og:site_name" content="Twenty-Eight" />
+    <meta property="og:url" content="https://respawnfi.com/rules/" />
+    <meta property="og:title" content="How to play 28, the card game" />
+    <meta property="og:description" content="Card points, bidding, the secret trump, the tricks and scoring, in five minutes." />
+    <meta property="og:image" content="https://respawnfi.com/og.jpg" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&display=swap" rel="stylesheet" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "FAQPage",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "Why is the game called 28?",
+            "acceptedAnswer": { "@type": "Answer", "text": "Only jacks (3 points), nines (2), aces (1) and tens (1) carry points. That is 7 points a suit and 28 across the four suits." }
+          },
+          {
+            "@type": "Question",
+            "name": "How many players does 28 need?",
+            "acceptedAnswer": { "@type": "Answer", "text": "Four players in two teams of two, with partners sitting opposite each other. Online at respawnfi.com, bots fill any empty seats." }
+          },
+          {
+            "@type": "Question",
+            "name": "What is the lowest bid in 28?",
+            "acceptedAnswer": { "@type": "Answer", "text": "The first bid must be at least 16. Each later bid must be higher, up to 28." }
+          },
+          {
+            "@type": "Question",
+            "name": "Can I play 28 online with friends?",
+            "acceptedAnswer": { "@type": "Answer", "text": "Yes. At respawnfi.com, open a table and share its link, on WhatsApp or anywhere else. It is free and needs no signup. There is also an Android app on Google Play." }
+          }
+        ]
+      }
+    </script>
+    <style>
+      :root {
+        --paper: #f7f1e7; --paper-hi: #fdfaf3; --paper-lo: #efe5d8;
+        --ink: #241c18; --ink-soft: #3b2f2a; --muted: #6f625b; --line: #ddd0bd;
+        --red: #a33c2e; --red-dark: #7c2c21;
+      }
+      * { box-sizing: border-box; }
+      html { color-scheme: light; }
+      body {
+        margin: 0;
+        background: radial-gradient(ellipse 90% 50% at 50% 0%, var(--paper-hi), transparent 70%), var(--paper);
+        color: var(--ink);
+        font: 500 20px/1.6 "Cormorant Garamond", Georgia, serif;
+        font-variant-numeric: lining-nums;
+        -webkit-font-smoothing: antialiased;
+      }
+      main { max-width: 44rem; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
+      h1 { font-size: clamp(2.4rem, 7vw, 3.4rem); line-height: 1.05; margin: 0 0 0.75rem; font-weight: 600; }
+      h2 {
+        font-size: 1.75rem; line-height: 1.15; font-weight: 600;
+        margin: 2.75rem 0 0.75rem; padding-bottom: 0.5rem; border-bottom: 1px solid var(--line);
+      }
+      h3 { font-size: 1.3rem; margin: 1.5rem 0 0.25rem; font-weight: 600; }
+      p, li { color: var(--ink-soft); }
+      p { margin: 0 0 1rem; }
+      ul, ol { padding-left: 1.3rem; margin: 0 0 1rem; }
+      li { margin-bottom: 0.4rem; }
+      li::marker { font-variant-numeric: lining-nums; }
+      a { color: var(--ink); text-decoration-color: color-mix(in srgb, var(--red) 60%, transparent); text-underline-offset: 3px; }
+      a:hover { color: var(--red-dark); }
+      a:focus-visible { outline: 2px solid var(--red); outline-offset: 3px; border-radius: 3px; }
+      .lead { font-size: 1.25rem; }
+      .top { display: flex; justify-content: space-between; font-style: italic; color: var(--muted); font-size: 1.05rem; margin-bottom: 2rem; }
+      .top a { font-style: normal; text-decoration: none; }
+      .actions { display: flex; flex-wrap: wrap; gap: 0.75rem 1.5rem; align-items: center; margin: 1.5rem 0 0.5rem; }
+      .seal {
+        display: inline-block; padding: 0.45rem 1.2rem 0.55rem; border-radius: 7px;
+        background: var(--red); color: var(--paper-hi); font-weight: 600; text-decoration: none;
+        box-shadow: 0 2px 0 var(--red-dark); transform: rotate(-1.2deg);
+      }
+      .seal:hover { background: var(--red-dark); color: var(--paper-hi); }
+      table { width: 100%; border-collapse: collapse; margin: 0.5rem 0 1rem; }
+      th, td { text-align: left; padding: 0.45rem 0.75rem 0.45rem 0; border-bottom: 1px solid var(--line); }
+      th { font-weight: 600; }
+      td:last-child, th:last-child { text-align: right; padding-right: 0; }
+      .order { font-size: 1.3rem; letter-spacing: 0.04em; color: var(--ink); }
+      .note { font-style: italic; color: var(--muted); }
+      .example { background: var(--paper-lo); border-radius: 8px; padding: 0.9rem 1.1rem; margin: 1rem 0; }
+      .example p:last-child { margin: 0; }
+      footer { margin-top: 3rem; padding-top: 1.25rem; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; font-size: 1.05rem; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <nav class="top" aria-label="Site">
+        <a href="/">← Play 28</a>
+        <span>Rules</span>
+      </nav>
+
+      <h1>How to play 28</h1>
+      <p class="lead">
+        Twenty-Eight is a trick-taking card game for four players in two teams. Families and friends play it across
+        India and wherever Indians live. Here are the rules as the game at respawnfi.com plays them.
+      </p>
+      <div class="actions">
+        <a class="seal" href="/">Play 28 free online</a>
+        <a href="https://play.google.com/store/apps/details?id=com.respawnfi.twentyeight">Get the Android app</a>
+      </div>
+
+      <h2>Players and cards</h2>
+      <ul>
+        <li>Four players in two teams. Partners sit opposite each other.</li>
+        <li>32 cards: the jack, nine, ace, ten, king, queen, eight and seven of each suit.</li>
+        <li>Dealing and play go counter-clockwise, and the deal moves round the table after each hand.</li>
+      </ul>
+      <p>In every suit the cards rank, from highest to lowest:</p>
+      <p class="order">J · 9 · A · 10 · K · Q · 8 · 7</p>
+
+      <h2>Card points, and why it's called 28</h2>
+      <p>Only four ranks carry points:</p>
+      <table>
+        <thead><tr><th>Card</th><th>Points</th></tr></thead>
+        <tbody>
+          <tr><td>Jack</td><td>3</td></tr>
+          <tr><td>Nine</td><td>2</td></tr>
+          <tr><td>Ace</td><td>1</td></tr>
+          <tr><td>Ten</td><td>1</td></tr>
+          <tr><td>King, queen, eight, seven</td><td>0</td></tr>
+        </tbody>
+      </table>
+      <p>That is 7 points in each suit, and 28 across the four suits.</p>
+
+      <h2>The auction</h2>
+      <ol>
+        <li>Everyone gets four cards.</li>
+        <li>
+          Looking only at those four, players bid for the right to choose trump. A bid is the number of card points your
+          team promises to take in the hand.
+        </li>
+        <li>The player to the dealer's right bids first, and must bid at least <b>16</b>.</li>
+        <li>Going round, each player either bids higher or passes.</li>
+        <li>The auction ends when three players pass in a row, or someone bids 28.</li>
+      </ol>
+
+      <h2>The secret trump</h2>
+      <p>
+        The highest bidder chooses a trump suit and keeps it hidden. Then everyone gets four more cards, for eight
+        each.
+      </p>
+      <p>
+        Nobody else knows the trump yet, and until it is revealed it has no power: a trump card played before then is
+        just an ordinary card of its suit.
+      </p>
+
+      <h2>The tricks</h2>
+      <ul>
+        <li>The player to the dealer's right leads the first trick. The winner of each trick leads the next.</li>
+        <li>You must follow the suit that was led if you can.</li>
+        <li>
+          If you can't follow suit, you may play any card, or first ask for the trump to be revealed. If you ask, you
+          must then play a trump to that trick if you have one.
+        </li>
+        <li>Before the trump is revealed, the highest card of the suit led wins the trick.</li>
+        <li>After it is revealed, the highest trump in a trick wins it. A trick with no trumps goes to the highest card of the suit led.</li>
+        <li>Trumps played to a trick <i>before</i> it was revealed don't count as trumps.</li>
+      </ul>
+      <div class="example">
+        <h3>Example</h3>
+        <p>
+          Clubs are the hidden trump. South leads the 8 of hearts. East has no hearts and throws the ace of clubs
+          without asking. North has no hearts either, asks for the trump, and it turns out to be clubs, so North plays the
+          queen of clubs. West plays the ace of hearts.
+        </p>
+        <p>
+          North wins: the queen of clubs is a trump, but East's ace of clubs doesn't count as one, because it was
+          played before the trump was revealed.
+        </p>
+      </div>
+
+      <h2>Scoring</h2>
+      <p>
+        After all eight tricks, each team adds up the card points in the tricks it won. The bidding team <b>makes</b>
+        its bid if it took at least as many points as it bid. Otherwise it is <b>set</b>.
+      </p>
+      <p>Only the bidding team's match score moves:</p>
+      <table>
+        <thead><tr><th>Bid</th><th>Made</th><th>Set</th></tr></thead>
+        <tbody>
+          <tr><td>16 to 19</td><td>+1</td><td>−2</td></tr>
+          <tr><td>20 to 28</td><td>+2</td><td>−4</td></tr>
+        </tbody>
+      </table>
+      <p>
+        The first team to reach the target wins the match. Online you can pick a <b>Quick</b> match (first to 2) or a
+        <b>Classic</b> one (first to 6).
+      </p>
+
+      <h2>House rules</h2>
+      <p>
+        28 changes a little from table to table and region to region. Some tables add extra rules, such as a bonus for
+        holding the king and queen of trump, a second round of bidding after all eight cards are dealt, or playing a hand
+        alone against everyone. The online game sticks to the rules on this page.
+      </p>
+
+      <h2>Common questions</h2>
+      <h3>How many players do I need?</h3>
+      <p>Four. Online, bots fill any empty seats, so you can play alone, with one friend, or with three.</p>
+      <h3>How do I play with friends?</h3>
+      <p>
+        Open <a href="/">respawnfi.com</a>, choose <i>Play with friends</i>, and share the table's link on WhatsApp or
+        anywhere else. Your friends tap it and sit down. It's free, and nobody needs to sign up.
+      </p>
+      <h3>Is there an app?</h3>
+      <p>
+        Yes, for Android:
+        <a href="https://play.google.com/store/apps/details?id=com.respawnfi.twentyeight">Jack &amp; Nine: 28 Card Game</a>
+        on Google Play. The iPhone app is on its way.
+      </p>
+
+      <div class="actions">
+        <a class="seal" href="/">Play 28 now</a>
+      </div>
+
+      <footer>
+        <a href="/">Play</a>
+        <a href="https://play.google.com/store/apps/details?id=com.respawnfi.twentyeight">Android app</a>
+        <a href="/privacy/">Privacy</a>
+      </footer>
+    </main>
+  </body>
+</html>

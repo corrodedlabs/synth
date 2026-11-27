@@ -12,7 +12,38 @@
     <meta name="theme-color" content="#f7f1e7" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-    <title>28 — a trick-taking game</title>
+    <title>28 Card Game Online: play Twenty-Eight with friends or bots</title>
+    <meta name="description" content="Play 28 (Twenty-Eight), the trick-taking card game, free in your browser. Bid, pick a secret trump and take the tricks with friends by link, or against bots. No signup." />
+    <link rel="canonical" href="https://respawnfi.com/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Twenty-Eight" />
+    <meta property="og:url" content="https://respawnfi.com/" />
+    <meta property="og:title" content="Twenty-Eight: play 28 online with friends" />
+    <meta property="og:description" content="Twenty-Eight, the card game, online. Join the table with friends or play bots, free and with no signup." />
+    <meta property="og:image" content="https://respawnfi.com/og.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="The number 28 in a brush circle beside the jack, nine, ace and ten, with the words Twenty-Eight, the card game, online." />
+    <meta name="twitter:card" content="summary_large_image" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "VideoGame",
+        "name": "Twenty-Eight (28)",
+        "alternateName": ["28 card game", "Jack & Nine: 28 Card Game"],
+        "url": "https://respawnfi.com/",
+        "description": "The trick-taking card game 28 for four players in two teams, online with friends or bots.",
+        "genre": ["Card game", "Trick-taking"],
+        "numberOfPlayers": { "@type": "QuantitativeValue", "value": 4 },
+        "playMode": ["MultiPlayer", "SinglePlayer"],
+        "gamePlatform": ["Web browser", "Android"],
+        "applicationCategory": "Game",
+        "operatingSystem": "Any",
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+        "image": "https://respawnfi.com/og.jpg",
+        "sameAs": ["https://play.google.com/store/apps/details?id=com.respawnfi.twentyeight"]
+      }
+    </script>
     <style>
       html, body {
         height: 100%;
@@ -589,6 +620,13 @@
       #help-rules li {
         margin-bottom: 7px;
       }
+      #help-full-rules {
+        display: block;
+        margin: 0 auto 12px;
+        font-size: 18px;
+        color: var(--ink, #3b2f2a);
+        text-underline-offset: 4px;
+      }
       #help-panel #help-close {
         display: block;
         margin: 0 auto;
@@ -923,6 +961,7 @@
           <li>Make at least your bid in points and your team wins the hand — fall short and you're <i>set</i>.</li>
           <li>Each hand moves the bidders' match score: bids under 20 are worth +1 (−2 if set), 20 and up +2 (−4). First team to +6 wins the match; the deal passes around the table.</li>
         </ul>
+        <a id="help-full-rules" href="/rules/" target="_blank" rel="noopener">Full rules, with examples</a>
         <button id="help-close" type="button">Close</button>
       </div>
 
@@ -972,6 +1011,10 @@
           <button id="start-game" type="button" disabled>Start game</button>
           <div id="lobby-hint"></div>
           <div id="lobby-links">
+            <button id="share-whatsapp" type="button">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2.2a9.8 9.8 0 0 0-8.4 14.8L2.2 21.8l4.9-1.3A9.8 9.8 0 1 0 12 2.2Zm0 17.8a8 8 0 0 1-4.1-1.1l-.3-.2-2.9.8.8-2.8-.2-.3A8 8 0 1 1 12 20Zm4.4-6c-.2-.1-1.4-.7-1.7-.8-.2-.1-.4-.1-.5.1l-.8.9c-.1.2-.3.2-.5.1a6.6 6.6 0 0 1-3.3-2.9c-.2-.4.2-.4.7-1.2.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.5-.4h-.5a.9.9 0 0 0-.6.3 2.7 2.7 0 0 0-.9 2c0 1.2.9 2.3 1 2.5.1.2 1.7 2.6 4.1 3.7 1.5.6 2.1.7 2.9.6.5-.1 1.4-.6 1.6-1.1.2-.6.2-1 .1-1.1 0-.2-.2-.3-.4-.4Z"/></svg>
+              invite on WhatsApp
+            </button>
             <button id="share-invite" type="button">share invite link</button>
             <button id="leave-table" type="button">Leave table</button>
           </div>

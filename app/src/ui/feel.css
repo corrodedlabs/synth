@@ -1586,6 +1586,16 @@ body {
   color: var(--red);
   background: none;
 }
+#lobby-links #share-whatsapp {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+#lobby-links #share-whatsapp svg {
+  width: 18px;
+  height: 18px;
+  color: #1f8a4c;
+}
 
 /* -------------------------------------------------------------- phones */
 
