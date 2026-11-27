@@ -1246,6 +1246,33 @@ body {
 #start-actions button:hover {
   color: var(--red);
 }
+/* The Android app, offered under the ways to play: an ink stamp, quieter than the two red and dark ones. */
+#get-app {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 44px;
+  margin-top: 4px;
+  padding: 0 16px;
+  font-size: 18px;
+  color: var(--ink);
+  text-decoration: none;
+  border: 1.5px solid var(--ink);
+  border-radius: 7px;
+  box-shadow: 0 2px 0 var(--ink);
+  transform: rotate(0.6deg);
+  pointer-events: auto;
+}
+#get-app svg {
+  width: 12px;
+  height: 14px;
+  fill: currentColor;
+}
+#get-app:hover {
+  color: var(--red);
+  border-color: var(--red);
+  box-shadow: 0 2px 0 var(--red);
+}
 #room-browser {
   display: flex;
   flex-direction: column;
