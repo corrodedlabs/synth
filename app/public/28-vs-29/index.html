@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>28 vs 29 card game: what's the difference?</title>
+    <meta name="description" content="28 and 29 share the same 32 cards, card order and card points. Here is how the bidding, the trump, the pair and the scoring differ between them." />
+    <link rel="canonical" href="https://respawnfi.com/28-vs-29/" />
+    <link rel="icon" type="image/png" href="/icons/favicon-64.png" />
+    <meta property="og:type" content="article" />
+    <meta property="og:site_name" content="Twenty-Eight" />
+    <meta property="og:url" content="https://respawnfi.com/28-vs-29/" />
+    <meta property="og:title" content="28 vs 29: the differences" />
+    <meta property="og:description" content="Same cards, same points. Different bidding, trump and scoring." />
+    <meta property="og:image" content="https://respawnfi.com/og.jpg" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preload" href="/fonts/cormorant-garamond.woff2" as="font" type="font/woff2" crossorigin />
+    <style>
+      @font-face { font-family: "Cormorant Garamond"; font-style: normal; font-weight: 300 700; font-display: swap; src: url("/fonts/cormorant-garamond.woff2") format("woff2"); }
+      @font-face { font-family: "Cormorant Garamond"; font-style: italic; font-weight: 300 700; font-display: swap; src: url("/fonts/cormorant-garamond-italic.woff2") format("woff2"); }
+
+    </style>
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "Article",
+        "headline": "28 vs 29: the differences between the two card games",
+        "url": "https://respawnfi.com/28-vs-29/",
+        "image": "https://respawnfi.com/og.jpg",
+        "datePublished": "2026-11-28"
+      }
+    </script>
+    <style>
+      :root {
+        --paper: #f7f1e7; --paper-hi: #fdfaf3; --paper-lo: #efe5d8;
+        --ink: #241c18; --ink-soft: #3b2f2a; --muted: #6f625b; --line: #ddd0bd;
+        --red: #a33c2e; --red-dark: #7c2c21;
+      }
+      * { box-sizing: border-box; }
+      html { color-scheme: light; }
+      body {
+        margin: 0;
+        background: radial-gradient(ellipse 90% 50% at 50% 0%, var(--paper-hi), transparent 70%), var(--paper);
+        color: var(--ink);
+        font: 500 20px/1.6 "Cormorant Garamond", Georgia, serif;
+        font-variant-numeric: lining-nums;
+        -webkit-font-smoothing: antialiased;
+      }
+      main { max-width: 44rem; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
+      h1 { font-size: clamp(2.4rem, 7vw, 3.4rem); line-height: 1.05; margin: 0 0 0.75rem; font-weight: 600; }
+      h2 {
+        font-size: 1.75rem; line-height: 1.15; font-weight: 600;
+        margin: 2.75rem 0 0.75rem; padding-bottom: 0.5rem; border-bottom: 1px solid var(--line);
+      }
+      h3 { font-size: 1.3rem; margin: 1.5rem 0 0.25rem; font-weight: 600; }
+      p, li { color: var(--ink-soft); }
+      p { margin: 0 0 1rem; }
+      ul, ol { padding-left: 1.3rem; margin: 0 0 1rem; }
+      li { margin-bottom: 0.4rem; }
+      li::marker { font-variant-numeric: lining-nums; }
+      a { color: var(--ink); text-decoration-color: color-mix(in srgb, var(--red) 60%, transparent); text-underline-offset: 3px; }
+      a:hover { color: var(--red-dark); }
+      a:focus-visible { outline: 2px solid var(--red); outline-offset: 3px; border-radius: 3px; }
+      .lead { font-size: 1.25rem; }
+      .top { display: flex; justify-content: space-between; font-style: italic; color: var(--muted); font-size: 1.05rem; margin-bottom: 2rem; }
+      .top a { font-style: normal; text-decoration: none; }
+      .actions { display: flex; flex-wrap: wrap; gap: 0.75rem 1.5rem; align-items: center; margin: 1.5rem 0 0.5rem; }
+      .seal {
+        display: inline-block; padding: 0.45rem 1.2rem 0.55rem; border-radius: 7px;
+        background: var(--red); color: var(--paper-hi); font-weight: 600; text-decoration: none;
+        box-shadow: 0 2px 0 var(--red-dark); transform: rotate(-1.2deg);
+      }
+      .seal:hover { background: var(--red-dark); color: var(--paper-hi); }
+      table { width: 100%; border-collapse: collapse; margin: 0.5rem 0 1rem; }
+      th, td { text-align: left; padding: 0.45rem 0.75rem 0.45rem 0; border-bottom: 1px solid var(--line); }
+      th { font-weight: 600; }
+      td:last-child, th:last-child { text-align: right; padding-right: 0; }
+      .order { font-size: 1.3rem; letter-spacing: 0.04em; color: var(--ink); }
+      .note { font-style: italic; color: var(--muted); }
+      .example { background: var(--paper-lo); border-radius: 8px; padding: 0.9rem 1.1rem; margin: 1rem 0; }
+      .example p:last-child { margin: 0; }
+      footer { margin-top: 3rem; padding-top: 1.25rem; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; font-size: 1.05rem; }
+      .lang { display: flex; gap: 1rem; font-size: 1rem; margin: -1.25rem 0 1.5rem; }
+      .lang a[aria-current] { text-decoration: none; color: var(--muted); }
+      td:last-child, th:last-child { text-align: left; }
+      td:first-child { font-weight: 600; color: var(--ink); }
+      .order { font-size: 1.05rem; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <nav class="top" aria-label="Site">
+        <a href="/">← Play 28</a>
+        <span>28 vs 29</span>
+      </nav>
+
+      <h1>28 vs 29: what's the difference?</h1>
+      <p class="lead">
+        28 and 29 are close cousins: the same 32 cards, the same strange order with the jack on top, and the same 28
+        card points. They differ in the bidding, the trump and the scoring. Here is how, as each game is usually played.
+      </p>
+      <p class="note">
+        Both games change from region to region and table to table, so treat this as the common version of each, not
+        the only one.
+      </p>
+
+      <h2>What's the same</h2>
+      <ul>
+        <li>Four players in two teams, partners opposite each other.</li>
+        <li>32 cards: jack, nine, ace, ten, king, queen, eight and seven of each suit.</li>
+        <li>The order in every suit: <span class="order">J · 9 · A · 10 · K · Q · 8 · 7</span></li>
+        <li>The card points: jack 3, nine 2, ace 1, ten 1. That's 28 points in the deck, in both games.</li>
+        <li>Four cards each, an auction, a trump chosen by the highest bidder and kept hidden, then four more cards.</li>
+        <li>Eight tricks. The bidding team must take at least as many card points as it bid.</li>
+      </ul>
+
+      <h2>The differences</h2>
+      <table>
+        <thead><tr><th></th><th>28</th><th>29</th></tr></thead>
+        <tbody>
+          <tr><td>Direction of play</td><td>Usually counter-clockwise</td><td>Usually clockwise</td></tr>
+          <tr><td>Lowest opening bid</td><td>14 in older descriptions; 16 at many tables</td><td>15, or 16 in many places</td></tr>
+          <tr><td>The first bidder</td><td>Must bid</td><td>May pass; the dealer bids 15 if all three others pass</td></tr>
+          <tr><td>Asking for trump</td><td>Optional when you can't follow suit</td><td>Often compulsory for the first player who can't follow</td></tr>
+          <tr><td>King and queen of trump (the "pair" or "marriage")</td><td>Not part of the usual rules</td><td>Changes the bid by 4 points</td></tr>
+          <tr><td>Second round of bidding</td><td>Traditionally, after all eight cards, at 24 or more</td><td>No</td></tr>
+          <tr><td>Scoring a hand</td><td>Bigger bids win and lose more</td><td>+1 if made, −1 if not</td></tr>
+          <tr><td>Keeping score</td><td>On paper</td><td>With a red and a black six as counters, to +6 or −6</td></tr>
+        </tbody>
+      </table>
+
+      <h2>Why is 29 called 29, if the cards add up to 28?</h2>
+      <p>
+        Some players give an extra point for winning the last trick, which makes 29 points in all. Most players today
+        don't count it, but the name stayed.
+      </p>
+
+      <h2>The pair, 29's big extra</h2>
+      <p>
+        In 29, a player holding both the king and queen of trump can show them once the trump is known, after their
+        team wins a trick. If it's the bidding team, the points it needs drop by 4, though not below the minimum bid.
+        If it's the other team, the bidders need 4 more, up to 28. 28 usually has no pair, though some tables add a
+        bonus for it as a house rule.
+      </p>
+
+      <h2>Scoring, side by side</h2>
+      <p>
+        In 29 every hand is worth the same: the bidding team scores a point if it makes its bid and loses one if it
+        doesn't, and the first team to six wins. Players often track this with two sixes from the unused cards, turning
+        them to show how many pips are won.
+      </p>
+      <p>
+        28 rewards bold bids. In the online game at respawnfi.com, a bid of 16 to 19 scores +1 made or −2 set, and a
+        bid of 20 or more scores +2 or −4. Some tables add a third step for bids of 25 and up.
+      </p>
+
+      <h2>Which should you play?</h2>
+      <p>
+        If your family plays 29, 28 will feel familiar within a hand: drop the pair, let the first bidder open, and
+        enjoy the bigger swings in the scoring. If you know 28, 29 is the same game with simpler scoring and one extra
+        rule, the pair, to watch for.
+      </p>
+
+      <div class="actions">
+        <a class="seal" href="/">Play 28 free online</a>
+        <a href="/rules/">Full rules of 28</a>
+      </div>
+
+      <footer>
+        <a href="/">Play</a>
+        <a href="/rules/">Rules</a>
+        <a href="/strategy/">Strategy</a>
+        <a href="/points/">Points counter</a>
+        <a href="/privacy/">Privacy</a>
+      </footer>
+    </main>
+  </body>
+</html>

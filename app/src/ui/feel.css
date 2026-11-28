@@ -123,7 +123,7 @@ body {
   border: 1px solid var(--line);
 }
 .fx-suit-card .back {
-  background: var(--paper) url("/textures/zen-card-back.png") center / cover;
+  background: var(--paper) url("/textures/zen-card-back-small.webp") center / cover;
   transform: rotateY(180deg);
 }
 .fx-caption {
@@ -317,7 +317,7 @@ body {
   visibility: hidden;
 }
 .mini-card.face-down {
-  background-image: url("/textures/zen-card-back.png");
+  background-image: url("/textures/zen-card-back-small.webp");
 }
 /* Only the player who chose a hidden trump knows it: a private note on the back. */
 .mini-card .known-suit {
@@ -570,7 +570,7 @@ body {
   content: "";
   position: absolute;
   inset: 0;
-  background: url("/textures/enso.png") center / contain no-repeat;
+  background: url("/textures/enso.webp") center / contain no-repeat;
 }
 .seat-name-label .seat-marker::before {
   opacity: 0.62;
@@ -994,7 +994,7 @@ body {
   place-items: center;
   width: 96px;
   height: 96px;
-  background: url("/textures/enso.png") center / contain no-repeat;
+  background: url("/textures/enso.webp") center / contain no-repeat;
   font-size: 38px;
   line-height: 1;
 }
@@ -1032,6 +1032,7 @@ body {
 }
 #start-screen h1 {
   margin: 0;
+  text-align: center;
   font-size: 92px;
   font-weight: 500;
   line-height: 1;
@@ -1039,11 +1040,49 @@ body {
   text-indent: 0.06em;
 }
 #home-tagline {
+  display: block;
   margin: 2px 0 4px;
   font-size: 18px;
+  font-weight: 500;
+  line-height: 1.3;
+  letter-spacing: normal;
+  text-indent: 0;
   font-style: italic;
   color: var(--ink-soft);
   text-align: center;
+}
+/* Below the start screen, reached by scrolling: what 28 is, for anyone (and any search engine) that reads on. */
+/* It hangs below the buttons column, so it moves down when that column grows (the open tables list). */
+#home-about {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  box-sizing: border-box;
+  margin-top: 24px;
+  padding: 24px 0 calc(40px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--line);
+  font-size: 18px;
+  line-height: 1.55;
+  color: var(--ink-soft);
+}
+#home-about h2 {
+  margin: 0 0 10px;
+  font-size: 26px;
+  font-weight: 600;
+  color: var(--ink);
+}
+#home-about p {
+  margin: 0 0 12px;
+}
+#home-about nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+}
+#home-about a {
+  color: var(--ink);
+  text-underline-offset: 3px;
 }
 #home-links {
   display: flex;
@@ -1071,7 +1110,7 @@ body {
   width: 54px;
   height: 54px;
   margin: -27px 0 0 -27px;
-  background: url("/textures/enso.png") center / contain no-repeat;
+  background: url("/textures/enso.webp") center / contain no-repeat;
   opacity: 0.55;
 }
 .home-seat-top { left: 50%; top: 27px; }
@@ -1106,7 +1145,7 @@ body {
   height: 86px;
   border-radius: 5px;
   box-shadow: 0 5px 5px -2px rgba(139, 115, 85, 0.38);
-  background: var(--paper) url("/textures/zen-card-back.png") center / cover;
+  background: var(--paper) url("/textures/zen-card-back-small.webp") center / cover;
 }
 #home-name {
   display: grid;
@@ -1139,6 +1178,7 @@ body {
   opacity: 0.5;
 }
 #home-actions {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1438,7 +1478,7 @@ body {
   height: 70px;
   flex: none;
   font-size: 29px;
-  background: url("/textures/enso.png") center / contain no-repeat;
+  background: url("/textures/enso.webp") center / contain no-repeat;
   border: none;
   border-radius: 0;
   box-shadow: none;
@@ -1523,7 +1563,7 @@ body {
   width: 70px;
   height: 70px;
   margin-bottom: 2px;
-  background: url("/textures/enso.png") center / contain no-repeat;
+  background: url("/textures/enso.webp") center / contain no-repeat;
   opacity: 0.28;
 }
 #add-bot,
@@ -1555,7 +1595,7 @@ body {
   color: var(--red);
   background:
     linear-gradient(rgba(247, 241, 231, 0.45), rgba(247, 241, 231, 0.45)),
-    url("/textures/enso.png") center / contain no-repeat;
+    url("/textures/enso.webp") center / contain no-repeat;
 }
 #add-bot:hover,
 #seat-list .add-bot-seat:hover {

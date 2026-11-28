@@ -177,7 +177,12 @@ no borders, no bright colors, tranquil meditative atmosphere
 
 | Asset | Path |
 |-------|------|
-| Card sprite sheet | `public/textures/zen-cards-sprite.png` |
-| Card back | `public/textures/zen-card-back.png` |
-| Opponent marker | `public/textures/enso-marker.png` |
+| Card sprite sheet | `public/textures/zen-cards-sprite.webp` (source: `.png`) |
+| Card back, for the 3D table | `public/textures/zen-card-back.webp` (source: `.png`) |
+| Card back, small, for CSS | `public/textures/zen-card-back-small.webp` (240px wide) |
+| Ensō | `public/textures/enso.webp` (512px; source: `enso.png`, 1024px) |
 | Reference mockup | `public/textures/zen-mockup-reference.png` |
+
+The game loads only the `.webp` files; the `.png` files are the full-size sources, kept for re-exporting.
+Re-export with `cwebp -q 90 -m 6` (sprite), `-q 88` (back), `-q 82 -resize 240 0` (small back) and
+`-q 85 -alpha_q 90 -resize 512 512` (ensō).

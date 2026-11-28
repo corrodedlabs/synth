@@ -19,7 +19,7 @@ async function init() {
     rawSpriteSection.innerHTML = '<div class="suit-title">Raw Sprite Sheet</div>';
 
     const spriteImg = new Image();
-    spriteImg.src = '/textures/zen-cards-sprite.png';
+    spriteImg.src = '/textures/zen-cards-sprite.webp';
     await new Promise<void>((resolve) => {
       spriteImg.onload = () => resolve();
     });

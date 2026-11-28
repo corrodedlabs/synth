@@ -42,6 +42,12 @@ if (params.has('mock')) {
   gameState.showStartScreen();
 }
 
+// Taps on the start screen made before this code loaded (see index.html) happen now, in order.
+const early = window as unknown as { __earlyTaps?: HTMLButtonElement[] | null };
+const earlyTaps = early.__earlyTaps ?? [];
+early.__earlyTaps = null;
+for (const button of earlyTaps) button.click();
+
 // A phone returning from the background pings right away, so a socket the
 // OS killed while we slept surfaces now (→ the reconnecting screen and its
 // rejoin loop) instead of lingering half-open until the next heartbeat.
@@ -92,8 +98,13 @@ document.addEventListener('visibilitychange', () => {
   },
 };
 
+// The start screen is opaque and covers the whole table, so while it is up the
+// table isn't drawn: on a phone that drawing kept the page busy for seconds.
+const startScreen = document.getElementById('start-screen');
+
 function animate() {
   requestAnimationFrame(animate);
+  if (startScreen && !startScreen.classList.contains('hidden')) return;
   gameState.update();
 }
 

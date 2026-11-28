@@ -41,7 +41,7 @@ export class ZenCardTextures {
     // Load sprite sheet
     this.spriteSheet = await new Promise<THREE.Texture>((resolve, reject) => {
       loader.load(
-        '/textures/zen-cards-sprite.png',
+        '/textures/zen-cards-sprite.webp',
         (texture) => {
           texture.colorSpace = THREE.SRGBColorSpace;
           texture.minFilter = THREE.LinearFilter;
@@ -59,7 +59,7 @@ export class ZenCardTextures {
     // Load back texture
     this.backTexture = await new Promise<THREE.Texture>((resolve, reject) => {
       loader.load(
-        '/textures/zen-card-back.png',
+        '/textures/zen-card-back.webp',
         (texture) => {
           texture.colorSpace = THREE.SRGBColorSpace;
           texture.minFilter = THREE.LinearFilter;

@@ -4,9 +4,11 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/png" href="/icons/favicon-64.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;500;600&display=swap" rel="stylesheet" />
+    <link rel="preload" href="/fonts/cormorant-garamond.woff2" as="font" type="font/woff2" crossorigin />
+    <style>
+      @font-face { font-family: "Cormorant Garamond"; font-style: normal; font-weight: 300 700; font-display: swap; src: url("/fonts/cormorant-garamond.woff2") format("woff2"); }
+      @font-face { font-family: "Cormorant Garamond"; font-style: italic; font-weight: 300 700; font-display: swap; src: url("/fonts/cormorant-garamond-italic.woff2") format("woff2"); }
+    </style>
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="apple-touch-icon" href="/icons/icon-180.png" />
     <meta name="theme-color" content="#f7f1e7" />
@@ -242,7 +244,7 @@
         width: 88px;
         height: 88px;
         transform: translate(-50%, -50%);
-        background: url("/textures/enso.png") center / contain no-repeat;
+        background: url("/textures/enso.webp") center / contain no-repeat;
         opacity: 0.72;
       }
       .seat-name-label .player-avatar {
@@ -1022,10 +1024,9 @@
         </div>
       </div>
 
-      <div id="start-screen" class="hidden">
+      <div id="start-screen">
         <div id="home-table-side">
-          <h1>28</h1>
-          <p id="home-tagline">Twenty-Eight, the card game, free online</p>
+          <h1>28 <span id="home-tagline">Twenty-Eight, the card game, free online</span></h1>
           <div id="home-table" aria-hidden="true">
             <div class="home-seat home-seat-top"></div>
             <div class="home-seat home-seat-right"></div>
@@ -1062,8 +1063,47 @@
             <div id="room-list"></div>
             <button id="refresh-rooms" type="button">Refresh</button>
           </div>
+          <section id="home-about" aria-labelledby="home-about-title">
+            <h2 id="home-about-title">Play 28 online, free</h2>
+            <p>
+              Twenty-Eight (28) is the trick-taking card game for four players in two teams, played by families and friends
+              across India. Bid on your first four cards, choose a trump in secret, and win the tricks that hold the jacks
+              and nines.
+            </p>
+            <p>
+              Play it here in your browser, with no signup and no download. Open a table and send the link to friends on
+              WhatsApp, or fill the empty seats with bots and start right away. Quick matches play to 2 points, Classic to 6.
+            </p>
+            <nav aria-label="Learn 28">
+              <a href="/rules/">How to play 28</a>
+              <a href="/hi/rules/" lang="hi">हिन्दी में नियम</a>
+              <a href="/ml/rules/" lang="ml">മലയാളത്തിൽ നിയമങ്ങൾ</a>
+              <a href="/strategy/">Bidding tips</a>
+              <a href="/points/">Points counter</a>
+              <a href="/28-vs-29/">28 vs 29</a>
+            </nav>
+          </section>
         </div>
       </div>
+
+      <!-- The start screen shows from the HTML, before the game's code has loaded. A page
+           load that goes straight back into a match (or a mock table) hides it first. -->
+      <script>
+        try {
+          if (localStorage.getItem("game28-active-match") || /[?&]mock(=|&|$)/.test(location.search))
+            document.getElementById("start-screen").classList.add("hidden");
+        } catch (e) {}
+        // Its buttons show before the code that answers them has loaded. A tap in that moment is kept,
+        // and main.ts replays it once the game is ready, so it isn't lost.
+        window.__earlyTaps = [];
+        document.getElementById("start-screen").addEventListener("click", function (e) {
+          var button = e.target.closest && e.target.closest("button");
+          if (button && window.__earlyTaps) {
+            window.__earlyTaps.push(button);
+            e.stopImmediatePropagation();
+          }
+        }, true);
+      </script>
 
       <div id="fx-layer" aria-hidden="true"></div>
     </div>

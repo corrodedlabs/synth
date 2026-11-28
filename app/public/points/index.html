@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>28 card game points: card values, scoring and a counter</title>
+    <meta name="description" content="How many points each card is worth in 28 (jack 3, nine 2, ace 1, ten 1), how a hand is scored, and a counter to check whether a bid was made." />
+    <link rel="canonical" href="https://respawnfi.com/points/" />
+    <link rel="icon" type="image/png" href="/icons/favicon-64.png" />
+    <meta property="og:type" content="article" />
+    <meta property="og:site_name" content="Twenty-Eight" />
+    <meta property="og:url" content="https://respawnfi.com/points/" />
+    <meta property="og:title" content="28 card game points, and a counter" />
+    <meta property="og:description" content="Jack 3, nine 2, ace 1, ten 1. Tap the cards you won to check the bid." />
+    <meta property="og:image" content="https://respawnfi.com/og.jpg" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preload" href="/fonts/cormorant-garamond.woff2" as="font" type="font/woff2" crossorigin />
+    <style>
+      @font-face { font-family: "Cormorant Garamond"; font-style: normal; font-weight: 300 700; font-display: swap; src: url("/fonts/cormorant-garamond.woff2") format("woff2"); }
+      @font-face { font-family: "Cormorant Garamond"; font-style: italic; font-weight: 300 700; font-display: swap; src: url("/fonts/cormorant-garamond-italic.woff2") format("woff2"); }
+
+    </style>
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "Article",
+        "headline": "28 card game points, and a points counter",
+        "url": "https://respawnfi.com/points/",
+        "image": "https://respawnfi.com/og.jpg",
+        "datePublished": "2026-11-28"
+      }
+    </script>
+    <style>
+      :root {
+        --paper: #f7f1e7; --paper-hi: #fdfaf3; --paper-lo: #efe5d8;
+        --ink: #241c18; --ink-soft: #3b2f2a; --muted: #6f625b; --line: #ddd0bd;
+        --red: #a33c2e; --red-dark: #7c2c21;
+      }
+      * { box-sizing: border-box; }
+      html { color-scheme: light; }
+      body {
+        margin: 0;
+        background: radial-gradient(ellipse 90% 50% at 50% 0%, var(--paper-hi), transparent 70%), var(--paper);
+        color: var(--ink);
+        font: 500 20px/1.6 "Cormorant Garamond", Georgia, serif;
+        font-variant-numeric: lining-nums;
+        -webkit-font-smoothing: antialiased;
+      }
+      main { max-width: 44rem; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
+      h1 { font-size: clamp(2.4rem, 7vw, 3.4rem); line-height: 1.05; margin: 0 0 0.75rem; font-weight: 600; }
+      h2 {
+        font-size: 1.75rem; line-height: 1.15; font-weight: 600;
+        margin: 2.75rem 0 0.75rem; padding-bottom: 0.5rem; border-bottom: 1px solid var(--line);
+      }
+      h3 { font-size: 1.3rem; margin: 1.5rem 0 0.25rem; font-weight: 600; }
+      p, li { color: var(--ink-soft); }
+      p { margin: 0 0 1rem; }
+      ul, ol { padding-left: 1.3rem; margin: 0 0 1rem; }
+      li { margin-bottom: 0.4rem; }
+      li::marker { font-variant-numeric: lining-nums; }
+      a { color: var(--ink); text-decoration-color: color-mix(in srgb, var(--red) 60%, transparent); text-underline-offset: 3px; }
+      a:hover { color: var(--red-dark); }
+      a:focus-visible { outline: 2px solid var(--red); outline-offset: 3px; border-radius: 3px; }
+      .lead { font-size: 1.25rem; }
+      .top { display: flex; justify-content: space-between; font-style: italic; color: var(--muted); font-size: 1.05rem; margin-bottom: 2rem; }
+      .top a { font-style: normal; text-decoration: none; }
+      .actions { display: flex; flex-wrap: wrap; gap: 0.75rem 1.5rem; align-items: center; margin: 1.5rem 0 0.5rem; }
+      .seal {
+        display: inline-block; padding: 0.45rem 1.2rem 0.55rem; border-radius: 7px;
+        background: var(--red); color: var(--paper-hi); font-weight: 600; text-decoration: none;
+        box-shadow: 0 2px 0 var(--red-dark); transform: rotate(-1.2deg);
+      }
+      .seal:hover { background: var(--red-dark); color: var(--paper-hi); }
+      table { width: 100%; border-collapse: collapse; margin: 0.5rem 0 1rem; }
+      th, td { text-align: left; padding: 0.45rem 0.75rem 0.45rem 0; border-bottom: 1px solid var(--line); }
+      th { font-weight: 600; }
+      td:last-child, th:last-child { text-align: right; padding-right: 0; }
+      .order { font-size: 1.3rem; letter-spacing: 0.04em; color: var(--ink); }
+      .note { font-style: italic; color: var(--muted); }
+      .example { background: var(--paper-lo); border-radius: 8px; padding: 0.9rem 1.1rem; margin: 1rem 0; }
+      .example p:last-child { margin: 0; }
+      footer { margin-top: 3rem; padding-top: 1.25rem; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; font-size: 1.05rem; }
+      .lang { display: flex; gap: 1rem; font-size: 1rem; margin: -1.25rem 0 1.5rem; }
+      .lang a[aria-current] { text-decoration: none; color: var(--muted); }
+      .counter { border: 1px solid var(--line); border-radius: 10px; padding: 1rem; background: var(--paper-hi); margin: 0.5rem 0 1rem; }
+      .bid { display: inline-flex; align-items: center; gap: 0.6rem; font-weight: 600; margin-bottom: 0.9rem; }
+      .bid select { font: inherit; padding: 0.15rem 0.4rem; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); color: var(--ink); }
+      .grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.5rem; }
+      .pc {
+        display: flex; align-items: baseline; justify-content: center; gap: 0.2rem; min-height: 3.1rem;
+        font: 600 1.35rem/1 "Cormorant Garamond", Georgia, serif; font-variant-numeric: lining-nums;
+        color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 7px; cursor: pointer;
+      }
+      .pc.red { color: var(--red); }
+      .pc span { font-size: 1.1rem; }
+      .pc[aria-pressed="true"] { background: var(--ink); color: var(--paper-hi); border-color: var(--ink); }
+      .pc:focus-visible, .clear:focus-visible, .bid select:focus-visible { outline: 2px solid var(--red); outline-offset: 2px; }
+      .result { margin: 0.9rem 0 0.5rem; font-size: 1.15rem; }
+      .result.made b:last-child { color: #2f6b3a; }
+      .result.set b:last-child { color: var(--red); }
+      .clear { font: inherit; font-size: 1rem; background: none; border: 0; padding: 0; color: var(--muted); text-decoration: underline; cursor: pointer; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <nav class="top" aria-label="Site">
+        <a href="/">← Play 28</a>
+        <span>Points</span>
+      </nav>
+
+      <h1>28 card game points, and a counter</h1>
+      <p class="lead">
+        In 28 only jacks, nines, aces and tens score. Here's what each card is worth, how a hand is scored, and a
+        counter: tap the cards your team won to see if the bid was made.
+      </p>
+
+      <h2>Points per card</h2>
+      <table>
+        <thead><tr><th>Card</th><th>Points</th><th>In the deck</th></tr></thead>
+        <tbody>
+          <tr><td>Jack</td><td>3</td><td>12</td></tr>
+          <tr><td>Nine</td><td>2</td><td>8</td></tr>
+          <tr><td>Ace</td><td>1</td><td>4</td></tr>
+          <tr><td>Ten</td><td>1</td><td>4</td></tr>
+          <tr><td>King, queen, eight, seven</td><td>0</td><td>0</td></tr>
+          <tr><td><b>Total</b></td><td></td><td><b>28</b></td></tr>
+        </tbody>
+      </table>
+      <p>
+        Each suit holds 7 points, and the jacks alone are 12 of the 28. Whoever controls the jacks usually controls the
+        hand. Tricks themselves are worth nothing; only the cards in them count.
+      </p>
+
+      <h2>Points counter</h2>
+      <p>Pick the bid, then tap every point card the bidding team won.</p>
+      <div class="counter" id="counter">
+        <label class="bid">Bid
+          <select id="bid"></select>
+        </label>
+        <div class="grid" role="group" aria-label="Point cards the bidding team won"></div>
+        <p class="result" id="result" aria-live="polite"></p>
+        <button type="button" id="clear" class="clear">Clear</button>
+      </div>
+      <noscript><p class="note">The counter needs JavaScript.</p></noscript>
+
+      <h2>How a hand is scored</h2>
+      <p>
+        The bidding team <b>makes</b> its bid if its card points reach the bid, and is <b>set</b> otherwise. The
+        opponents' points don't matter beyond that, and taking more than you bid earns nothing extra. In the online game
+        only the bidding team's match score moves:
+      </p>
+      <table>
+        <thead><tr><th>Bid</th><th>Made</th><th>Set</th></tr></thead>
+        <tbody>
+          <tr><td>16 to 19</td><td>+1</td><td>−2</td></tr>
+          <tr><td>20 to 28</td><td>+2</td><td>−4</td></tr>
+        </tbody>
+      </table>
+      <p>
+        A quick check while you play: the bidding team makes its bid exactly when the other team takes no more than
+        28 minus the bid. Bid 18, and you are set as soon as the other team takes 11.
+      </p>
+
+      <h2>Common questions</h2>
+      <h3>How many points are in 28?</h3>
+      <p>28: 7 in each of the four suits. That's where the name comes from.</p>
+      <h3>Does the last trick score a point?</h3>
+      <p>Not in 28. Some players of its cousin 29 give a point for the last trick; see <a href="/28-vs-29/">28 vs 29</a>.</p>
+      <h3>Which card is highest?</h3>
+      <p>The jack, then the nine, ace, ten, king, queen, eight and seven. The <a href="/rules/">full rules</a> explain the rest.</p>
+
+      <div class="actions">
+        <a class="seal" href="/">Play 28 free online</a>
+        <a href="/strategy/">Bidding tips</a>
+      </div>
+
+      <footer>
+        <a href="/">Play</a>
+        <a href="/rules/">Rules</a>
+        <a href="/strategy/">Strategy</a>
+        <a href="/28-vs-29/">28 vs 29</a>
+        <a href="/privacy/">Privacy</a>
+      </footer>
+      <script>
+        (function () {
+          var SUITS = [["Hearts", "♥", "red"], ["Diamonds", "♦", "red"], ["Clubs", "♣", ""], ["Spades", "♠", ""]];
+          var RANKS = [["J", "Jack", 3], ["9", "Nine", 2], ["A", "Ace", 1], ["10", "Ten", 1]];
+          var grid = document.querySelector("#counter .grid"), bid = document.getElementById("bid"), out = document.getElementById("result");
+          for (var b = 16; b <= 28; b++) bid.add(new Option(String(b), String(b)));
+          SUITS.forEach(function (s) {
+            RANKS.forEach(function (r) {
+              var btn = document.createElement("button");
+              btn.type = "button"; btn.className = "pc " + s[2]; btn.dataset.pts = r[2];
+              btn.setAttribute("aria-pressed", "false");
+              btn.setAttribute("aria-label", r[1] + " of " + s[0].toLowerCase() + ", " + r[2] + (r[2] === 1 ? " point" : " points"));
+              btn.innerHTML = "<b>" + r[0] + "</b><span>" + s[1] + "</span>";
+              btn.addEventListener("click", function () { btn.setAttribute("aria-pressed", btn.getAttribute("aria-pressed") === "true" ? "false" : "true"); update(); });
+              grid.appendChild(btn);
+            });
+          });
+          function update() {
+            var won = 0;
+            grid.querySelectorAll('[aria-pressed="true"]').forEach(function (b) { won += +b.dataset.pts; });
+            var need = +bid.value, made = won >= need, big = need >= 20;
+            out.innerHTML = "Bidding team <b>" + won + "</b>, other team <b>" + (28 - won) + "</b>. " +
+              (made ? "Bid made: <b>+" + (big ? 2 : 1) + "</b>." : "Set, " + (need - won) + " short: <b>−" + (big ? 4 : 2) + "</b>.");
+            out.className = "result " + (made ? "made" : "set");
+          }
+          bid.addEventListener("change", update);
+          document.getElementById("clear").addEventListener("click", function () {
+            grid.querySelectorAll("button").forEach(function (b) { b.setAttribute("aria-pressed", "false"); }); update();
+          });
+          update();
+        })();
+      </script>
+    </main>
+  </body>
+</html>

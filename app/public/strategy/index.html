@@ -14,9 +14,11 @@
     <meta property="og:description" content="Bidding on four cards, choosing the trump, asking for it, and feeding points to your partner." />
     <meta property="og:image" content="https://respawnfi.com/og.jpg" />
     <meta name="twitter:card" content="summary_large_image" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&display=swap" rel="stylesheet" />
+    <link rel="preload" href="/fonts/cormorant-garamond.woff2" as="font" type="font/woff2" crossorigin />
+    <style>
+      @font-face { font-family: "Cormorant Garamond"; font-style: normal; font-weight: 300 700; font-display: swap; src: url("/fonts/cormorant-garamond.woff2") format("woff2"); }
+      @font-face { font-family: "Cormorant Garamond"; font-style: italic; font-weight: 300 700; font-display: swap; src: url("/fonts/cormorant-garamond-italic.woff2") format("woff2"); }
+    </style>
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
@@ -231,6 +233,8 @@
       <footer>
         <a href="/">Play</a>
         <a href="/rules/">Rules</a>
+        <a href="/points/">Points counter</a>
+        <a href="/28-vs-29/">28 vs 29</a>
         <a href="https://play.google.com/store/apps/details?id=com.respawnfi.twentyeight">Android app</a>
         <a href="/privacy/">Privacy</a>
       </footer>
