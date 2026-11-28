@@ -9,9 +9,12 @@ friends, card game with bots, trump card game, Indian card game.
 
 ## English (en-IN, also en-US)
 
-**App name** (25/30)
+**App name** (27/30)
 
-> 28 Card Game: Jack & Nine
+> 28 Card Game - Twenty Eight
+
+Every 28 app that ranks puts both "28" and "Twenty Eight" in its name, and "Jack & Nine" is not something anyone
+searches for. If you want to keep the brand, use "Twenty Eight 28: Jack & Nine" (28/30).
 
 **Short description** (77/80)
 
@@ -45,6 +48,8 @@ friends, card game with bots, trump card game, Indian card game.
 > • Free to play. No signup needed.
 >
 > Also playable in any browser at respawnfi.com.
+>
+> Known as Twenty-Eight, 28 or Irupathiyettu (ഇരുപത്തിയെട്ട്), the trump game, and a close cousin of 29 and 56.
 
 ## Hindi (hi-IN)
 

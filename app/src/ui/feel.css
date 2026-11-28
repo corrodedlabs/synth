@@ -1038,6 +1038,26 @@ body {
   letter-spacing: 0.06em;
   text-indent: 0.06em;
 }
+#home-tagline {
+  margin: 2px 0 4px;
+  font-size: 18px;
+  font-style: italic;
+  color: var(--ink-soft);
+  text-align: center;
+}
+#home-links {
+  display: flex;
+  justify-content: center;
+  gap: 20px;
+  font-size: 17px;
+}
+#home-links a {
+  color: var(--ink-soft);
+  text-underline-offset: 3px;
+}
+#home-links a:hover {
+  color: var(--red);
+}
 #home-table {
   position: relative;
   flex: none;
@@ -2166,6 +2186,9 @@ body {
   }
 }
 @media (orientation: portrait) and (max-width: 599px) and (max-height: 739px) {
+  #home-tagline {
+    display: none;
+  }
   #start-screen {
     gap: 4px;
     padding: 6px 16px 12px;

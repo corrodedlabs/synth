@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>28 card game strategy: how to bid, pick trump and play</title>
+    <meta name="description" content="Tips for 28 (Twenty-Eight): how much to bid on four cards, which suit to make trump, when to ask for the trump, and how to feed points to your partner." />
+    <link rel="canonical" href="https://respawnfi.com/strategy/" />
+    <link rel="icon" type="image/png" href="/icons/favicon-64.png" />
+    <meta property="og:type" content="article" />
+    <meta property="og:site_name" content="Twenty-Eight" />
+    <meta property="og:url" content="https://respawnfi.com/strategy/" />
+    <meta property="og:title" content="How to bid and play 28 well" />
+    <meta property="og:description" content="Bidding on four cards, choosing the trump, asking for it, and feeding points to your partner." />
+    <meta property="og:image" content="https://respawnfi.com/og.jpg" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&display=swap" rel="stylesheet" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "Article",
+        "headline": "How to bid and play 28 well",
+        "url": "https://respawnfi.com/strategy/",
+        "image": "https://respawnfi.com/og.jpg",
+        "datePublished": "2026-11-28",
+        "about": "28 (Twenty-Eight), the trick-taking card game"
+      }
+    </script>
+    <style>
+      :root {
+        --paper: #f7f1e7; --paper-hi: #fdfaf3; --paper-lo: #efe5d8;
+        --ink: #241c18; --ink-soft: #3b2f2a; --muted: #6f625b; --line: #ddd0bd;
+        --red: #a33c2e; --red-dark: #7c2c21;
+      }
+      * { box-sizing: border-box; }
+      html { color-scheme: light; }
+      body {
+        margin: 0;
+        background: radial-gradient(ellipse 90% 50% at 50% 0%, var(--paper-hi), transparent 70%), var(--paper);
+        color: var(--ink);
+        font: 500 20px/1.6 "Cormorant Garamond", Georgia, serif;
+        font-variant-numeric: lining-nums;
+        -webkit-font-smoothing: antialiased;
+      }
+      main { max-width: 44rem; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
+      h1 { font-size: clamp(2.4rem, 7vw, 3.4rem); line-height: 1.05; margin: 0 0 0.75rem; font-weight: 600; }
+      h2 {
+        font-size: 1.75rem; line-height: 1.15; font-weight: 600;
+        margin: 2.75rem 0 0.75rem; padding-bottom: 0.5rem; border-bottom: 1px solid var(--line);
+      }
+      h3 { font-size: 1.3rem; margin: 1.5rem 0 0.25rem; font-weight: 600; }
+      p, li { color: var(--ink-soft); }
+      p { margin: 0 0 1rem; }
+      ul, ol { padding-left: 1.3rem; margin: 0 0 1rem; }
+      li { margin-bottom: 0.4rem; }
+      li::marker { font-variant-numeric: lining-nums; }
+      a { color: var(--ink); text-decoration-color: color-mix(in srgb, var(--red) 60%, transparent); text-underline-offset: 3px; }
+      a:hover { color: var(--red-dark); }
+      a:focus-visible { outline: 2px solid var(--red); outline-offset: 3px; border-radius: 3px; }
+      .lead { font-size: 1.25rem; }
+      .top { display: flex; justify-content: space-between; font-style: italic; color: var(--muted); font-size: 1.05rem; margin-bottom: 2rem; }
+      .top a { font-style: normal; text-decoration: none; }
+      .actions { display: flex; flex-wrap: wrap; gap: 0.75rem 1.5rem; align-items: center; margin: 1.5rem 0 0.5rem; }
+      .seal {
+        display: inline-block; padding: 0.45rem 1.2rem 0.55rem; border-radius: 7px;
+        background: var(--red); color: var(--paper-hi); font-weight: 600; text-decoration: none;
+        box-shadow: 0 2px 0 var(--red-dark); transform: rotate(-1.2deg);
+      }
+      .seal:hover { background: var(--red-dark); color: var(--paper-hi); }
+      table { width: 100%; border-collapse: collapse; margin: 0.5rem 0 1rem; }
+      th, td { text-align: left; padding: 0.45rem 0.75rem 0.45rem 0; border-bottom: 1px solid var(--line); }
+      th { font-weight: 600; }
+      td:last-child, th:last-child { text-align: right; padding-right: 0; }
+      .order { font-size: 1.3rem; letter-spacing: 0.04em; color: var(--ink); }
+      .note { font-style: italic; color: var(--muted); }
+      .example { background: var(--paper-lo); border-radius: 8px; padding: 0.9rem 1.1rem; margin: 1rem 0; }
+      .example p:last-child { margin: 0; }
+      footer { margin-top: 3rem; padding-top: 1.25rem; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; font-size: 1.05rem; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <nav class="top" aria-label="Site">
+        <a href="/">← Play 28</a>
+        <span>Strategy</span>
+      </nav>
+
+      <h1>How to bid and play 28 well</h1>
+      <p class="lead">
+        You know the <a href="/rules/">rules of 28</a>. These are the habits that win hands: what to bid on four
+        cards, which suit to make trump, when to ask for it, and how to work with your partner.
+      </p>
+
+      <h2>Count your points first</h2>
+      <p>
+        Jacks are worth 3, nines 2, aces and tens 1. There are 28 points in the deck, so an average hand of eight
+        cards holds 7. A bid of 16 promises more than half of everything, and you will only see four of your eight
+        cards when you make it. You are counting on your partner, and on the four cards still to come.
+      </p>
+      <p>
+        Points matter less than control. The jack is the highest card of its suit, so a jack is a trick you will
+        almost certainly win, and the nine wins once its jack has gone. A suit's jack and nine together are 5 points
+        and the two best cards in it.
+      </p>
+
+      <h2>What to bid on four cards</h2>
+      <p>These are starting points, not laws. Adjust for your table.</p>
+      <table>
+        <thead><tr><th>Your four cards</th><th>Bid up to</th></tr></thead>
+        <tbody>
+          <tr><td>Jack and nine of one suit, plus another card of it</td><td>18 to 20</td></tr>
+          <tr><td>Jack and nine of one suit</td><td>17 or 18</td></tr>
+          <tr><td>Jack and two or three more of one suit</td><td>16 or 17</td></tr>
+          <tr><td>Two jacks of different suits</td><td>16 or 17</td></tr>
+          <tr><td>One jack, nothing else</td><td>pass</td></tr>
+          <tr><td>No jack</td><td>pass</td></tr>
+        </tbody>
+      </table>
+      <ul>
+        <li>
+          <b>Length is power.</b> Three or four cards of your trump suit mean you can keep trumping after the trump is
+          shown. One or two trumps run out fast.
+        </li>
+        <li>
+          <b>Bids of 20 and up cost double.</b> Made, they score +2; set, they lose 4. Only go there with a hand that
+          can't miss.
+        </li>
+        <li>
+          <b>Bidding first, you must open.</b> The first bidder can't pass, so open at 16 and let the others take it
+          from you if your hand is weak.
+        </li>
+        <li>
+          <b>Listen to your partner.</b> If your partner bid and you are thinking of raising them, you are fighting
+          your own team. Raise only with a clearly better trump suit.
+        </li>
+        <li>
+          <b>Make the other team pay for trump.</b> If they open at 16 and you hold a fair hand, bid 17. To win the
+          auction now they must promise 18 or more.
+        </li>
+      </ul>
+
+      <h2>Choosing the trump</h2>
+      <ul>
+        <li>Make trump the suit where you hold the jack, ideally with the nine and one more.</li>
+        <li>With two candidate suits, choose the longer one. You win the other suit's jack anyway.</li>
+        <li>
+          Don't choose a suit just because it has points. A trump suit of only the ace and ten wins little once the
+          opponents' jack and nine come out.
+        </li>
+      </ul>
+
+      <h2>Playing before the trump is shown</h2>
+      <p>
+        Until someone asks, the trump has no power: every trick goes to the highest card of the suit led. Both sides
+        can use that.
+      </p>
+      <ul>
+        <li>
+          <b>As the bidder,</b> lead your trump suit's jack early. Nobody knows it is trump, it wins the trick, and it
+          pulls points out of the others' hands.
+        </li>
+        <li>
+          <b>As a defender,</b> lead suits where you hold the jack, and take your points before the trump comes out and
+          starts cutting your winners.
+        </li>
+        <li>
+          <b>When you can't follow suit and don't ask,</b> anything you throw is safe from counting as a trump, so
+          throw a card you don't need.
+        </li>
+      </ul>
+
+      <h2>When to ask for the trump</h2>
+      <p>You may ask when you can't follow suit. Once you ask, you must play a trump if you hold one.</p>
+      <ul>
+        <li><b>Ask</b> when the trick holds points the other team is about to win, and you probably hold a trump.</li>
+        <li>
+          <b>Don't ask</b> when your partner is already winning the trick. Throw a point card instead, and let them
+          keep it.
+        </li>
+        <li>
+          <b>Don't ask</b> for a trick with no points in it. Revealing the trump helps the bidder as much as you.
+        </li>
+        <li>
+          If you are the bidder's opponent and hold no trumps at all, asking still shows everyone the trump, which
+          can help your partner trump later.
+        </li>
+      </ul>
+
+      <h2>Working with your partner</h2>
+      <ul>
+        <li>
+          <b>Feed points to winning tricks.</b> When your partner is sure to win a trick, play your ace, ten or nine onto
+          it. That is the whole game: points, not tricks, make the bid.
+        </li>
+        <li>
+          <b>Keep points away from losing tricks.</b> When the other team will win, play your kings, queens, eights and
+          sevens.
+        </li>
+        <li>
+          <b>Count the jacks.</b> Remember which jacks have been played. Once a suit's jack is gone, its nine is the
+          boss card.
+        </li>
+        <li>
+          <b>Count the points.</b> If the bidding team needs 18 and has taken 15, every point on the last few tricks
+          decides the hand.
+        </li>
+      </ul>
+
+      <div class="example">
+        <h3>Example</h3>
+        <p>
+          You hold the jack, nine and seven of spades and the ace of hearts. That is 6 points and the top two spades.
+          Bid 18. If you win the auction, make spades trump, lead the jack of spades first while nobody knows it is
+          trump, and save the nine for when the trump is shown.
+        </p>
+      </div>
+
+      <h2>Try it</h2>
+      <p>
+        The fastest way to learn is to play a few hands against the bots, where nobody minds a bad bid. Then bring
+        three friends to a table with a link.
+      </p>
+
+      <div class="actions">
+        <a class="seal" href="/">Play 28 free online</a>
+        <a href="https://play.google.com/store/apps/details?id=com.respawnfi.twentyeight">Get the Android app</a>
+      </div>
+
+      <footer>
+        <a href="/">Play</a>
+        <a href="/rules/">Rules</a>
+        <a href="https://play.google.com/store/apps/details?id=com.respawnfi.twentyeight">Android app</a>
+        <a href="/privacy/">Privacy</a>
+      </footer>
+    </main>
+  </body>
+</html>
