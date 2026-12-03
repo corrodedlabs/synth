@@ -4,7 +4,9 @@ import * as TWEEN from '@tweenjs/tween.js';
 export class SceneManager {
   public scene: THREE.Scene;
   public camera: THREE.PerspectiveCamera;
-  public renderer: THREE.WebGLRenderer;
+  public readonly domElement: HTMLCanvasElement;
+  private renderer: THREE.WebGLRenderer | null = null;
+  private webglFailed = false;
   private resizeObserver: ResizeObserver;
 
   constructor(canvasContainer: HTMLElement) {
@@ -22,26 +24,42 @@ export class SceneManager {
     // Raised and pulled back to show full scene composition
     this.updateCameraForViewport();
 
-    // Renderer setup
-    this.renderer = new THREE.WebGLRenderer({
-      antialias: true,
-      powerPreference: "high-performance",
-      alpha: true // Allow CSS gradient background to show through
-    });
-    this.renderer.setSize(window.innerWidth, window.innerHeight);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    this.renderer.setClearColor(0x000000, 0);
-    
-    // Enable shadow mapping for floating card shadows
-    this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    
-    canvasContainer.appendChild(this.renderer.domElement);
+    // Mount the canvas right away so pointer handlers and layout math have it,
+    // but defer creating the WebGL context until the first frame behind a real
+    // table (not while the opaque start screen is up, or in headless crawlers).
+    this.domElement = document.createElement("canvas");
+    this.domElement.style.width = `${window.innerWidth}px`;
+    this.domElement.style.height = `${window.innerHeight}px`;
+    canvasContainer.appendChild(this.domElement);
 
     // Handle resize
     this.resizeObserver = new ResizeObserver(() => this.onResize());
     this.resizeObserver.observe(canvasContainer);
-    window.addEventListener('resize', () => this.onResize());
+    window.addEventListener("resize", () => this.onResize());
+  }
+
+  private ensureRenderer(): THREE.WebGLRenderer | null {
+    if (this.renderer || this.webglFailed) return this.renderer;
+    try {
+      const renderer = new THREE.WebGLRenderer({
+        canvas: this.domElement,
+        antialias: true,
+        powerPreference: "high-performance",
+        alpha: true, // Allow CSS gradient background to show through
+      });
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      renderer.setClearColor(0x000000, 0);
+
+      // Enable shadow mapping for floating card shadows
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+      this.renderer = renderer;
+    } catch {
+      this.webglFailed = true;
+    }
+    return this.renderer;
   }
 
   private onResize() {
@@ -50,8 +68,13 @@ export class SceneManager {
 
     this.updateCameraForViewport();
 
-    this.renderer.setSize(width, height);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    if (this.renderer) {
+      this.renderer.setSize(width, height);
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    } else {
+      this.domElement.style.width = `${width}px`;
+      this.domElement.style.height = `${height}px`;
+    }
   }
 
   // The default framing is tuned for landscape. Portrait screens get a wider
@@ -73,6 +96,6 @@ export class SceneManager {
 
   public update() {
     TWEEN.update();
-    this.renderer.render(this.scene, this.camera);
+    this.ensureRenderer()?.render(this.scene, this.camera);
   }
 }

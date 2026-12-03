@@ -1,22 +1,23 @@
-import { SceneManager } from './scene/SceneManager';
-import { GameState } from './game/GameState';
-import { storedActiveMatch, storedPlayerName } from './game/GameSession';
-import { inviteLink } from './ui/UiOverlay';
-import { DebugUI } from './debug/DebugUI';
+import { SceneManager } from "./scene/SceneManager";
+import { GameState } from "./game/GameState";
+import { storedActiveMatch, storedPlayerName } from "./game/GameSession";
+import { inviteLink } from "./ui/UiOverlay";
 
-const container = document.getElementById('app')!;
+const container = document.getElementById("app")!;
 const sceneManager = new SceneManager(container);
 const gameState = new GameState(sceneManager);
 
 const params = new URLSearchParams(window.location.search);
 
-// Shadow/lighting tuning panel, only when explicitly requested
-if (params.has('debug')) {
-  new DebugUI(
-    gameState.getLighting(),
-    gameState.getTable(),
-    gameState.getHand()
-  );
+// Shadow/lighting tuning panel, loaded only when explicitly requested
+if (params.has("debug")) {
+  void import("./debug/DebugUI").then(({ DebugUI }) => {
+    new DebugUI(
+      gameState.getLighting(),
+      gameState.getTable(),
+      gameState.getHand()
+    );
+  });
 }
 
 // returning players get their name prefilled

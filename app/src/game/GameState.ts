@@ -99,7 +99,7 @@ export class GameState {
     this.dragControls = new DragControls(
       this.sceneManager.camera,
       this.sceneManager.scene,
-      this.sceneManager.renderer.domElement,
+      this.sceneManager.domElement,
       this.hand,
       {
         mode: () =>
@@ -121,7 +121,7 @@ export class GameState {
       onJoin: (roomName) => this.session?.join(roomName),
       onJoinLink: (name, roomName) => this.joinTable(name, roomName),
       onEmote: (emote) => this.session?.sendEmote(emote),
-      fanTop: () => this.hand.fanScreenTop(this.sceneManager.renderer.domElement),
+      fanTop: () => this.hand.fanScreenTop(this.sceneManager.domElement),
       onStandings: (name) => this.showStandings(name),
       onRefreshRooms: () => this.session?.refreshRooms(),
       onAddBot: (seat) => this.session?.addBot(seat),
@@ -491,7 +491,7 @@ export class GameState {
   // Float an emote bubble by its sender's seat: opponents at their enso
   // markers, our own from the bottom edge (clear of the bid/result panels).
   private showEmote(seat: PlayerIndex, emote: string) {
-    const canvas = this.sceneManager.renderer.domElement;
+    const canvas = this.sceneManager.domElement;
     const label = seat === 0 ? null : document.getElementById(`seat-label-${seat}`);
     const rect = label?.getBoundingClientRect();
     const screen = seat === 0
@@ -801,7 +801,7 @@ export class GameState {
     const card = this.hand.getCards().find((handCard) => handCard.mesh.userData.modelId === cardId);
     if (!card) return null;
     const projected = card.mesh.position.clone().project(this.sceneManager.camera);
-    const canvas = this.sceneManager.renderer.domElement;
+    const canvas = this.sceneManager.domElement;
     return {
       x: ((projected.x + 1) / 2) * canvas.clientWidth,
       y: ((1 - projected.y) / 2) * canvas.clientHeight,
@@ -816,7 +816,7 @@ export class GameState {
     const card = this.hand.getCards().find((handCard) => handCard.mesh.userData.modelId === cardId);
     const centre = this.cardScreenPosition(cardId);
     if (!card || !centre) return null;
-    const canvas = this.sceneManager.renderer.domElement;
+    const canvas = this.sceneManager.domElement;
     const rect = canvas.getBoundingClientRect();
     const bounds = objectScreenBounds(card.mesh, this.sceneManager.camera, canvas);
     const steps = 12;
@@ -834,11 +834,11 @@ export class GameState {
   }
 
   public playedCardScreenBounds() {
-    return this.playArea.playedCardScreenBounds(this.sceneManager.renderer.domElement);
+    return this.playArea.playedCardScreenBounds(this.sceneManager.domElement);
   }
 
   public handCardScreenBounds() {
-    return this.hand.cardScreenBounds(this.sceneManager.renderer.domElement);
+    return this.hand.cardScreenBounds(this.sceneManager.domElement);
   }
 
   public update() {

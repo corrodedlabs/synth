@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/png" href="/icons/favicon-64.png" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <link rel="preload" href="/fonts/cormorant-garamond.woff2" as="font" type="font/woff2" crossorigin />
     <style>
       @font-face { font-family: "Cormorant Garamond"; font-style: normal; font-weight: 300 700; font-display: swap; src: url("/fonts/cormorant-garamond.woff2") format("woff2"); }
@@ -15,7 +15,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <title>28 Card Game Online: play Twenty-Eight with friends or bots</title>
-    <meta name="description" content="Play 28 (Twenty-Eight), the trick-taking card game, free in your browser. Bid, pick a secret trump and take the tricks with friends by link, or against bots. No signup." />
+    <meta name="description" content="Play 28 (Twenty-Eight) card game free online. Bid, pick a secret trump and win tricks with friends via WhatsApp link or against bots. No signup needed." />
     <link rel="canonical" href="https://respawnfi.com/" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Twenty-Eight" />
@@ -30,20 +30,31 @@
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
-        "@type": "VideoGame",
-        "name": "Twenty-Eight (28)",
-        "alternateName": ["28 card game", "Twenty Eight", "28 Card Game - Twenty Eight", "Jack & Nine"],
-        "url": "https://respawnfi.com/",
-        "description": "The trick-taking card game 28 for four players in two teams, online with friends or bots.",
-        "genre": ["Card game", "Trick-taking"],
-        "numberOfPlayers": { "@type": "QuantitativeValue", "value": 4 },
-        "playMode": ["MultiPlayer", "SinglePlayer"],
-        "gamePlatform": ["Web browser", "Android"],
-        "applicationCategory": "Game",
-        "operatingSystem": "Any",
-        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
-        "image": "https://respawnfi.com/og.jpg",
-        "sameAs": ["https://play.google.com/store/apps/details?id=com.respawnfi.twentyeight"]
+        "@graph": [
+          {
+            "@type": "WebSite",
+            "name": "Twenty-Eight (28 Card Game)",
+            "alternateName": ["28 Card Game", "RespawnFi 28"],
+            "url": "https://respawnfi.com/"
+          },
+          {
+            "@type": "VideoGame",
+            "name": "Twenty-Eight (28)",
+            "alternateName": ["28 card game", "Twenty Eight", "28 Card Game - Twenty Eight", "Thuruppu", "Irupathiyettu", "28 Cheettukali", "Jack & Nine"],
+            "url": "https://respawnfi.com/",
+            "description": "The trick-taking card game 28 for four players in two teams, online with friends or bots.",
+            "genre": ["Card game", "Trick-taking"],
+            "numberOfPlayers": { "@type": "QuantitativeValue", "value": 4 },
+            "playMode": ["MultiPlayer", "SinglePlayer"],
+            "gamePlatform": ["Web browser", "Android"],
+            "applicationCategory": "Game",
+            "operatingSystem": "Any",
+            "publisher": { "@type": "Organization", "name": "Corroded Labs", "url": "https://respawnfi.com/" },
+            "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+            "image": "https://respawnfi.com/og.jpg",
+            "sameAs": ["https://play.google.com/store/apps/details?id=com.respawnfi.twentyeight"]
+          }
+        ]
       }
     </script>
     <style>
@@ -1055,8 +1066,8 @@
             Get the app on Google Play
           </a>
           <nav id="home-links" aria-label="Learn the game">
-            <a href="/rules/" target="_blank" rel="noopener">How to play 28</a>
-            <a href="/strategy/" target="_blank" rel="noopener">Bidding tips</a>
+            <a href="/rules/">How to play 28</a>
+            <a href="/strategy/">Bidding tips</a>
           </nav>
           <div id="room-browser" class="hidden">
             <div class="browser-title">Open tables</div>
@@ -1087,6 +1098,7 @@
               <a href="/strategy/">Bidding tips</a>
               <a href="/points/">Points counter</a>
               <a href="/28-vs-29/">28 vs 29</a>
+              <a href="/privacy/">Privacy</a>
             </nav>
           </section>
         </div>

@@ -11,3 +11,66 @@
   # Must be wss:// — Netlify serves over https. Override per-site in the
   # Netlify UI if the fly app name differs.
   VITE_SERVER_URL = "wss://twenty-eight-game.fly.dev/test"
+
+# Consolidate the default Netlify subdomain onto the canonical domain so search
+# engines don't crawl or index a duplicate copy.
+[[redirects]]
+  from = "https://twenty-eight-game.netlify.app/*"
+  to = "https://respawnfi.com/:splat"
+  status = 301
+  force = true
+
+[[redirects]]
+  from = "http://twenty-eight-game.netlify.app/*"
+  to = "https://respawnfi.com/:splat"
+  status = 301
+  force = true
+
+# Retire the legacy /open-app URL cleanly onto the homepage.
+[[redirects]]
+  from = "/open-app"
+  to = "/"
+  status = 301
+  force = true
+
+[[redirects]]
+  from = "/open-app/*"
+  to = "/"
+  status = 301
+  force = true
+
+# Vite emits content-hashed filenames under /assets/, safe to cache forever.
+[[headers]]
+  for = "/assets/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
+
+[[headers]]
+  for = "/fonts/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
+
+[[headers]]
+  for = "/textures/*"
+  [headers.values]
+    Cache-Control = "public, max-age=2592000"
+
+[[headers]]
+  for = "/icons/*"
+  [headers.values]
+    Cache-Control = "public, max-age=2592000"
+
+[[headers]]
+  for = "/og.jpg"
+  [headers.values]
+    Cache-Control = "public, max-age=604800"
+
+[[headers]]
+  for = "/open-app"
+  [headers.values]
+    X-Robots-Tag = "noindex, nofollow"
+
+[[headers]]
+  for = "/open-app/*"
+  [headers.values]
+    X-Robots-Tag = "noindex, nofollow"

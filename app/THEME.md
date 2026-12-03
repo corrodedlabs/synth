@@ -2,7 +2,7 @@
 
 This document defines the visual language for the 28 card game UI. Use this as a reference when generating mockups, assets, or implementing new features.
 
-![Reference Mockup](public/textures/zen-mockup-reference.png)
+![Reference Mockup](assets-source/textures/zen-mockup-reference.png)
 
 ---
 
@@ -177,12 +177,12 @@ no borders, no bright colors, tranquil meditative atmosphere
 
 | Asset | Path |
 |-------|------|
-| Card sprite sheet | `public/textures/zen-cards-sprite.webp` (source: `.png`) |
-| Card back, for the 3D table | `public/textures/zen-card-back.webp` (source: `.png`) |
+| Card sprite sheet | `public/textures/zen-cards-sprite.webp` (source: `assets-source/textures/zen-cards-sprite.png`) |
+| Card back, for the 3D table | `public/textures/zen-card-back.webp` (source: `assets-source/textures/zen-card-back.png`) |
 | Card back, small, for CSS | `public/textures/zen-card-back-small.webp` (240px wide) |
-| Ensō | `public/textures/enso.webp` (512px; source: `enso.png`, 1024px) |
-| Reference mockup | `public/textures/zen-mockup-reference.png` |
+| Ensō | `public/textures/enso.webp` (512px; source: `assets-source/textures/enso.png`, 1024px) |
+| Reference mockup | `assets-source/textures/zen-mockup-reference.png` |
 
-The game loads only the `.webp` files; the `.png` files are the full-size sources, kept for re-exporting.
+The game loads only the `.webp` files; the `.png` files live outside `public/` under `assets-source/` so they are kept for re-exporting without being deployed to Netlify.
 Re-export with `cwebp -q 90 -m 6` (sprite), `-q 88` (back), `-q 82 -resize 240 0` (small back) and
 `-q 85 -alpha_q 90 -resize 512 512` (ensō).
