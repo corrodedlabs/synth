@@ -23,11 +23,25 @@
                         (putenv "GAME-PORT" PORT)])
 
 ;; A diagnostics report is long, and it belongs in the reports table, not the
-;; logs, which get its size instead.
+;; logs, which get its size instead. Ops metrics requests carry a bearer token
+;; that must never reach the logs.
 (define (loggable text)
-  (if (and (string? text) (regexp-match? #rx"^\\(diagnostics " text))
-      (format "(diagnostics … ~a chars)" (string-length text))
-      text))
+  (cond
+    ((and (string? text) (regexp-match? #rx"^\\(diagnostics " text))
+     (format "(diagnostics … ~a chars)" (string-length text)))
+    ((and (string? text) (regexp-match? #rx"^\\(ops-metrics " text))
+     "(ops-metrics [redacted])")
+    (else text)))
+
+(define *server-started-at* (current-seconds))
+(define *connection-platforms* (make-hasheq))
+
+(define (remember-connection-platform! connection platform)
+  (when (or (string? platform) (symbol? platform))
+    (hash-set! *connection-platforms* connection (format "~a" platform))))
+
+(define (connection-platform connection)
+  (hash-ref *connection-platforms* connection "unknown"))
 
 (define (connection-handler c state)
   (displayln  (format "handler called ~a" c))
@@ -71,7 +85,9 @@
            release-user
            create-bot-user
            convert-to-bot!
-           make-ghost-user)
+           make-ghost-user
+           set-user-platform!
+           user-platform)
 
   (require net/rfc6455)
   (require racket/async-channel)
@@ -88,6 +104,14 @@
   (struct user ([connection #:mutable] [email #:mutable] [hand #:mutable] comm pic-url))
 
   (define *connected-users* (make-hash))
+  (define *user-platforms* (make-hash))
+
+  (define (set-user-platform! email platform)
+    (unless (equal? (format "~a" platform) "unknown")
+      (hash-set! *user-platforms* (format "~a" email) (format "~a" platform))))
+
+  (define (user-platform email)
+    (hash-ref *user-platforms* (format "~a" email) "unknown"))
 
   ;; first contact creates the user; the same email connecting again (a
   ;; refreshed page, a dropped link re-established) rebinds the existing
@@ -899,6 +923,10 @@
                        (λ (e)
                          (displayln (format "game ~a aborted: ~a"
                                             name (exn-message e)))
+                         (record-match-outcome!
+                          (for/list ((m members) #:unless (bot-user? m))
+                            (user-platform (user-email m)))
+                          'abandoned)
                          (end-match! name members)
                          (for-each (λ (member)
                                      (unless (bot-user? member)
@@ -959,6 +987,10 @@
                            ;; the books: who finished the match, who won
                            (record-match! name started-at hand-number winner
                                           evens odds (map user-email members))
+                           (record-match-outcome!
+                            (for/list ((m members) #:unless (bot-user? m))
+                              (user-platform (user-email m)))
+                            'completed)
                            (end-match! name members)
                            'game-started)]
                      [else
@@ -1137,6 +1169,7 @@
 ;; else is unseated (closing their tables if they were hosting) and
 ;; forgotten.
 (define (handle-disconnect connection)
+  (hash-remove! *connection-platforms* connection)
   (define users (users-with-connection connection))
   (for-each
    (λ (u)
@@ -1263,10 +1296,31 @@
     (let ((text message)
           (message (read (open-input-string message))))
       (displayln (format "message is ~a"
-                         (if (and (pair? message) (eq? (car message) 'diagnostics)) (loggable text) message)))
+                         (if (and (pair? message)
+                                  (memq (car message) '(diagnostics ops-metrics)))
+                             (loggable text)
+                             message)))
       (case (car message)
       ;; liveness probe (keeps proxies from culling idle sockets)
       ((ping) 'pong)
+
+      ;; read-only operational metrics for Corroded Ops (authenticated by OPS_METRICS_TOKEN)
+      ((ops-metrics)
+       (let ((expected (getenv "OPS_METRICS_TOKEN"))
+             (sent (and (pair? (cdr message)) (cadr message))))
+         (if (and expected
+                  (positive? (string-length expected))
+                  (string? sent)
+                  (equal? sent expected))
+             (let* ((emails (get-connected-users-email))
+                    (live-web (for/sum ((e emails))
+                                (if (equal? (user-platform e) "web") 1 0)))
+                    (live-android (for/sum ((e emails))
+                                    (if (equal? (user-platform e) "android") 1 0)))
+                    (live-games (length (load-live-matches)))
+                    (uptime (max 0 (- (current-seconds) *server-started-at*))))
+               `(ops-metrics-ok ,(ops-metrics-json live-web live-android live-games uptime)))
+             '(error unauthorized))))
 
       ;; the Android app's diagnostics, for fixing problems on phones we don't
       ;; have: stored in the reports table (see storage.rkt), linked to no user
@@ -1275,11 +1329,19 @@
            '(done)
            '(error report-refused)))
 
-      ;; an installed app says who it is; see client-hello-reply
-      ((client-hello) (client-hello-reply (caddr message)))
+      ;; an installed app (or web client) says who it is; see client-hello-reply
+      ((client-hello)
+       (when (pair? (cdr message))
+         (remember-connection-platform! connection (cadr message)))
+       (client-hello-reply (caddr message)))
 
       ;; user messages
-      ((connect-user) (connect-new-user connection (cadr message) (caddr message)))
+      ((connect-user)
+       (let* ((email (cadr message))
+              (plat (connection-platform connection)))
+         (set-user-platform! email plat)
+         (record-session! email (user-platform email))
+         (connect-new-user connection email (caddr message))))
 
       ;; room messages — each change pushes the fresh table list to every
       ;; connected browser-screen user, so "open tables" stays live

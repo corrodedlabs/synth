@@ -398,6 +398,7 @@ export class GameSession {
       });
       this.socket = socket;
 
+      socket.send({ _tag: "ClientHello", platform: "web", version: 1 });
       socket.send({ _tag: "ConnectUser", email: this.email, picUrl: "none" });
       // connect-user is acked with an unparseable #<void>; give the server a
       // beat so the user exists before the room is created.
