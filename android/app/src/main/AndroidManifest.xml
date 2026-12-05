@@ -25,6 +25,12 @@
         android:hardwareAccelerated="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:allowBackup="false">
+        <meta-data
+            android:name="io.sentry.dsn"
+            android:value="https://7ea391e614316cd9031be6fbf2305841@o4512550811009024.ingest.de.sentry.io/4512550910427216" />
+        <meta-data android:name="io.sentry.send-default-pii" android:value="false" />
+        <meta-data android:name="io.sentry.traces.sample-rate" android:value="0.1" />
+        <meta-data android:name="io.sentry.anr.enable" android:value="true" />
         <activity
             android:name=".GameActivity"
             android:exported="true"
