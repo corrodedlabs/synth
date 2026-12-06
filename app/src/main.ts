@@ -1,3 +1,4 @@
+import "./sentry";
 import { SceneManager } from "./scene/SceneManager";
 import { GameState } from "./game/GameState";
 import { storedActiveMatch, storedPlayerName } from "./game/GameSession";

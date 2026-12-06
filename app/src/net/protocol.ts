@@ -568,6 +568,7 @@ function decodeSnapshot(body: SExpr | undefined): MatchSnapshot | null {
 // --- client commands ---
 
 export type ClientCommand =
+  | { readonly _tag: "ClientHello"; readonly platform: "web"; readonly version: number }
   | { readonly _tag: "ConnectUser"; readonly email: string; readonly picUrl: string }
   | {
       readonly _tag: "MakeRoom";
@@ -601,6 +602,8 @@ export type ClientCommand =
 
 export function encodeCommand(command: ClientCommand): string {
   switch (command._tag) {
+    case "ClientHello":
+      return writeSExpr([sym("client-hello"), command.platform, command.version]);
     case "ConnectUser":
       return writeSExpr([sym("connect-user"), command.email, command.picUrl]);
     case "MakeRoom":

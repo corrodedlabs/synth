@@ -20,10 +20,16 @@
          email->player-id
          email->player-name
          save-report!
-         recent-reports)
+         recent-reports
+         record-session!
+         record-match-outcome!
+         ops-metrics-json)
 
 (require db)
+(require json)
 (require racket/async-channel)
+(require racket/date)
+(require racket/list)
 
 ;; the worker's job channel, or #f when storage is off
 (define *jobs* (box #f))
@@ -138,7 +144,18 @@
    "CREATE TABLE IF NOT EXISTS reports (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       received_at INTEGER NOT NULL,
-      body TEXT NOT NULL)"))
+      body TEXT NOT NULL)"
+   "CREATE TABLE IF NOT EXISTS sessions_daily (
+      day TEXT NOT NULL,
+      platform TEXT NOT NULL,
+      player_id TEXT NOT NULL,
+      PRIMARY KEY (day, platform, player_id))"
+   "CREATE TABLE IF NOT EXISTS match_events_daily (
+      day TEXT NOT NULL,
+      platform TEXT NOT NULL,
+      completed INTEGER NOT NULL DEFAULT 0,
+      abandoned INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (day, platform))"))
 
 ;; ---------------------------------------------------------------------
 ;; live matches: one row per running match, replaced wholesale at match
@@ -262,6 +279,185 @@
                              ORDER BY id DESC LIMIT $1"
                           limit)))))
 
+;; ---------------------------------------------------------------------
+;; anonymous platform rollups for Corroded Ops (web vs. android):
+;; keyed only by UTC day, platform and the existing random player id —
+;; no PII, no cookies, honors app/public/privacy/index.html
+
+(define (normalize-platform p)
+  (let ((s (format "~a" p)))
+    (cond
+      ((equal? s "android") "android")
+      ((equal? s "web") "web")
+      (else "unknown"))))
+
+(define (utc-day [sec (current-seconds)])
+  (let ((d (seconds->date sec #f)))
+    (format "~a-~a-~a"
+            (date-year d)
+            (~a (date-month d) #:min-width 2 #:align 'right #:pad-string "0")
+            (~a (date-day d) #:min-width 2 #:align 'right #:pad-string "0"))))
+
+(define (record-session! email platform)
+  (unless (bot-email? email)
+    (let ((day (utc-day))
+          (plat (normalize-platform platform))
+          (pid (email->player-id email)))
+      (post! (λ (c)
+               (query-exec c
+                           "INSERT OR IGNORE INTO sessions_daily (day, platform, player_id)
+                            VALUES ($1, $2, $3)"
+                           day plat pid))))))
+
+;; platforms: list of platform strings for the human seats in the match
+;; outcome: 'completed or 'abandoned
+(define (record-match-outcome! platforms outcome)
+  (let ((day (utc-day))
+        (distinct-plats (remove-duplicates (map normalize-platform platforms)))
+        (c-inc (if (eq? outcome 'completed) 1 0))
+        (a-inc (if (eq? outcome 'abandoned) 1 0)))
+    (unless (null? distinct-plats)
+      (post! (λ (c)
+               (for-each
+                (λ (plat)
+                  (query-exec c
+                              "INSERT INTO match_events_daily (day, platform, completed, abandoned)
+                               VALUES ($1, $2, $3, $4)
+                               ON CONFLICT(day, platform) DO UPDATE SET
+                                 completed = completed + $3,
+                                 abandoned = abandoned + $4"
+                              day plat c-inc a-inc))
+                distinct-plats))))))
+
+(define (safe-parse-json text)
+  (with-handlers ((exn:fail? (λ (_) #f)))
+    (string->jsexpr text)))
+
+(define (summarize-reports-24h c since-sec)
+  (let* ((rows (query-list c "SELECT body FROM reports WHERE received_at >= $1" since-sec))
+         (total (length rows))
+         (fps-vals '())
+         (unsupported 0)
+         (legacy 0)
+         (gpu-total 0))
+    (for-each
+     (λ (body)
+       (let ((obj (safe-parse-json body)))
+         (when (hash? obj)
+           (when (or (hash-ref obj 'unsupported #f)
+                     (hash-ref obj 'gpu_problem #f)
+                     (hash-ref obj 'unsupported_reason #f))
+             (set! unsupported (add1 unsupported)))
+           (let ((table (hash-ref obj 'table #f)))
+             (when (hash? table)
+               (let ((fps (hash-ref table 'fps #f)))
+                 (when (and (number? fps) (positive? fps))
+                   (set! fps-vals (cons fps fps-vals))))
+               (let ((path (hash-ref table 'gpu_path #f)))
+                 (when (string? path)
+                   (set! gpu-total (add1 gpu-total))
+                   (when (regexp-match? #rx"1\\.1|legacy|fallback" (string-downcase path))
+                     (set! legacy (add1 legacy))))))))))
+     rows)
+    (values total
+            (if (null? fps-vals)
+                'null
+                (/ (round (* 10.0 (/ (apply + fps-vals) (length fps-vals)))) 10.0))
+            unsupported
+            (if (zero? gpu-total)
+                'null
+                (/ (round (* 1000.0 (/ legacy gpu-total))) 10.0)))))
+
+(define (ops-metrics-json live-web live-android live-games uptime-sec)
+  (let* ((now (current-seconds))
+         (day-today (utc-day now))
+         (day-7d (utc-day (- now (* 6 86400))))
+         (day-30d (utc-day (- now (* 29 86400))))
+         (since-24h (- now 86400))
+         (iso-now (parameterize ([date-display-format 'iso-8601])
+                    (format "~aZ" (date->string (seconds->date now #f) #t)))))
+    (define (platform-stats c plat)
+      (define dau (query-value c
+                               "SELECT COUNT(DISTINCT player_id) FROM sessions_daily
+                                WHERE platform = $1 AND day = $2"
+                               plat day-today))
+      (define wau (query-value c
+                               "SELECT COUNT(DISTINCT player_id) FROM sessions_daily
+                                WHERE platform = $1 AND day >= $2"
+                               plat day-7d))
+      (define mau (query-value c
+                               "SELECT COUNT(DISTINCT player_id) FROM sessions_daily
+                                WHERE platform = $1 AND day >= $2"
+                               plat day-30d))
+      (define completed (or (query-value c
+                                         "SELECT COALESCE(SUM(completed), 0) FROM match_events_daily
+                                          WHERE platform = $1 AND day = $2"
+                                         plat day-today)
+                            0))
+      (define abandoned (or (query-value c
+                                         "SELECT COALESCE(SUM(abandoned), 0) FROM match_events_daily
+                                          WHERE platform = $1 AND day = $2"
+                                         plat day-today)
+                            0))
+      (values dau wau mau completed abandoned))
+    (ask
+     (jsexpr->string
+      (hasheq 'appId "twenty-eight"
+              'generatedAt iso-now
+              'windowHours 24
+              'health (hasheq 'ok #t 'dbOk #f 'uptimeSec uptime-sec
+                              'activeConnections (+ live-web live-android)
+                              'liveSessions live-games)
+              'byPlatform (hasheq)
+              'issues '()
+              'custom (hasheq 'liveWeb live-web 'liveAndroid live-android)))
+     (λ (c)
+       (define-values (w-dau w-wau w-mau w-comp w-aban) (platform-stats c "web"))
+       (define-values (a-dau a-wau a-mau a-comp a-aban) (platform-stats c "android"))
+       (define-values (reports-24h avg-fps unsupported-24h legacy-pct)
+         (summarize-reports-24h c since-24h))
+       (define issues
+         (if (>= unsupported-24h 1)
+             (list (hasheq 'id (format "synth-gpu-unsupported-~a" day-today)
+                           'severity (if (>= unsupported-24h 5) "medium" "info")
+                           'platform "android"
+                           'title (format "~a Android device(s) hit unsupported Vulkan screen" unsupported-24h)
+                           'summary (format "~a unsupported-GPU diagnostics reports received in the last 24h (out of ~a total reports)."
+                                            unsupported-24h reports-24h)
+                           'count unsupported-24h))
+             '()))
+       (jsexpr->string
+        (hasheq
+         'appId "twenty-eight"
+         'generatedAt iso-now
+         'windowHours 24
+         'health (hasheq 'ok #t
+                         'dbOk #t
+                         'uptimeSec uptime-sec
+                         'activeConnections (+ live-web live-android)
+                         'liveSessions live-games)
+         'byPlatform (hasheq
+                      'web (hasheq 'dau w-dau
+                                   'wau w-wau
+                                   'mau w-mau
+                                   'coreActions w-comp
+                                   'coreActionLabel "matches_completed")
+                      'android (hasheq 'dau a-dau
+                                       'wau a-wau
+                                       'mau a-mau
+                                       'coreActions a-comp
+                                       'coreActionLabel "matches_completed"
+                                       'avgFps avg-fps))
+         'issues issues
+         'custom (hasheq 'liveWeb live-web
+                         'liveAndroid live-android
+                         'liveMatches live-games
+                         'reports24h reports-24h
+                         'unsupportedGpu24h unsupported-24h
+                         'vulkanLegacyPct legacy-pct
+                         'abandonedMatchesWeb w-aban
+                         'abandonedMatchesAndroid a-aban)))))))
+
 (module+ test
   (require rackunit)
 
@@ -334,6 +530,29 @@
     (check-false (save-report! (make-string 16385 #\x)))
     (check-equal? (map caddr (recent-reports 10))
                   '("{\"report\":1,\"n\":2}" "{\"report\":1,\"n\":1}")))
+
+  (test-case "platform sessions, match outcomes, and ops-metrics-json split web vs android"
+    (record-session! "asha-aaa111@game.local" "web")
+    (record-session! "badri-bbb222@game.local" "web")
+    (record-session! "dev-ccc333@game.local" "android")
+    (record-session! "bot-1" "web") ; bots ignored
+    (record-match-outcome! '("web" "android") 'completed)
+    (record-match-outcome! '("web") 'abandoned)
+    (save-report! "{\"table\":{\"fps\":58.5,\"gpu_path\":\"vulkan-1.1-fallback\"}}")
+    (save-report! "{\"unsupported_reason\":\"missing scalarBlockLayout\"}")
+    (let* ((parsed (string->jsexpr (ops-metrics-json 2 1 1 3600)))
+           (by-plat (hash-ref parsed 'byPlatform))
+           (web (hash-ref by-plat 'web))
+           (android (hash-ref by-plat 'android))
+           (custom (hash-ref parsed 'custom)))
+      (check-equal? (hash-ref parsed 'appId) "twenty-eight")
+      (check-equal? (hash-ref web 'dau) 2)
+      (check-equal? (hash-ref android 'dau) 1)
+      (check-equal? (hash-ref web 'coreActions) 1)
+      (check-equal? (hash-ref android 'coreActions) 1)
+      (check-equal? (hash-ref android 'avgFps) 58.5)
+      (check-equal? (hash-ref custom 'unsupportedGpu24h) 1)
+      (check-equal? (hash-ref custom 'abandonedMatchesWeb) 1)))
 
   (storage-stop!)
   (delete-file test-db))
