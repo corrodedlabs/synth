@@ -2967,7 +2967,8 @@ body {
 /* The cramped windows: too low for the seal's row over the scale. The seal goes, what's at stake joins the line
    over the scale, and Pass ends it. The picked bid is the seal now: a touch picks, and a second touch bids. */
 @media (orientation: portrait) and (max-height: 520px),
-  (orientation: landscape) and (max-height: 400px) and (max-width: 799px),
+  (orientation: landscape) and (max-height: 340px) and (max-width: 799px),
+  (orientation: landscape) and (max-height: 400px) and (max-width: 599px),
   (min-width: 701px) and (max-width: 767px) and (min-height: 551px) and (max-height: 699px),
   (min-width: 701px) and (min-height: 551px) and (max-height: 599px) {
   #bid-panel:not(.hidden) {
