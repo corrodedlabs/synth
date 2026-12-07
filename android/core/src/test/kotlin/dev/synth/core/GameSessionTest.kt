@@ -56,7 +56,6 @@ private class Harness(scope: CoroutineScope) : SessionCallbacks {
     var state = initialGameModel
     val actions = mutableListOf<GameAction>()
     val statuses = mutableListOf<String>()
-    val roomLists = mutableListOf<List<RoomInfo>>()
     val emotes = mutableListOf<Pair<Int, String>>()
     val abandoned = mutableListOf<String>()
     var resolved = 0
@@ -91,7 +90,6 @@ private class Harness(scope: CoroutineScope) : SessionCallbacks {
     override fun getModel() = state
     override fun getPacing() = profile
     override fun status(text: String) { statuses.add(text) }
-    override fun rooms(rooms: List<RoomInfo>) { roomLists.add(rooms) }
     override fun emote(seat: PlayerIndex, emote: String) { emotes.add(seat to emote) }
     override fun seatAbandoned(name: String) { abandoned.add(name) }
     override fun seatResolved() { resolved++ }
@@ -103,6 +101,7 @@ private class Harness(scope: CoroutineScope) : SessionCallbacks {
 private const val ME = "asha-abc123@game.local"
 private const val HELLO = "(client-hello \"android\" 1)"
 private const val CONNECT = "(connect-user \"$ME\" \"none\")"
+private const val FIND = "(find-match \"$ME\")"
 private const val MIN_DEAL = "(hand \"$ME\" (#s(card jack 7 club 3) #s(card seven 0 heart 0)))"
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -128,12 +127,12 @@ class GameSessionTest {
     @Test
     fun `says hello first and does not wait for an answer`() = runTest {
         val h = harness()
-        h.session.browseTables("Asha")
+        h.session.findMatch("Asha")
         settle()
         assertEquals(listOf(HELLO, CONNECT), h.socket.sent)
         // the beat passes with no reply at all, as with an old server
         settle(CONNECT_BEAT_MS)
-        assertEquals(listOf(HELLO, CONNECT, "(get-active-rooms)"), h.socket.sent)
+        assertEquals(listOf(HELLO, CONNECT, FIND), h.socket.sent)
     }
 
     @Test
@@ -178,7 +177,7 @@ class GameSessionTest {
     fun `an existing player id is kept and an empty name falls back`() = runTest {
         val h = harness()
         h.store.playerId = "zzz999"
-        h.session.browseTables("   ")
+        h.session.findMatch("   ")
         settle()
         assertEquals("player-zzz999@game.local", h.session.email)
         assertEquals("Player", h.session.displayName)
@@ -238,15 +237,17 @@ class GameSessionTest {
     }
 
     @Test
-    fun `browse then join on the same connection`() = runTest {
+    fun `standings then join on the same connection`() = runTest {
         val h = harness()
-        h.session.browseTables("Asha")
+        h.session.showStandings("Asha")
         settle(CONNECT_BEAT_MS)
+        // a table list, should a server still send one, changes nothing
+        val before = h.actions.toList()
         h.socket.receive("(active-rooms (((host . \"h@x\") (name . \"t\") (members \"h@x\"))))")
         settle()
-        assertEquals(listOf(RoomInfo("h@x", "t", listOf("h@x"), 6)), h.roomLists.last())
+        assertEquals(before, h.actions)
 
-        h.session.join("t")
+        h.session.joinByLink("Asha", "t")
         assertEquals("(join-room \"t\" \"$ME\")", h.socket.sent.last())
         h.socket.receive("(room-members \"t\" (\"$ME\" \"h@x\") 2)")
         settle()
@@ -261,13 +262,128 @@ class GameSessionTest {
         settle()
         assertEquals(GamePhase.IDLE, h.state.phase)
         assertEquals("You left the table.", h.statuses.last())
-        assertEquals("(get-active-rooms)", h.socket.sent.last())
+        assertEquals("(leave-room \"t\" \"$ME\")", h.socket.sent.last())
+        assertFalse(h.state.online)
+    }
+
+    // --- Play online ---
+
+    @Test
+    fun `play online searches, counts down and is seated with no lobby`() = runTest {
+        val h = harness()
+        h.session.findMatch("Asha")
+        settle(CONNECT_BEAT_MS)
+        assertEquals(FIND, h.socket.sent.last())
+        assertEquals(GamePhase.SEARCHING, h.state.phase)
+        assertEquals(SearchState(1, emptyList(), null), h.state.search)
+
+        h.socket.receive("searching", "(search-status ((found . 1) (names \"Asha\") (seconds-left . 5)))")
+        settle()
+        assertEquals(SearchState(1, listOf("Asha"), 5), h.state.search)
+        h.socket.receive("(search-status ((found . 2) (names \"Asha\" \"Birju\") (seconds-left . 15)))")
+        settle()
+        assertEquals(SearchState(2, listOf("Asha", "Birju"), 15), h.state.search)
+
+        h.session.playBotsNow()
+        assertEquals("(play-bots-now \"$ME\")", h.socket.sent.last())
+        h.socket.receive("match-starting", "(room-members \"online-1\" (bot-2 \"b@x\" bot-1 \"$ME\") 2)", "(game-started)", MIN_DEAL)
+        settle()
+        assertTrue(h.state.online)
+        assertNull(h.state.search)
+        assertEquals("Online match", h.state.roomName)
+        assertEquals(GamePhase.BIDDING, h.state.phase)
+        assertEquals(2, h.state.matchTarget)
+        assertEquals(ME, h.store.activeMatch)
+        // partners sit across: the other human is at view 2
+        assertEquals("b@x", h.state.seatMembers?.get(2))
+
+        // a late status after we were seated changes nothing
+        h.socket.receive("(search-status ((found . 2) (names) (seconds-left . 3)))")
+        settle()
+        assertNull(h.state.search)
+    }
+
+    @Test
+    fun `cancel goes back to the start screen at once`() = runTest {
+        val h = harness()
+        h.session.findMatch("Asha")
+        settle(CONNECT_BEAT_MS)
+        h.session.cancelSearch()
+        assertEquals("(cancel-search \"$ME\")", h.socket.sent.last())
+        assertEquals(initialGameModel, h.state)
+        // bots-now and a second cancel go nowhere once we stopped
+        val sent = h.socket.sent.size
+        h.session.playBotsNow()
+        h.session.cancelSearch()
+        assertEquals(sent, h.socket.sent.size)
+        h.socket.receive("search-cancelled", "(search-status ((found . 1) (names) (seconds-left . 4)))")
+        settle()
+        assertEquals(initialGameModel, h.state)
+
+        // and the same connection searches again
+        h.session.findMatch("Asha")
+        assertEquals(1, h.sockets.size)
+        assertEquals(FIND, h.socket.sent.last())
+        assertEquals(GamePhase.SEARCHING, h.state.phase)
+    }
+
+    @Test
+    fun `a server-ended search returns to the start screen`() = runTest {
+        val h = harness()
+        h.session.findMatch("Asha")
+        settle(CONNECT_BEAT_MS)
+        h.socket.receive("search-cancelled")
+        settle()
+        assertEquals(GamePhase.IDLE, h.state.phase)
+    }
+
+    @Test
+    fun `already-in-match while searching rejoins the match`() = runTest {
+        val h = harness()
+        h.session.findMatch("Asha")
+        settle(CONNECT_BEAT_MS)
+        h.socket.receive("(error already-in-match)")
+        settle()
+        assertEquals("(rejoin \"$ME\")", h.socket.sent.last())
+        assertEquals("You're still in a match — taking you back to it…", h.statuses.last())
+        // bots-now is no longer ours to press
+        h.session.playBotsNow()
+        assertEquals("(rejoin \"$ME\")", h.socket.sent.last())
+    }
+
+    @Test
+    fun `already-searching is quiet and user-not-connected ends the search`() = runTest {
+        val h = harness()
+        h.session.findMatch("Asha")
+        settle(CONNECT_BEAT_MS)
+        h.socket.receive("(error already-searching)")
+        settle()
+        assertEquals("", h.statuses.last())
+        assertEquals(GamePhase.SEARCHING, h.state.phase)
+
+        h.socket.receive("(error user-not-connected)")
+        settle()
+        assertEquals(GamePhase.IDLE, h.state.phase)
+        assertEquals("The server lost track of you. Try again in a moment.", h.statuses.last())
+    }
+
+    @Test
+    fun `a renamed player searches on a fresh connection`() = runTest {
+        val h = harness()
+        h.session.showStandings("Asha")
+        settle(CONNECT_BEAT_MS)
+        h.session.findMatch("Birju")
+        settle(CONNECT_BEAT_MS)
+        assertEquals(2, h.sockets.size)
+        assertTrue(h.sockets[0].closed)
+        assertEquals("Birju", h.session.displayName)
+        assertEquals("(find-match \"birju-abc123@game.local\")", h.socket.sent.last())
     }
 
     @Test
     fun `joining stops saying so once we are in`() = runTest {
         val h = harness()
-        h.session.browseTables("Asha")
+        h.session.showStandings("Asha")
         settle(CONNECT_BEAT_MS)
 
         h.session.join("t")
@@ -580,7 +696,7 @@ class GameSessionTest {
     @Test
     fun `nudge pings an open socket right away`() = runTest {
         val h = harness()
-        h.session.browseTables("Asha")
+        h.session.findMatch("Asha")
         settle(CONNECT_BEAT_MS)
         h.session.nudge()
         assertEquals("(ping)", h.socket.sent.last())
@@ -715,7 +831,7 @@ class GameSessionTest {
     @Test
     fun `a drop with no match in progress does not retry`() = runTest {
         val h = harness()
-        h.session.browseTables("Asha")
+        h.session.findMatch("Asha")
         settle(CONNECT_BEAT_MS)
         h.session.dropConnection()
         settle()
@@ -725,7 +841,7 @@ class GameSessionTest {
         assertEquals("Disconnected from the game server.", h.statuses.last())
 
         // and a fresh start works
-        h.session.browseTables("Asha")
+        h.session.findMatch("Asha")
         settle()
         assertEquals(2, h.sockets.size)
     }
@@ -734,7 +850,7 @@ class GameSessionTest {
     fun `a failed connect with no match reports and stays idle`() = runTest {
         val h = harness()
         h.failConnects = 1
-        h.session.browseTables("Asha")
+        h.session.findMatch("Asha")
         settle()
         assertEquals("could not connect to ws://test", h.statuses.last())
         assertEquals(GamePhase.IDLE, h.state.phase)
@@ -833,7 +949,7 @@ class GameSessionTest {
         h.session.goHome()
         assertTrue(finished.closed)
         assertEquals(initialGameModel, h.state)
-        h.session.browseTables("Asha")
+        h.session.findMatch("Asha")
         settle()
         assertEquals(2, h.sockets.size)
     }
@@ -914,7 +1030,7 @@ class GameSessionTest {
     @Test
     fun `after update-required no new connection is attempted`() = runTest {
         val h = harness()
-        h.session.browseTables("Asha")
+        h.session.findMatch("Asha")
         settle()
         h.socket.receive("(update-required 2)")
         settle(CONNECT_BEAT_MS)

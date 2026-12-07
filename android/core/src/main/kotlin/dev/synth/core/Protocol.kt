@@ -182,6 +182,14 @@ sealed interface ServerEvent {
     data class GameSnapshot(val snapshot: MatchSnapshot) : ServerEvent
     data object NoRunningGame : ServerEvent
     data class Leaderboard(val rows: List<LeaderboardRow>) : ServerEvent
+
+    // Play online: the forming group, pushed whenever it changes
+    data class SearchStatus(
+        val found: Int, // humans in the group, including us
+        val names: List<String>, // their display names
+        val secondsLeft: Int, // until bots fill the empty seats
+    ) : ServerEvent
+    data object SearchCancelled : ServerEvent
     data class ServerError(val message: String) : ServerEvent
 
     // Answers to client-hello. Not in the web client, which never says hello.
@@ -233,6 +241,7 @@ fun decodeServerExpr(expr: SExpr, trimmed: String = writeSExpr(expr)): ServerEve
     if (isSym(expr, "room-created")) return ServerEvent.RoomCreated
     if (isSym(expr, "room-joined")) return ServerEvent.RoomJoined
     if (isSym(expr, "room-left")) return ServerEvent.RoomLeft
+    if (isSym(expr, "search-cancelled")) return ServerEvent.SearchCancelled
     val ignored = ServerEvent.Ignored(trimmed)
     if (expr !is SList || expr.items.isEmpty()) return ignored
     val head = expr.items[0] as? Sym ?: return ignored
@@ -412,6 +421,16 @@ fun decodeServerExpr(expr: SExpr, trimmed: String = writeSExpr(expr)): ServerEve
             )
         }
 
+        "search-status" -> {
+            val body = rest.getOrNull(0)
+            val found = asInt(assocValue(body, "found")) ?: return ignored
+            val secondsLeft = asInt(assocValue(body, "seconds-left")) ?: return ignored
+            val names = (assocValue(body, "names") as? SList)?.items?.filter(::isName)?.map(::memberName)
+            return ServerEvent.SearchStatus(found, names ?: emptyList(), maxOf(0, secondsLeft))
+        }
+
+        "search-cancelled" -> return ServerEvent.SearchCancelled
+
         "error" -> return ServerEvent.ServerError(writeSExpr(rest.getOrNull(0) ?: sym("unknown")))
 
         "protocol-ok" -> return ServerEvent.ProtocolOk(asInt(rest.getOrNull(0)) ?: return ignored)
@@ -524,6 +543,11 @@ sealed interface ClientCommand {
     data class ReplaceWithBot(val email: String) : ClientCommand
     data class CloseGame(val email: String) : ClientCommand
     data object GetLeaderboard : ClientCommand
+
+    // Play online: search, give up, or stop waiting and fill the group with bots
+    data class FindMatch(val email: String) : ClientCommand
+    data class CancelSearch(val email: String) : ClientCommand
+    data class PlayBotsNow(val email: String) : ClientCommand
     /** The Android app's diagnostics: a JSON report the server keeps for fixing problems (privacy policy). */
     data class Diagnostics(val report: String) : ClientCommand
 }
@@ -567,5 +591,8 @@ fun encodeCommand(command: ClientCommand): String = when (command) {
     is ClientCommand.ReplaceWithBot -> message("replace-with-bot", SStr(command.email))
     is ClientCommand.CloseGame -> message("close-game", SStr(command.email))
     ClientCommand.GetLeaderboard -> message("get-leaderboard")
+    is ClientCommand.FindMatch -> message("find-match", SStr(command.email))
+    is ClientCommand.CancelSearch -> message("cancel-search", SStr(command.email))
+    is ClientCommand.PlayBotsNow -> message("play-bots-now", SStr(command.email))
     is ClientCommand.Diagnostics -> message("diagnostics", SStr(command.report))
 }

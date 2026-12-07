@@ -3,6 +3,7 @@ package dev.synth.app
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -22,7 +23,6 @@ import dev.synth.core.LeaderboardRow
 import dev.synth.core.MatchSide
 import dev.synth.core.PendingRequest
 import dev.synth.core.PlayerIndex
-import dev.synth.core.RoomInfo
 import dev.synth.core.SessionCallbacks
 import dev.synth.core.Suit
 import dev.synth.core.actingHostEmail
@@ -66,9 +66,8 @@ class GameController(context: Context) : SessionCallbacks {
         private set
     var statusText by mutableStateOf("")
         private set
-    var rooms by mutableStateOf<List<RoomInfo>>(emptyList())
-        private set
-    var showingRooms by mutableStateOf(false)
+    // When the last search-status arrived, on the uptime clock: the search screen counts down from it.
+    var searchHeardAt by mutableStateOf(0L)
         private set
     var standings by mutableStateOf<List<LeaderboardRow>?>(null)
         private set
@@ -108,9 +107,6 @@ class GameController(context: Context) : SessionCallbacks {
         private set
     private var dealOrder: List<String> = emptyList()
     private var trickKey = 0L
-    // Play with bots: seats the bots and starts by itself once the table exists.
-    private var quickStart = false
-    private var botsAskedAt = -1
     private var emoteKey = 0L
 
     val playerName: String get() = store.playerName ?: ""
@@ -154,17 +150,10 @@ class GameController(context: Context) : SessionCallbacks {
     fun foreground() = session.nudge()
 
     // What the screens can ask for.
-    fun createTable(name: String, target: Int) { click(); quickStart = false; session.createTable(name, target) }
-    fun playWithBots(name: String, target: Int) {
-        click()
-        session.createTable(name, target)
-        quickStart = true
-        botsAskedAt = -1
-    }
-    fun browse(name: String) { click(); showingRooms = true; session.browseTables(name) }
-    fun closeRooms() { click(); showingRooms = false; session.goHome() }
-    fun refreshRooms() = session.refreshRooms()
-    fun join(room: String) { click(); showingRooms = false; session.join(room) }
+    fun createTable(name: String, target: Int) { click(); session.createTable(name, target) }
+    fun playOnline(name: String) { click(); session.findMatch(name) }
+    fun cancelSearch() { click(); session.cancelSearch() }
+    fun playBotsNow() { click(); session.playBotsNow() }
     fun joinByLink(name: String, room: String) { click(); joinTarget = null; session.joinByLink(name, room) }
     fun showStandings(name: String) { click(); session.showStandings(name) }
     fun closeStandings() { click(); standings = null; session.goHome() }
@@ -224,7 +213,6 @@ class GameController(context: Context) : SessionCallbacks {
     override fun getModel(): GameModel = current
     override fun getPacing(): GamePacingProfile = gamePacing.profile()
     override fun status(text: String) { statusText = text }
-    override fun rooms(rooms: List<RoomInfo>) { this.rooms = rooms }
     override fun seatAbandoned(name: String) { abandonedName = name }
     override fun seatResolved() { abandonedName = null }
     override fun leaderboard(rows: List<LeaderboardRow>) { standings = rows }
@@ -245,19 +233,6 @@ class GameController(context: Context) : SessionCallbacks {
         current = gameReducer(current, action)
         uiModel = current
         present(action, before)
-        continueQuickStart()
-    }
-
-    private fun continueQuickStart() {
-        if (!quickStart || current.phase != GamePhase.LOBBY || !current.isHost) return
-        val seated = current.members.size
-        if (seated >= 4) {
-            quickStart = false
-            session.startGame()
-        } else if (seated != botsAskedAt) {
-            botsAskedAt = seated
-            session.addBot()
-        }
     }
 
     private fun clearMoments() {
@@ -277,7 +252,6 @@ class GameController(context: Context) : SessionCallbacks {
                     clearMoments()
                     handResult = null
                     matchHands = null
-                    quickStart = false
                 }
             }
             is GameAction.RoomLeft -> {
@@ -288,9 +262,8 @@ class GameController(context: Context) : SessionCallbacks {
                 clearMoments()
                 handResult = null
                 matchHands = null
-                quickStart = false
             }
-            is GameAction.RoomEntered -> showingRooms = false
+            is GameAction.SearchStarted, is GameAction.SearchUpdated -> searchHeardAt = SystemClock.uptimeMillis()
             is GameAction.HandDealt -> {
                 val first = current.hand.size == action.cards.size
                 if (first) {
@@ -410,6 +383,7 @@ class GameController(context: Context) : SessionCallbacks {
         Log.i("synth", "state phase=${m.phase.name} room=${m.roomName} members=${m.members.size} hand=${m.hand.size} " +
             "played=${m.playedCards.size} active=${m.activePlayer} pending=${m.pendingRequest?.javaClass?.simpleName} " +
             "minBid=${(m.pendingRequest as? PendingRequest.Bid)?.minBid} updateRequired=$updateRequiredVersion " +
-            "match=${m.matchUs}-${m.matchThem} winner=${m.matchWinner} reconnecting=$isReconnecting status='$statusText'")
+            "match=${m.matchUs}-${m.matchThem} winner=${m.matchWinner} online=${m.online} found=${m.search?.found} seats=${m.seatMembers?.joinToString(",")} " +
+            "reconnecting=$isReconnecting status='$statusText'")
     }
 }

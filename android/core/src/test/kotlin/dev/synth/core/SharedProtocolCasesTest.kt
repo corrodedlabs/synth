@@ -154,6 +154,13 @@ class SharedProtocolCasesTest {
                 }
             ),
         )
+        is ServerEvent.SearchStatus -> tagged(
+            "SearchStatus",
+            "found" to num(event.found),
+            "names" to strings(event.names),
+            "secondsLeft" to num(event.secondsLeft),
+        )
+        ServerEvent.SearchCancelled -> tagged("SearchCancelled")
         is ServerEvent.ServerError -> tagged("ServerError", "message" to str(event.message))
         is ServerEvent.ProtocolOk -> tagged("ProtocolOk", "version" to num(event.version))
         is ServerEvent.UpdateRequired -> tagged("UpdateRequired", "minVersion" to num(event.minVersion))

@@ -286,4 +286,55 @@ class GameModelTest {
         assertEquals(6, model.matchUs)
         assertEquals(-2, model.matchThem)
     }
+
+    // --- Play online search ---
+
+    private val searching = gameReducer(initialGameModel, GameAction.SearchStarted)
+
+    @Test
+    fun `a search starts with just us and no clock yet`() {
+        assertEquals(GamePhase.SEARCHING, searching.phase)
+        assertEquals(SearchState(1, emptyList(), null), searching.search)
+    }
+
+    @Test
+    fun `a search takes the server's word on the group`() {
+        val next = gameReducer(searching, GameAction.SearchUpdated(2, listOf("Asha", "Birju"), 15))
+        assertEquals(SearchState(2, listOf("Asha", "Birju"), 15), next.search)
+    }
+
+    @Test
+    fun `a status once the search is over changes nothing`() {
+        val lobby = gameReducer(initialGameModel, GameAction.RoomEntered("r", listOf("a"), isHost = true))
+        assertEquals(lobby, gameReducer(lobby, GameAction.SearchUpdated(2, emptyList(), 3)))
+    }
+
+    @Test
+    fun `the search ending goes back to the start, and a late end leaves a match alone`() {
+        assertEquals(initialGameModel, gameReducer(searching, GameAction.SearchEnded))
+        val match = initialGameModel.copy(phase = GamePhase.PLAYING, hand = listOf(h8))
+        assertEquals(match, gameReducer(match, GameAction.SearchEnded))
+    }
+
+    @Test
+    fun `the server seating us marks an online match and drops the search`() {
+        val seated = gameReducer(
+            searching,
+            GameAction.RoomEntered("Online match", listOf("bot-1", "b", "bot-2", "a"), isHost = false, target = 2, online = true),
+        )
+        assertEquals(GamePhase.LOBBY, seated.phase)
+        assertTrue(seated.online)
+        assertNull(seated.search)
+        assertEquals(2, seated.matchTarget)
+        // and the first deal moves it on, as at any table
+        val dealt = gameReducer(seated, GameAction.HandDealt(listOf(h8)))
+        assertEquals(GamePhase.BIDDING, dealt.phase)
+        assertTrue(dealt.online)
+    }
+
+    @Test
+    fun `a table we chose is not online`() {
+        val lobby = gameReducer(initialGameModel, GameAction.RoomEntered("r", listOf("a"), isHost = true))
+        assertFalse(lobby.online)
+    }
 }

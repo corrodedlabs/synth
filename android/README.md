@@ -36,8 +36,8 @@ when the card art changes. The copied Java in `org/libsdl/app` must match the SD
 ## Testing
 
 `app/scripts/test-android-match.mjs` plays a whole match between the app and a browser through a real
-server, with real taps, including a dropped socket and a trip to the background. Its header shows how
-to run it.
+server, with real taps, including a dropped socket and a trip to the background. With `SCENARIO=online`
+the two meet through Play online instead and play as partners. Its header shows how to run it.
 
 An emulator proves behaviour and not speed: it draws with a software GPU. It needs a software GPU flag,
 `-gpu swiftshader_indirect`, because `-gpu host` crashed at startup with `-no-window`. Timing belongs
@@ -103,6 +103,10 @@ The app sends `(client-hello "android" <version>)` when it connects, using `PROT
 shows a "please update" screen. Installed apps go stale while the server auto-deploys, so raise
 `min-client-protocol` in `server.rkt` only when a change would break apps people already have, and only
 once an updated app has been out long enough.
+
+Play online (`find-match`, `search-status` and the rest) was added without a bump, at version 1: it only adds
+messages, so apps without it keep their private tables. The server ships first: one without it answers
+`find-match` with `invalid-request`, and the app would wait on its search screen until Cancel.
 
 ## The icon
 

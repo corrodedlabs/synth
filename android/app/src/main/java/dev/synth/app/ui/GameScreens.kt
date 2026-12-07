@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.SystemClock
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -40,8 +41,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -56,6 +55,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -95,20 +95,23 @@ import dev.synth.app.GameController
 import dev.synth.core.GamePhase
 import dev.synth.core.LeaderboardRow
 import dev.synth.core.PlayerProfile
-import dev.synth.core.RoomInfo
+import dev.synth.core.memberDisplayName
+import dev.synth.core.searchSeats
+import dev.synth.core.secondsShown
 import dev.synth.core.playerProfile
 import kotlinx.coroutines.delay
 
 private const val NAME_LIMIT = 20
-private const val ROOM_POLL_MS = 4_000L
 private val HOME_TABLE_WIDTH = 300.dp
 private val HOME_TABLE_HEIGHT = 190.dp
-private val START_REST_HEIGHT = 472.dp // the start screen below its table, with the small title
+private val START_REST_HEIGHT = 432.dp // the start screen below its table, with the small title, at its taller (friends) step
+private val HOME_STEP_SAVING = 56.dp  // the first step, two buttons and a link, is this much shorter
 private val SIDEWAYS_HEIGHT = 620.dp   // a window wider than this tall and shorter than this is a phone on its side
 private val SIDEWAYS_WIDTH = 480.dp    // narrower than this, it's a portrait phone with its keyboard up
 private val BRAND_HEIGHT = 420.dp      // below this, a portrait phone has its keyboard up: no room for the title and table
 private const val MAX_FONT_SCALE = 1.3f
 private val LOBBY_TIGHT = 400.dp       // a phone on its side shorter than this has to squeeze the lobby to fit
+private val SEARCH_REST = 300.dp       // the search screen's title, clock and buttons, beside its ring of seats in portrait
 private val LOBBY_REST = 216.dp        // the lobby's title, button and links, beside its ring of seats in portrait
 
 /**
@@ -135,7 +138,6 @@ fun GameScreens(controller: GameController, shareInvite: (String) -> Unit) {
                 fetchingStandings = false
                 controller.closeStandings()
             }
-            controller.showingRooms -> RoomsScreen(controller)
             phase == GamePhase.IDLE -> StartScreen(
                 controller,
                 name,
@@ -146,6 +148,9 @@ fun GameScreens(controller: GameController, shareInvite: (String) -> Unit) {
                 },
             )
             phase == GamePhase.CONNECTING -> ConnectingScreen(controller)
+            // Play online seated us: no lobby, the deal is on its way.
+            phase == GamePhase.SEARCHING || (phase == GamePhase.LOBBY && controller.uiModel.online) ->
+                SearchScreen(controller, name, found = phase == GamePhase.LOBBY)
             phase == GamePhase.LOBBY -> LobbyScreen(controller, shareInvite)
             else -> PlayOverlay(controller)
         }
@@ -180,13 +185,16 @@ private fun StatusNote(text: String, modifier: Modifier = Modifier) {
 // --- start ---
 
 /**
- * The way in is a table with your seat waiting at it. Two big buttons say plainly who you'll play with, and the
- * match types are cards to pick up first. Joining someone else's table stays a tap away. The table gives way when
+ * The way in is a table with your seat waiting at it. Two big buttons say plainly who you'll play with: Play online,
+ * where the server finds people and bots fill in, and Play with friends, whose step holds the match types as cards
+ * to pick up before opening a table. An invite link joins its table from here. The table gives way when
  * a short phone or the keyboard leaves too little room. A phone on its side has it beside the buttons instead.
  */
 @Composable
 private fun StartScreen(controller: GameController, name: String, onName: (String) -> Unit, onStandings: () -> Unit) {
     var target by rememberSaveable { mutableStateOf(2) }
+    // The Play with friends step, where the match length is picked.
+    var friends by rememberSaveable { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     val invite = controller.joinTarget
 
@@ -209,37 +217,47 @@ private fun StartScreen(controller: GameController, name: String, onName: (Strin
         }
 
         val squeezed = compact && invite != null
-        val cardHeight = if (squeezed) 50.dp else if (compact) 62.dp else 84.dp
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            // A narrow column leaves no margin for the unpicked card's tilt.
-            val cardWidth = if (inset < 44.dp) 124.dp else 132.dp
-            TargetChoice("Quick", "first to 2", target == 2, -2f, cardWidth, cardHeight, Modifier.testTag("target-quick")) { target = 2 }
-            TargetChoice("Classic", "first to 6", target == 6, 2f, cardWidth, cardHeight, Modifier.testTag("target-classic")) { target = 6 }
-        }
-        Spacer(Modifier.size(if (squeezed) 6.dp else if (compact) 10.dp else 16.dp))
         val buttonHeight = if (squeezed) 42.dp else if (compact) 50.dp else 62.dp
         val buttonFont = if (squeezed) 21 else if (compact) 25 else 28
-        // Friends is the headline; bots is just as easy to reach, in ink rather than red.
-        BigSealButton("Play with friends", Modifier.testTag("create-button").padding(horizontal = inset).widthIn(max = 330.dp).fillMaxWidth().height(buttonHeight), fontSize = buttonFont) {
-            focus.clearFocus()
-            controller.createTable(name, target)
-        }
-        // The torn edges and tilts reach past each button's box, so they need a clear gap to look apart.
-        Spacer(Modifier.size(if (squeezed) 10.dp else if (compact) 14.dp else 22.dp))
-        BigSealButton(
-            "Play with bots",
-            Modifier.testTag("play-bots").padding(horizontal = inset).widthIn(max = 330.dp).fillMaxWidth().height(buttonHeight),
-            fontSize = buttonFont,
-            fill = Ink,
-            edge = Color(0xFF241C18),
-            tilt = 1.1f,
-        ) {
-            focus.clearFocus()
-            controller.playWithBots(name, target)
-        }
-        Spacer(Modifier.size(if (compact) 4.dp else 12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.CenterVertically) {
-            LinkButton("Join a table", { focus.clearFocus(); controller.browse(name) }, Modifier.testTag("browse-button"), size = 18)
+        val buttonModifier = Modifier.padding(horizontal = inset).widthIn(max = 330.dp).fillMaxWidth().height(buttonHeight)
+        if (friends) {
+            // Play with friends: how long the match runs, then a table to invite them to.
+            Txt("Play with friends", Modifier.testTag("friends-title"), size = if (compact) 21 else 24, weight = FontWeight.W500)
+            Spacer(Modifier.size(if (compact) 6.dp else 10.dp))
+            val cardHeight = if (squeezed) 50.dp else if (compact) 62.dp else 84.dp
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                // A narrow column leaves no margin for the unpicked card's tilt.
+                val cardWidth = if (inset < 44.dp) 124.dp else 132.dp
+                TargetChoice("Quick", "first to 2", target == 2, -2f, cardWidth, cardHeight, Modifier.testTag("target-quick")) { target = 2 }
+                TargetChoice("Classic", "first to 6", target == 6, 2f, cardWidth, cardHeight, Modifier.testTag("target-classic")) { target = 6 }
+            }
+            Spacer(Modifier.size(if (squeezed) 6.dp else if (compact) 10.dp else 16.dp))
+            BigSealButton("Open a table", Modifier.testTag("create-button").then(buttonModifier), fontSize = buttonFont) {
+                focus.clearFocus()
+                controller.createTable(name, target)
+            }
+            Spacer(Modifier.size(if (compact) 4.dp else 12.dp))
+            LinkButton("back", { focus.clearFocus(); friends = false }, Modifier.testTag("friends-back"), size = 18)
+        } else {
+            // Online is the headline: the server finds people, and bots fill the seats it can't.
+            BigSealButton("Play online", Modifier.testTag("play-online").then(buttonModifier), fontSize = buttonFont) {
+                focus.clearFocus()
+                controller.playOnline(name)
+            }
+            // The torn edges and tilts reach past each button's box, so they need a clear gap to look apart.
+            Spacer(Modifier.size(if (squeezed) 10.dp else if (compact) 14.dp else 22.dp))
+            BigSealButton(
+                "Play with friends",
+                Modifier.testTag("friends-button").then(buttonModifier),
+                fontSize = buttonFont,
+                fill = Ink,
+                edge = Color(0xFF241C18),
+                tilt = 1.1f,
+            ) {
+                focus.clearFocus()
+                friends = true
+            }
+            Spacer(Modifier.size(if (compact) 4.dp else 12.dp))
             LinkButton("Standings", { focus.clearFocus(); onStandings() }, Modifier.testTag("standings-button"), size = 18)
         }
         Spacer(Modifier.size(if (compact) 2.dp else 6.dp))
@@ -270,7 +288,8 @@ private fun StartScreen(controller: GameController, name: String, onName: (Strin
                 }
             } else {
                 val short = height < 600.dp
-                val rest = START_REST_HEIGHT + (if (short) 0.dp else 24.dp) + (if (invite != null) 98.dp else 0.dp)
+                val rest = START_REST_HEIGHT - (if (friends) 0.dp else HOME_STEP_SAVING) +
+                    (if (short) 0.dp else 24.dp) + (if (invite != null) 98.dp else 0.dp)
                 val scale = minOf(
                     ((height - rest) / HOME_TABLE_HEIGHT).coerceIn(0.5f, 1f),
                     (maxWidth - 8.dp) / HOME_TABLE_WIDTH,
@@ -426,67 +445,148 @@ private fun TargetChoice(title: String, caption: String, selected: Boolean, tilt
     }
 }
 
-// --- rooms ---
+// --- Play online search ---
 
+/**
+ * Play online's wait, as the server last described it: you at the near side, whoever it has found across
+ * and around the table, and empty seats still searching. The seconds count down here between its messages,
+ * and nowhere else. [found]: the group is made and the deal is on its way, so there is nothing to press.
+ */
 @Composable
-private fun RoomsScreen(controller: GameController) {
-    var waited by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        delay(1_500)
-        waited = true
+private fun SearchScreen(controller: GameController, typedName: String, found: Boolean) {
+    val search = controller.uiModel.search
+    val selfNames = listOf(typedName.trim().ifEmpty { "You" }, memberDisplayName(controller.selfEmail))
+    // Once seated the search is gone, and the seats the server gave stand in for it.
+    val seats = if (search != null) {
+        searchSeats(search.found, search.names, selfNames)
+    } else {
+        val members = controller.uiModel.members.filter { it != controller.selfEmail && !it.startsWith("bot-") }
+        searchSeats(1 + members.size, members.map { memberDisplayName(it) }, selfNames)
     }
+    val humans = seats.count { it.name != null }
+    var botsAsked by remember { mutableStateOf(false) }
+    var now by remember { mutableStateOf(SystemClock.uptimeMillis()) }
     LaunchedEffect(Unit) {
         while (true) {
-            delay(ROOM_POLL_MS)
-            controller.refreshRooms()
+            now = SystemClock.uptimeMillis()
+            delay(250)
         }
     }
-    val open = controller.rooms.filter { it.members.size < 4 }
-    PaperScreen {
-        Column(Modifier.fillMaxSize().padding(vertical = 18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Txt("Open tables", size = 26, weight = FontWeight.W500)
-            Spacer(Modifier.size(14.dp))
-            Box(Modifier.weight(1f).fillMaxWidth(0.88f).widthIn(max = 560.dp), contentAlignment = Alignment.TopCenter) {
-                if (open.isEmpty()) {
-                    Txt(if (waited) "no open tables — create one" else "looking for tables…", size = 19, opacity = 0.6f, italic = true)
+    val left = search?.secondsLeft?.let { secondsShown(it, now - controller.searchHeardAt) }
+
+    @Composable
+    fun seat(view: Int, modifier: Modifier) {
+        val seat = seats.first { it.view == view }
+        val name = seat.name
+        if (name == null) {
+            WaitingSeat(modifier)
+        } else {
+            // A newcomer sits down; anyone already here stays still on a redraw.
+            key(name) {
+                val profile = if (seat.self) {
+                    playerProfile(controller.selfEmail).copy(displayName = name, avatar = name.take(1).uppercase())
                 } else {
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        // By host, as the server keeps them: two tables can share a name, and a repeated key crashes the list.
-                        items(open, key = { it.host }) { room ->
-                            RoomRow(room, joinable = controller.uiModel.phase == GamePhase.CONNECTING || controller.uiModel.phase == GamePhase.IDLE) {
-                                controller.join(room.name)
-                            }
-                        }
+                    playerProfile(name)
+                }
+                TakenSeat(profile, if (seat.self) "you" else null, null, modifier.testTag(if (seat.self) "search-seat-self" else "search-seat-found"))
+            }
+        }
+    }
+
+    PaperScreen(Modifier.testTag("search-screen")) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val wide = maxWidth > maxHeight
+            val tight = wide && maxHeight < LOBBY_TIGHT
+            val ringHeight = (maxHeight - SEARCH_REST).coerceIn(240.dp, 360.dp)
+            Column(
+                Modifier.verticalScroll(rememberScrollState()).fillMaxWidth().heightIn(min = maxHeight).padding(vertical = if (tight) 4.dp else 10.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Txt(if (found) "Table ready" else "Finding players", Modifier.testTag("search-title"), size = if (tight) 22 else 26, weight = FontWeight.W500)
+                Txt(
+                    if (humans <= 1) "Looking for players online" else "$humans of 4 players found",
+                    Modifier.testTag("search-found"),
+                    size = if (tight) 15 else 17,
+                    opacity = 0.65f,
+                )
+                Spacer(Modifier.size(if (tight) 2.dp else 8.dp))
+                if (wide) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        listOf(3, 2, 1, 0).forEach { seat(it, Modifier) }
+                    }
+                } else {
+                    Box(
+                        Modifier.size(width = 330.dp, height = ringHeight).drawBehind {
+                            drawOval(
+                                Ink.copy(alpha = 0.18f),
+                                topLeft = Offset(30.dp.toPx(), 40.dp.toPx()),
+                                size = Size(size.width - 60.dp.toPx(), size.height - 80.dp.toPx()),
+                                style = Stroke(1.4.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(7f, 9f))),
+                            )
+                        },
+                    ) {
+                        seat(2, Modifier.align(Alignment.TopCenter))
+                        seat(3, Modifier.align(Alignment.CenterStart))
+                        seat(1, Modifier.align(Alignment.CenterEnd))
+                        seat(0, Modifier.align(Alignment.BottomCenter))
                     }
                 }
-            }
-            StatusNote(controller.statusText.takeUnless { it == "Connecting…" }.orEmpty())
-            Spacer(Modifier.size(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                LinkButton("back", { controller.closeRooms() }, Modifier.testTag("rooms-back"), size = 18)
-                PaperButton("Refresh", { controller.refreshRooms() }, Modifier.testTag("rooms-refresh"))
+                SearchClock(found, left, Modifier.padding(top = if (tight) 2.dp else 6.dp))
+                Txt("Quick match · first to 2", size = if (tight) 14 else 15, opacity = 0.55f)
+                Spacer(Modifier.size(if (tight) 4.dp else 10.dp))
+                BigSealButton(
+                    if (botsAsked && !found) "Starting…" else "Play with bots now",
+                    Modifier.testTag("search-bots-now").padding(horizontal = 44.dp).widthIn(max = 330.dp).fillMaxWidth()
+                        .height(if (tight) 46.dp else 58.dp)
+                        .alpha(if (found || botsAsked) 0.55f else 1f),
+                    enabled = !found && !botsAsked,
+                    fontSize = if (tight) 22 else 25,
+                ) {
+                    // one press is enough: the match starting is the answer
+                    botsAsked = true
+                    controller.playBotsNow()
+                }
+                Spacer(Modifier.size(if (tight) 0.dp else 6.dp))
+                if (!found) LinkButton("Cancel", { controller.cancelSearch() }, Modifier.testTag("search-cancel"), size = 18)
+                StatusNote(controller.statusText.takeUnless { it == "Connecting…" || it == "Dealing…" }.orEmpty())
             }
         }
     }
 }
 
+/** The seconds until bots fill in, large, with what they mean underneath. */
 @Composable
-private fun RoomRow(room: RoomInfo, joinable: Boolean, onJoin: () -> Unit) {
-    val shape = RoundedCornerShape(4.dp)
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .background(PaperLight.copy(alpha = 0.92f), shape)
-            .border(1.dp, Ink.copy(alpha = 0.2f), shape)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Column(Modifier.weight(1f)) {
-            Txt(room.name, size = 18, align = TextAlign.Start, maxLines = 1)
-            Txt("${room.members.size} of 4 · to ${room.target}", size = 16, opacity = 0.6f, align = TextAlign.Start)
+private fun SearchClock(found: Boolean, left: Int?, modifier: Modifier = Modifier) {
+    Column(modifier.testTag("search-clock"), horizontalAlignment = Alignment.CenterHorizontally) {
+        if (!found && left != null && left > 0) {
+            Txt("$left", Modifier.testTag("search-seconds"), size = 44, weight = FontWeight.W500, color = Red, spacing = 0f)
         }
-        PaperButton("Join", onJoin, Modifier.testTag("room-join"), enabled = joinable, size = 18)
+        Txt(
+            when {
+                found -> "dealing…"
+                left == null -> "asking the server…"
+                left > 0 -> "second${if (left == 1) "" else "s"} until bots fill in"
+                else -> "bringing in bots…"
+            },
+            size = 15,
+            opacity = 0.65f,
+            italic = true,
+        )
+    }
+}
+
+/** An empty seat that is still being looked for: a faint ring that breathes. */
+@Composable
+private fun WaitingSeat(modifier: Modifier) {
+    val reduce = LocalReduceMotion.current
+    val pulse = rememberInfiniteTransition(label = "waiting-seat")
+    val glow by pulse.animateFloat(0.42f, 0.2f, infiniteRepeatable(tween(1_200), RepeatMode.Reverse), label = "glow")
+    Column(modifier.width(104.dp).testTag("search-seat-empty"), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(72.dp), contentAlignment = Alignment.Center) {
+            BrushedEnso(false, Modifier.alpha(if (reduce) 0.32f else glow))
+        }
+        Txt("searching…", size = 16, opacity = 0.6f, italic = true, maxLines = 1)
     }
 }
 
