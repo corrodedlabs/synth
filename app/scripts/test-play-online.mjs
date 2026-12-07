@@ -148,7 +148,11 @@ await dealt(chitra, 10000);
 const lone = await chitra.evaluate(() => window.__game.state().members);
 console.log(`lone seats: ${JSON.stringify(lone)}`);
 check("three bots sit with the lone player", lone.filter(isBot).length === 3);
-check("the lone player is dealt in", (await chitra.evaluate(() => window.__game.state().hand.length)) > 0);
+// the dealer shuffles before the cards come, so they land a moment after the seats fill
+const handArrived = await chitra
+  .waitForFunction(() => window.__game.state().hand.length > 0, undefined, { timeout: 10000 })
+  .then(() => true, () => false);
+check("the lone player is dealt in", handArrived);
 await chitra.screenshot({ path: `${SHOTS}/05-lone-with-bots.png` });
 await chitra.evaluate(() => window.__game.leaveMatch());
 

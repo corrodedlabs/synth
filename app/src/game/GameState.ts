@@ -243,7 +243,7 @@ export class GameState {
       this.playArea.setViewportLayout(layout);
       const slots = this.playArea.slotScreenBounds(canvas, base.tableCardScale);
       const half = (seat: number) => (slots[seat].bottom - slots[seat].top) / 2;
-      const topY = base.opponentSeats[2].y + base.markerSize / 2 + Math.max(8, half(2) * 0.3) + half(2);
+      const topY = base.opponentSeats[2].y + base.markerSize / 2 + Math.max(10, half(2) * 0.3) + half(2);
       const bottomY = Math.min(base.playedCards[0].y, fanTop - Math.max(12, half(0) * 0.3) - half(0));
       const middle = (topY + bottomY) / 2;
       layout = {
