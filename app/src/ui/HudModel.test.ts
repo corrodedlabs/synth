@@ -149,16 +149,33 @@ describe("lobbySeats", () => {
 describe("searchSeats", () => {
   it("seats us alone at the bottom with three empty seats", () => {
     expect(searchSeats(1, [], ["Asha"])).toEqual([
-      { view: 0, name: "Asha", self: true },
-      { view: 2, name: null, self: false },
-      { view: 1, name: null, self: false },
-      { view: 3, name: null, self: false },
+      { view: 0, name: "Asha", member: null, self: true },
+      { view: 2, name: null, member: null, self: false },
+      { view: 1, name: null, member: null, self: false },
+      { view: 3, name: null, member: null, self: false },
     ]);
   });
 
   it("puts the first person found across the table, leaving our own name out", () => {
     const seats = searchSeats(2, ["asha", "Birju"], ["Asha", "asha"]);
     expect(seats.map((seat) => seat.name)).toEqual(["Asha", "Birju", null, null]);
+  });
+
+  it("carries each found player's member id, and finds us by ours", () => {
+    const seats = searchSeats(
+      2,
+      ["Asha", "Birju"],
+      ["Someone else"],
+      ["asha-aaaaaa@game.local", "birju-bbbbbb@game.local"],
+      "asha-aaaaaa@game.local"
+    );
+    expect(seats[0]).toMatchObject({ view: 0, self: true, member: "asha-aaaaaa@game.local" });
+    expect(seats.find((seat) => seat.view === 2)).toMatchObject({ name: "Birju", member: "birju-bbbbbb@game.local" });
+  });
+
+  it("leaves member ids empty when an older server sends names only", () => {
+    const seats = searchSeats(2, ["Asha", "Birju"], ["Asha"]);
+    expect(seats.find((seat) => seat.view === 2)).toMatchObject({ name: "Birju", member: null });
   });
 
   it("takes the names as they are when ours isn't among them", () => {

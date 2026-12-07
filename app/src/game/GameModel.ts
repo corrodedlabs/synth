@@ -43,6 +43,7 @@ export type PendingRequest =
 export interface SearchState {
   readonly found: number; // humans in the group, including us
   readonly names: readonly string[]; // as the server sent them
+  readonly members: readonly string[]; // their member ids, same order; empty from older servers
   readonly secondsLeft: number | null; // null until the first status arrives
 }
 
@@ -112,6 +113,7 @@ export type GameAction =
       readonly _tag: "SearchUpdated";
       readonly found: number;
       readonly names: readonly string[];
+      readonly members: readonly string[];
       readonly secondsLeft: number;
     }
   | { readonly _tag: "SearchEnded" }
@@ -233,14 +235,19 @@ export function gameReducer(state: GameModel, action: GameAction): GameModel {
       return initialGameModel;
 
     case "SearchStarted":
-      return { ...initialGameModel, phase: "searching", search: { found: 1, names: [], secondsLeft: null } };
+      return { ...initialGameModel, phase: "searching", search: { found: 1, names: [], members: [], secondsLeft: null } };
 
     case "SearchUpdated":
       // a status that arrives after we stopped searching changes nothing
       if (state.phase !== "searching") return state;
       return {
         ...state,
-        search: { found: action.found, names: action.names, secondsLeft: action.secondsLeft },
+        search: {
+          found: action.found,
+          names: action.names,
+          members: action.members,
+          secondsLeft: action.secondsLeft,
+        },
       };
 
     case "SearchEnded":

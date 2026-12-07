@@ -206,7 +206,11 @@
 
     {
       "wire": "(search-status ((found . 2) (names . (\"Asha\" \"Birju\")) (seconds-left . 12)))",
-      "expected": { "_tag": "SearchStatus", "found": 2, "names": ["Asha", "Birju"], "secondsLeft": 12 }
+      "expected": { "_tag": "SearchStatus", "found": 2, "names": ["Asha", "Birju"], "members": [], "secondsLeft": 12 }
+    },
+    {
+      "wire": "(search-status ((found . 2) (names . (\"Asha\" \"Birju\")) (members . (\"asha-aaaaaa@game.local\" \"birju-bbbbbb@game.local\")) (seconds-left . 12)))",
+      "expected": { "_tag": "SearchStatus", "found": 2, "names": ["Asha", "Birju"], "members": ["asha-aaaaaa@game.local", "birju-bbbbbb@game.local"], "secondsLeft": 12 }
     },
     { "wire": "search-cancelled", "expected": { "_tag": "SearchCancelled" } },
     { "wire": "searching", "expected": { "_tag": "Ignored", "raw": "searching" } },

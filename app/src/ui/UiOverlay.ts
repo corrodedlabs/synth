@@ -462,7 +462,7 @@ export class UiOverlay {
     this.hide(this.startScreen);
     this.hide(this.lobbyPanel);
     const selfNames = [selfName.trim() || "You", memberDisplayName(selfEmail)];
-    const seats = searchSeats(search.found, search.names, selfNames);
+    const seats = searchSeats(search.found, search.names, selfNames, search.members, selfEmail);
     const fresh = this.searchPanel.classList.contains("hidden");
     if (fresh) {
       this.searchBotsNow.disabled = false;
@@ -487,6 +487,9 @@ export class UiOverlay {
         }
         const identity = document.createElement("span");
         identity.className = "search-identity";
+        // the colour they will have at the table, which comes from their id
+        const id = seat.member ?? (seat.self ? selfEmail : null);
+        if (id !== null) identity.style.setProperty("--avatar-accent", playerProfile(id).accent);
         const avatar = document.createElement("span");
         avatar.className = "player-avatar";
         avatar.setAttribute("aria-hidden", "true");

@@ -706,7 +706,7 @@ class GameSession(
             }
 
             is ServerEvent.SearchStatus -> if (searching) {
-                dispatch(GameAction.SearchUpdated(event.found, event.names, event.secondsLeft))
+                dispatch(GameAction.SearchUpdated(event.found, event.names, event.secondsLeft, event.members))
             }
 
             // ours was already answered on the spot; this covers a server that ends it

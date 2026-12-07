@@ -458,10 +458,10 @@ private fun SearchScreen(controller: GameController, typedName: String, found: B
     val selfNames = listOf(typedName.trim().ifEmpty { "You" }, memberDisplayName(controller.selfEmail))
     // Once seated the search is gone, and the seats the server gave stand in for it.
     val seats = if (search != null) {
-        searchSeats(search.found, search.names, selfNames)
+        searchSeats(search.found, search.names, selfNames, search.members, controller.selfEmail)
     } else {
         val members = controller.uiModel.members.filter { it != controller.selfEmail && !it.startsWith("bot-") }
-        searchSeats(1 + members.size, members.map { memberDisplayName(it) }, selfNames)
+        searchSeats(1 + members.size, members.map { memberDisplayName(it) }, selfNames, members, controller.selfEmail)
     }
     val humans = seats.count { it.name != null }
     var botsAsked by remember { mutableStateOf(false) }
@@ -486,7 +486,9 @@ private fun SearchScreen(controller: GameController, typedName: String, found: B
                 val profile = if (seat.self) {
                     playerProfile(controller.selfEmail).copy(displayName = name, avatar = name.take(1).uppercase())
                 } else {
-                    playerProfile(name)
+                    // the colour they will have at the table comes from their id
+                    seat.member?.let { playerProfile(it).copy(displayName = name, avatar = name.take(1).uppercase()) }
+                        ?: playerProfile(name)
                 }
                 TakenSeat(profile, if (seat.self) "you" else null, null, modifier.testTag(if (seat.self) "search-seat-self" else "search-seat-found"))
             }

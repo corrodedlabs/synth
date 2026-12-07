@@ -97,6 +97,8 @@ As built, a few details differ from the table above:
 - `find-match` replies with a bare `searching` ack; the first `search-status` is a separate push
   (so a fourth searcher's reply can't land after `room-members`).
 - `names` lists every human in the group, the receiver included, in search order.
+- `members` carries the same people's member ids in the same order, so the search screen gives each
+  avatar the colour it will have at the table. Older clients ignore it.
 - `play-bots-now` answers `match-starting` (or `not-searching` if the group already started);
   `cancel-search` always answers `search-cancelled`; `find-match` before `connect-user` gets
   `(error user-not-connected)`.

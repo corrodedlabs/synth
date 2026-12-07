@@ -158,6 +158,7 @@ class SharedProtocolCasesTest {
             "SearchStatus",
             "found" to num(event.found),
             "names" to strings(event.names),
+            "members" to strings(event.members),
             "secondsLeft" to num(event.secondsLeft),
         )
         ServerEvent.SearchCancelled -> tagged("SearchCancelled")

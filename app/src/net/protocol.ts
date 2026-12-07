@@ -183,6 +183,7 @@ export type ServerEvent =
       readonly _tag: "SearchStatus";
       readonly found: number; // humans in the group, including us
       readonly names: readonly string[]; // their display names
+      readonly members: readonly string[]; // their member ids, same order (older servers: none)
       readonly secondsLeft: number; // until bots fill the empty seats
     }
   | { readonly _tag: "SearchCancelled" }
@@ -468,6 +469,7 @@ export function decodeServerExpr(expr: SExpr, trimmed = writeSExpr(expr)): Serve
       const body = rest[0];
       const found = assocValue(body ?? false, "found");
       const names = assocValue(body ?? false, "names");
+      const members = assocValue(body ?? false, "members");
       const secondsLeft = assocValue(body ?? false, "seconds-left");
       if (typeof found !== "number" || typeof secondsLeft !== "number") {
         return { _tag: "Ignored", raw: trimmed };
@@ -477,6 +479,9 @@ export function decodeServerExpr(expr: SExpr, trimmed = writeSExpr(expr)): Serve
         found,
         names: Array.isArray(names)
           ? names.flatMap((name) => (typeof name === "string" || name instanceof Sym ? [memberName(name)] : []))
+          : [],
+        members: Array.isArray(members)
+          ? members.flatMap((member) => (typeof member === "string" || member instanceof Sym ? [memberName(member)] : []))
           : [],
         secondsLeft: Math.max(0, secondsLeft),
       };

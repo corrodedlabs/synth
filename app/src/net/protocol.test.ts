@@ -304,17 +304,18 @@ describe("Play online", () => {
       decodeServerEvent(
         '(search-status ((found . 2) (names . ("Asha" "Birju")) (seconds-left . 12)))'
       )
-    ).toEqual({ _tag: "SearchStatus", found: 2, names: ["Asha", "Birju"], secondsLeft: 12 });
+    ).toEqual({ _tag: "SearchStatus", found: 2, names: ["Asha", "Birju"], members: [], secondsLeft: 12 });
   });
 
   it("decodes a lone searcher and an empty name list", () => {
     expect(
       decodeServerEvent('(search-status ((found . 1) (names "Asha") (seconds-left . 5)))')
-    ).toEqual({ _tag: "SearchStatus", found: 1, names: ["Asha"], secondsLeft: 5 });
+    ).toEqual({ _tag: "SearchStatus", found: 1, names: ["Asha"], members: [], secondsLeft: 5 });
     expect(decodeServerEvent("(search-status ((found . 1) (names) (seconds-left . 0)))")).toEqual({
       _tag: "SearchStatus",
       found: 1,
       names: [],
+      members: [],
       secondsLeft: 0,
     });
   });
@@ -322,7 +323,21 @@ describe("Play online", () => {
   it("never counts below zero, and skips names it can't read", () => {
     expect(
       decodeServerEvent('(search-status ((found . 2) (names . ("Asha" 7 Birju)) (seconds-left . -1)))')
-    ).toEqual({ _tag: "SearchStatus", found: 2, names: ["Asha", "Birju"], secondsLeft: 0 });
+    ).toEqual({ _tag: "SearchStatus", found: 2, names: ["Asha", "Birju"], members: [], secondsLeft: 0 });
+  });
+
+  it("decodes the member ids that come with the names", () => {
+    expect(
+      decodeServerEvent(
+        '(search-status ((found . 2) (names . ("Asha" "Birju")) (members . ("asha-aaaaaa@game.local" "birju-bbbbbb@game.local")) (seconds-left . 12)))'
+      )
+    ).toEqual({
+      _tag: "SearchStatus",
+      found: 2,
+      names: ["Asha", "Birju"],
+      members: ["asha-aaaaaa@game.local", "birju-bbbbbb@game.local"],
+      secondsLeft: 12,
+    });
   });
 
   it("ignores a search status without its numbers", () => {

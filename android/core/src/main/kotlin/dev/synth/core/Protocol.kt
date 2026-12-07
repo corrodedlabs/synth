@@ -188,6 +188,7 @@ sealed interface ServerEvent {
         val found: Int, // humans in the group, including us
         val names: List<String>, // their display names
         val secondsLeft: Int, // until bots fill the empty seats
+        val members: List<String> = emptyList(), // their member ids, same order (older servers: none)
     ) : ServerEvent
     data object SearchCancelled : ServerEvent
     data class ServerError(val message: String) : ServerEvent
@@ -426,7 +427,8 @@ fun decodeServerExpr(expr: SExpr, trimmed: String = writeSExpr(expr)): ServerEve
             val found = asInt(assocValue(body, "found")) ?: return ignored
             val secondsLeft = asInt(assocValue(body, "seconds-left")) ?: return ignored
             val names = (assocValue(body, "names") as? SList)?.items?.filter(::isName)?.map(::memberName)
-            return ServerEvent.SearchStatus(found, names ?: emptyList(), maxOf(0, secondsLeft))
+            val members = (assocValue(body, "members") as? SList)?.items?.filter(::isName)?.map(::memberName)
+            return ServerEvent.SearchStatus(found, names ?: emptyList(), maxOf(0, secondsLeft), members ?: emptyList())
         }
 
         "search-cancelled" -> return ServerEvent.SearchCancelled

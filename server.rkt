@@ -1359,6 +1359,9 @@
     `(search-status
       ((found . ,(length humans))
        (names . ,(map (λ (u) (email->player-name (user-email u))) humans))
+       ;; the same people's member ids, in the same order, so a client can
+       ;; give each the avatar colour they will have at the table
+       (members . ,(map user-email humans))
        (seconds-left . ,(max 0 (exact-ceiling
                                (/ (- (group-deadline-ms g) (now-ms)) 1000))))))))
 

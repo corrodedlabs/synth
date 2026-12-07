@@ -325,7 +325,7 @@ describe("Play online search", () => {
 
   it("starts with just us and no clock yet", () => {
     expect(searching.phase).toBe("searching");
-    expect(searching.search).toEqual({ found: 1, names: [], secondsLeft: null });
+    expect(searching.search).toEqual({ found: 1, names: [], members: [], secondsLeft: null });
   });
 
   it("takes the server's word on the group", () => {
@@ -333,9 +333,15 @@ describe("Play online search", () => {
       _tag: "SearchUpdated",
       found: 2,
       names: ["Asha", "Birju"],
+      members: ["asha-aaaaaa@game.local", "birju-bbbbbb@game.local"],
       secondsLeft: 15,
     });
-    expect(next.search).toEqual({ found: 2, names: ["Asha", "Birju"], secondsLeft: 15 });
+    expect(next.search).toEqual({
+      found: 2,
+      names: ["Asha", "Birju"],
+      members: ["asha-aaaaaa@game.local", "birju-bbbbbb@game.local"],
+      secondsLeft: 15,
+    });
   });
 
   it("ignores a status once the search is over", () => {
@@ -345,7 +351,7 @@ describe("Play online search", () => {
       members: ["a"],
       isHost: true,
     });
-    const next = gameReducer(lobby, { _tag: "SearchUpdated", found: 2, names: [], secondsLeft: 3 });
+    const next = gameReducer(lobby, { _tag: "SearchUpdated", found: 2, names: [], members: [], secondsLeft: 3 });
     expect(next).toBe(lobby);
   });
 

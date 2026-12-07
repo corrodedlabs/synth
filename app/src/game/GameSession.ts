@@ -506,6 +506,7 @@ export class GameSession {
               _tag: "SearchUpdated",
               found: event.found,
               names: event.names,
+              members: event.members,
               secondsLeft: event.secondsLeft,
             });
           }

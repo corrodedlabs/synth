@@ -1756,7 +1756,8 @@ body {
   width: 70px;
   height: 70px;
   font-size: 26px;
-  color: var(--red);
+  /* the colour they will have at the table; red until their id is known */
+  color: var(--avatar-accent, var(--red));
   background: url("/textures/enso.webp") center / contain no-repeat;
   border: none;
   border-radius: 0;

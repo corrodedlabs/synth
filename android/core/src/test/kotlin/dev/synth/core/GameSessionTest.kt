@@ -969,7 +969,8 @@ class GameSessionTest {
         settle()
         assertEquals(1, h.resolved)
         assertEquals(listOf(ME, "bot-7", "g@x", "bot-1"), h.state.seatMembers)
-        assertEquals("Asha", h.state.seatNames?.get(1))
+        // bot-7 would be "Asha", but we are Asha: it takes the next free name
+        assertEquals("Nikhil", h.state.seatNames?.get(1))
     }
 
     @Test

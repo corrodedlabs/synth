@@ -51,6 +51,7 @@ data class SearchState(
     val found: Int = 1, // humans in the group, including us
     val names: List<String> = emptyList(), // as the server sent them
     val secondsLeft: Int? = null, // null until the first status arrives
+    val members: List<String> = emptyList(), // their member ids, same order; empty from older servers
 )
 
 data class GameModel(
@@ -108,7 +109,12 @@ sealed interface GameAction {
     data class MembersChanged(val members: List<String>, val target: Int? = null, val seats: List<String?>? = null) : GameAction
     data object RoomLeft : GameAction
     data object SearchStarted : GameAction
-    data class SearchUpdated(val found: Int, val names: List<String>, val secondsLeft: Int) : GameAction
+    data class SearchUpdated(
+        val found: Int,
+        val names: List<String>,
+        val secondsLeft: Int,
+        val members: List<String> = emptyList(),
+    ) : GameAction
     data object SearchEnded : GameAction
     data class SeatNamesSet(val members: List<String>, val names: List<String>) : GameAction
     data class HandDealt(val cards: List<CardModel>) : GameAction
@@ -181,7 +187,7 @@ fun gameReducer(state: GameModel, action: GameAction): GameModel = when (action)
     // a status that arrives after we stopped searching changes nothing
     is GameAction.SearchUpdated ->
         if (state.phase != GamePhase.SEARCHING) state
-        else state.copy(search = SearchState(action.found, action.names, action.secondsLeft))
+        else state.copy(search = SearchState(action.found, action.names, action.secondsLeft, action.members))
 
     GameAction.SearchEnded -> if (state.phase == GamePhase.SEARCHING) initialGameModel else state
 

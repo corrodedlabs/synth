@@ -65,4 +65,19 @@ class SearchSeatsTest {
         assertEquals(0, secondsShown(3, 10_000))
         assertEquals(0, secondsShown(0, 0))
     }
+
+    @Test
+    fun carriesEachFoundPlayersMemberIdAndFindsUsByOurs() {
+        val seats = searchSeats(
+            2,
+            listOf("Asha", "Birju"),
+            listOf("Someone else"),
+            listOf("asha-aaaaaa@game.local", "birju-bbbbbb@game.local"),
+            "asha-aaaaaa@game.local",
+        )
+        assertEquals("asha-aaaaaa@game.local", seats[0].member)
+        val across = seats.first { it.view == 2 }
+        assertEquals("Birju", across.name)
+        assertEquals("birju-bbbbbb@game.local", across.member)
+    }
 }

@@ -138,9 +138,12 @@ export function lobbySeats(
 // has found, across the table first. Its names may or may not include ours, so
 // one name that is ours is taken out; selfNames are the spellings we might go
 // by (what we typed first, then the name the server makes from our id).
+// members are the same people's ids in the same order, when the server sends
+// them: with our own id among them, that is how we find ourselves.
 export interface SearchSeat {
   readonly view: ViewSeat;
   readonly name: string | null; // null: nobody yet
+  readonly member: string | null; // their member id, when known
   readonly self: boolean;
 }
 
@@ -149,17 +152,21 @@ const FOUND_VIEWS: readonly ViewSeat[] = [2, 1, 3];
 export function searchSeats(
   found: number,
   names: readonly string[],
-  selfNames: readonly string[]
+  selfNames: readonly string[],
+  members: readonly string[] = [],
+  selfMember: string | null = null
 ): readonly SearchSeat[] {
-  const others = [...names];
+  const paired = members.length === names.length;
+  const others = names.map((name, index) => ({ name, member: paired ? members[index] : null }));
   const mine = selfNames.map((name) => name.trim().toLowerCase());
-  const ours = others.findIndex((name) => mine.includes(name.trim().toLowerCase()));
+  const byId = selfMember === null ? -1 : others.findIndex((other) => other.member === selfMember);
+  const ours = byId >= 0 ? byId : others.findIndex((other) => mine.includes(other.name.trim().toLowerCase()));
   if (ours >= 0 && others.length >= found) others.splice(ours, 1);
   const count = Math.max(0, Math.min(3, found - 1));
-  const seated = Array.from({ length: count }, (_, index) => others[index] ?? "Player");
-  const seats: SearchSeat[] = [{ view: 0, name: selfNames[0] || "You", self: true }];
+  const seated = Array.from({ length: count }, (_, index) => others[index] ?? { name: "Player", member: null });
+  const seats: SearchSeat[] = [{ view: 0, name: selfNames[0] || "You", member: selfMember, self: true }];
   FOUND_VIEWS.forEach((view, index) => {
-    seats.push({ view, name: seated[index] ?? null, self: false });
+    seats.push({ view, name: seated[index]?.name ?? null, member: seated[index]?.member ?? null, self: false });
   });
   return seats;
 }
