@@ -391,6 +391,13 @@ export class GameState {
   }
 
   // "You" for ourselves, the real player name (set at deal time) otherwise.
+  // Who the bid to beat belongs to, for the bid panel to name. Display only: the server sets the minimum.
+  private bidHolder(): { name: string; partner: boolean } | null {
+    const holder = this.model.highBidder;
+    if (holder === null || holder === 0) return null;
+    return { name: this.seatName(holder), partner: holder === 2 };
+  }
+
   private seatName(playerIndex: PlayerIndex): string {
     if (playerIndex === 0) return "You";
     return this.model.seatNames?.[playerIndex] ?? SEAT_NAMES[playerIndex];
@@ -1259,7 +1266,7 @@ export class GameState {
         switch (action.request.kind) {
           case "bid":
             this.ui.clearStatus("Reconnected — back at the table."); // the panel says so now
-            this.ui.showBidPanel(action.request.minBid, this.model.bidsPlaced === 0);
+            this.ui.showBidPanel(action.request.minBid, this.model.bidsPlaced === 0, this.bidHolder());
             this.placeTableMessage(document.querySelector<HTMLElement>("#table-moment.visible"));
             break;
           case "trump":

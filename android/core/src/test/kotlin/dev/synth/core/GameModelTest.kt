@@ -126,6 +126,10 @@ class GameModelTest {
         model = gameReducer(model, GameAction.BidPlaced(2, BidValue.Pass))
         assertEquals(2, model.bidsPlaced)
         assertEquals(17, model.currentBid)
+        // a pass leaves the bid with whoever made it
+        assertEquals(1, model.highBidder)
+        model = gameReducer(model, GameAction.HandReset)
+        assertEquals(null, model.highBidder)
     }
 
     @Test

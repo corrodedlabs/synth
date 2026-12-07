@@ -49,6 +49,9 @@ export const SEAT_NAMES = ["You", "Right", "Partner", "Left"] as const;
 
 const MODE_KEY = "game28-match-length";
 const MAX_BID = 28;
+// Bids from here on win and lose twice the game points.
+const BOLD_BID = 20;
+const stakesWords = (bid: number) => (bid >= BOLD_BID ? "made plus 2, failed minus 4" : "made plus 1, failed minus 2");
 // px between a seat's name and a prompt, and how far a call starts above its ring's middle.
 const PROMPT_CLEARANCE = 4;
 const SEAT_CALL_RISE = 21;
@@ -146,6 +149,13 @@ export class UiOverlay {
   private bidLabel = element("bid-label");
   private bidRaise = element("bid-raise") as HTMLButtonElement;
   private bidPass = element("bid-pass") as HTMLButtonElement;
+  private bidSeal = element("bid-seal") as HTMLButtonElement;
+  private bidValue = element("bid-value");
+  private bidStakes = element("bid-stakes");
+  // The bid in the seal, what the last press came from, and whether this prompt has been answered.
+  private chosenBid = 16;
+  private bidPointer = "";
+  private bidAnswered = false;
   private trumpPanel = element("trump-panel");
   private exposeButton = element("expose-button") as HTMLButtonElement;
   private resultPanel = element("result-panel");
@@ -241,11 +251,36 @@ export class UiOverlay {
     this.startGameButton.addEventListener("click", () => callbacks.onStartGame());
     this.leaveTableButton.addEventListener("click", () => callbacks.onLeave());
 
-    this.bidPass.addEventListener("click", () => callbacks.onPass());
+    this.bidPass.addEventListener("click", () => this.answerBid("pass"));
+    this.bidSeal.addEventListener("click", () => this.answerBid(this.chosenBid));
+    // A mouse click or a key bids at once. A touch picks the bid first, and a second touch on it, or on the
+    // seal, bids it: a slip of the thumb can't bid 28. The lowest bid starts picked, so it is one touch.
+    this.bidChips.addEventListener("pointerdown", (event) => (this.bidPointer = event.pointerType));
     this.bidChips.addEventListener("click", (event) => {
       const chip = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-bid]");
       const bid = Number(chip?.dataset.bid);
-      if (chip && !Number.isNaN(bid)) callbacks.onBid(bid);
+      if (!chip || Number.isNaN(bid)) return;
+      const touched = event.detail > 0 && this.bidPointer !== "mouse";
+      this.bidPointer = "";
+      if (touched && bid !== this.chosenBid) this.chooseBid(bid);
+      else this.answerBid(bid);
+    });
+    this.bidChips.addEventListener("pointerover", (event) => {
+      if (event.pointerType !== "mouse") return;
+      const chip = (event.target as HTMLElement).closest<HTMLElement>("[data-bid]");
+      if (chip) this.showChosenBid(Number(chip.dataset.bid));
+    });
+    this.bidChips.addEventListener("pointerleave", () => this.showChosenBid(this.chosenBid));
+    // The arrow keys walk the scale; Enter or Space bids.
+    this.bidChips.addEventListener("keydown", (event) => {
+      const chips = [...this.bidChips.querySelectorAll<HTMLButtonElement>("[data-bid]")];
+      const at = chips.indexOf(document.activeElement as HTMLButtonElement);
+      const step = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[event.key];
+      const to = event.key === "Home" ? 0 : event.key === "End" ? chips.length - 1 : step === undefined ? -1 : at + step;
+      if (to < 0 || to >= chips.length || at < 0 && step !== undefined) return;
+      event.preventDefault();
+      chips[to].focus();
+      this.chooseBid(Number(chips[to].dataset.bid));
     });
 
     const suitCards = this.trumpPanel.querySelectorAll<HTMLButtonElement>("[data-suit]");
@@ -879,26 +914,73 @@ export class UiOverlay {
     this.motionButton.title = forcedByDevice ? "Your device asks for reduced motion" : "";
   }
 
-  // minBid is the lowest bid the server will accept; the opener must bid.
-  showBidPanel(minBid: number, isOpening: boolean) {
-    this.bidLabel.textContent = isOpening ? "Your bid" : `Beat ${minBid - 1}`;
+  // minBid is the lowest bid the server will accept; the opener must bid, so has no Pass. holder is whoever
+  // has the bid to beat. The stakes shown are words only: the server keeps the score.
+  showBidPanel(minBid: number, isOpening: boolean, holder: { name: string; partner: boolean } | null) {
+    const toBeat = minBid - 1;
+    this.bidLabel.replaceChildren();
+    if (isOpening) {
+      this.bidLabel.textContent = "Opening bid";
+    } else if (holder) {
+      const who = document.createElement("strong");
+      who.textContent = holder.name;
+      this.bidLabel.append(who, ` holds ${toBeat}`);
+      this.bidLabel.title = `${holder.name}${holder.partner ? ", your partner," : ""} holds ${toBeat}`;
+    } else {
+      this.bidLabel.textContent = `Beat ${toBeat}`;
+    }
     // #bid-raise is the lowest bid that's allowed; any higher one is a chip beside it
     this.bidChips.querySelectorAll(".bid-extra").forEach((chip) => chip.remove());
-    this.bidRaise.textContent = String(minBid);
-    this.bidRaise.dataset.bid = String(minBid);
-    this.bidRaise.setAttribute("aria-label", `Bid ${minBid}`);
+    const dress = (chip: HTMLElement, value: number) => {
+      chip.textContent = String(value);
+      chip.dataset.bid = String(value);
+      chip.setAttribute("aria-label", `Bid ${value}, ${stakesWords(value)}`);
+      chip.style.setProperty("--heat", String(Math.max(0, value - 19) / (MAX_BID - 19)));
+      chip.classList.toggle("safe", value < BOLD_BID);
+      chip.classList.toggle("doubles", value === BOLD_BID && minBid < BOLD_BID);
+    };
+    dress(this.bidRaise, minBid);
     for (let value = minBid + 1; value <= MAX_BID; value++) {
       const chip = document.createElement("button");
       chip.type = "button";
       chip.className = "bid-chip bid-extra";
-      chip.textContent = String(value);
-      chip.dataset.bid = String(value);
-      chip.setAttribute("aria-label", `Bid ${value}`);
-      this.bidChips.insertBefore(chip, this.bidPass);
+      dress(chip, value);
+      this.bidChips.append(chip);
     }
     this.bidPass.classList.toggle("hidden", isOpening);
+    this.bidAnswered = false;
+    this.chooseBid(minBid);
     this.show(this.bidPanel);
     this.makeRoomForPrompt();
+  }
+
+  private chooseBid(value: number) {
+    this.chosenBid = value;
+    for (const chip of this.bidChips.querySelectorAll<HTMLElement>("[data-bid]")) {
+      chip.setAttribute("aria-pressed", String(Number(chip.dataset.bid) === value));
+    }
+    this.showChosenBid(value);
+  }
+
+  // The seal and the stakes show the bid picked, or the one under the mouse.
+  private showChosenBid(value: number) {
+    this.bidValue.textContent = String(value);
+    this.bidSeal.setAttribute("aria-label", `Bid ${value}`);
+    this.bidPanel.classList.toggle("bold", value >= BOLD_BID);
+    const [made, failed] = value >= BOLD_BID ? ["+2", "−4"] : ["+1", "−2"];
+    const part = (word: string, points: string) => {
+      const b = document.createElement("b");
+      b.textContent = points;
+      return [`${word} `, b] as const;
+    };
+    this.bidStakes.replaceChildren(...part("made", made), " · ", ...part("failed", failed));
+  }
+
+  private answerBid(bid: number | "pass") {
+    if (this.bidAnswered) return;
+    this.bidAnswered = true;
+    if (bid === "pass") this.callbacks.onPass();
+    else this.callbacks.onBid(bid);
   }
 
   hideBidPanel() {
@@ -965,6 +1047,8 @@ export class UiOverlay {
       }
     }
     this.uiLayer.style.setProperty("--prompt-rise", `${promptRise}px`);
+    // the opening-hand cue goes above the prompt, however many rows its bids take
+    if (prompt) this.uiLayer.style.setProperty("--prompt-height", `${prompt.offsetHeight}px`);
     this.uiLayer.style.setProperty("--seat-lift", `${Math.max(0, sideLift)}px`);
     this.uiLayer.style.setProperty("--partner-lift", `${partnerLift}px`);
   }

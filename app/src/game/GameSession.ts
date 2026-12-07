@@ -827,6 +827,7 @@ export class GameSession {
               theirTricks: tricksByView[1] + tricksByView[3],
               currentBid: s.bidResult?.value ?? s.highBid?.value ?? 16,
               bidsPlaced: s.bidResult || s.highBid ? 1 : 0,
+              highBidder: s.highBid ? this.toView(s.highBid.seat) : null,
               bidWinner: s.bidResult ? this.toView(s.bidResult.seat) : null,
               finalBid: s.bidResult?.value ?? null,
               trumpSuit: s.trumpSuit,

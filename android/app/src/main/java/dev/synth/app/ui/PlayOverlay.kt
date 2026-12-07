@@ -44,6 +44,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -103,7 +108,6 @@ private val SHORT_RESULT = 420.dp     // below this, a phone on its side, the re
 private val TINY_PORTRAIT = 600.dp    // below this, the bids have to get flatter still to leave the side seats showing
 private val BID_MIN_WIDTH = 36.dp     // the narrowest a bid button gets
 private val BID_ONE_ROW = 760.dp      // a landscape screen this wide has room for every bid on one row
-private const val LABEL_CELLS = 2     // how many bids' width the label takes, when it shares a row with them
 private const val SIDEWAYS_FAN_TOP = 0.74f // a phone on its side: where the fan starts, as a fraction of the height
 private val HANDLE_CLEARANCE = 16.dp  // below a tablet's window handle
 private val PORTRAIT_RING = 66.dp
@@ -248,6 +252,7 @@ internal fun PlayOverlay(controller: GameController) {
             is PendingRequest.Bid -> BidPanel(
                 minBid = pending.minBid,
                 opening = model.bidsPlaced == 0,
+                holder = model.highBidder?.takeIf { it != 0 }?.let { model.seatNames?.getOrNull(it) },
                 landscape = landscape,
                 rowHeight = when {
                     landscape -> if (width < BID_ONE_ROW) 40.dp else 42.dp
@@ -754,11 +759,32 @@ private fun ArrangeTile(glyph: String, label: String, selected: Boolean, enabled
 
 // --- bid and trump ---
 
-@OptIn(ExperimentalLayoutApi::class)
+/** Bids from here on win and lose twice the game points. Words on the panel only: the server keeps the score. */
+private const val BOLD_BID = 20
+private val BID_GAP = 4.dp
+private val SealEdgeInk = Color(0xFF241C18)
+private val SealEdgeRed = Color(0xFF7C2C21)
+private val InkSoft = Color(0xFF6F625B)
+
+private fun stakes(bid: Int) = if (bid >= BOLD_BID) "made +2 · failed −4" else "made +1 · failed −2"
+
+/** How bold a bid is: 0 up to 19, rising to 1 at 28. */
+private fun heat(bid: Int) = ((bid - (BOLD_BID - 1)).coerceAtLeast(0)).toFloat() / (MAX_BID - (BOLD_BID - 1))
+
+private fun tone(bid: Int) = lerp(Ink, Red, heat(bid))
+
+/**
+ * The bid is a decision, not a form. The scale runs from the safe end to the bold one: the low bids are quiet ink,
+ * and every step past 19 carries more of the seal's red, with a brush mark where the stakes double. What's picked
+ * sits in a seal of its own, in ink while it's safe and red once it's bold, beside what it would win or lose.
+ * The lowest bid starts picked. A touch on another bid picks it; a second touch on it, or one on the seal, bids it,
+ * so a slip of the thumb can't bid 28 and the lowest bid is still one touch.
+ */
 @Composable
 private fun BidPanel(
     minBid: Int,
     opening: Boolean,
+    holder: String?,
     landscape: Boolean,
     rowHeight: Dp,
     modifier: Modifier,
@@ -767,75 +793,176 @@ private fun BidPanel(
     onPass: () -> Unit,
 ) {
     val values = (minBid..MAX_BID).toList()
-    val label = if (opening) "Your bid" else "Beat ${minBid - 1}"
+    var chosen by remember(minBid) { mutableStateOf(minBid) }
+    var answered by remember(minBid) { mutableStateOf(false) }
+    val bid = { value: Int -> if (!answered) { answered = true; onBid(value) } }
+    val pass = { if (!answered) { answered = true; onPass() } }
+    val label = when {
+        opening -> "Opening bid"
+        holder != null -> "$holder holds ${minBid - 1}"
+        else -> "Beat ${minBid - 1}"
+    }
     val short = rowHeight < 42.dp
     val padding = if (short) 5.dp else 8.dp
-    val panelWidth = if (landscape) minOf(maxWidth - 240.dp, 660.dp) else minOf(maxWidth - 24.dp, 420.dp)
-    // Every bid on one row when they fit at a size a thumb can hit, and two rows when they don't.
-    val columns = if (landscape) minOf(13, ((panelWidth - padding * 2 + 4.dp) / (BID_MIN_WIDTH + 4.dp)).toInt()) else 7
+    val panelWidth = if (landscape) minOf(maxWidth - 240.dp, 660.dp) else minOf(maxWidth - 24.dp, 440.dp)
+
     @Composable
-    fun RowScope.cell(value: Int) {
-        Pressable({ onBid(value) }, Modifier.weight(1f).heightIn(min = rowHeight).testTag("bid-$value")) {
-            Txt("$value", size = 20, spacing = 0f, maxLines = 1)
+    fun RowScope.tile(value: Int) {
+        BidTile(value, value == chosen, doubles = value == BOLD_BID && minBid < BOLD_BID, rowHeight) {
+            if (value == chosen) bid(value) else chosen = value
         }
     }
-    Panel(modifier.width(panelWidth), padding = padding, entering = true) {
-        if (landscape && columns < 13) {
-            // Too narrow for one row, and a phone on its side has no height to spare above the hand. So the label
-            // and Pass share the rows with the bids, and the panel stays two rows tall.
-            val first = values.take(columns - LABEL_CELLS)
-            val rest = values.drop(first.size)
-            val spare = columns - LABEL_CELLS - first.size
-            val passBeside = !opening && rest.isEmpty() && spare > 0
-            Row(Modifier.fillMaxWidth().padding(vertical = 1.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Box(Modifier.weight(LABEL_CELLS.toFloat()), contentAlignment = Alignment.Center) { Txt(label, size = 17, opacity = 0.8f, maxLines = 1) }
-                first.forEach { cell(it) }
-                if (passBeside) PassButton(onPass, Modifier.weight(spare.toFloat()))
-                else if (spare > 0) Spacer(Modifier.weight(spare.toFloat()))
-            }
-            if (rest.isNotEmpty() || (!opening && !passBeside)) {
-                Row(Modifier.fillMaxWidth().padding(vertical = 1.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    rest.forEach { cell(it) }
-                    val left = columns - rest.size
-                    if (!opening) PassButton(onPass, Modifier.weight(left.toFloat()))
-                    else if (left > 0) Spacer(Modifier.weight(left.toFloat()))
+
+    @Composable
+    fun Context(modifier: Modifier, align: TextAlign) {
+        Column(modifier, horizontalAlignment = if (align == TextAlign.Start) Alignment.Start else Alignment.CenterHorizontally) {
+            Txt(label, size = if (short) 15 else 16, align = align, maxLines = 1, spacing = 0.2f)
+            Txt(stakes(chosen), size = 13, color = if (chosen >= BOLD_BID) Red else InkSoft, align = align, maxLines = 1, spacing = 0.2f)
+        }
+    }
+
+    Panel(modifier.width(panelWidth).testTag("bid-panel"), padding = padding, entering = true) {
+        if (landscape) {
+            // A phone on its side has little height over the hand: the seal and what's at stake stand beside the
+            // scale, and Pass ends its last row.
+            val side = 112.dp
+            val columns = minOf(
+                values.size + if (opening) 0 else 2,
+                ((panelWidth - padding * 2 - side - 8.dp + BID_GAP) / (BID_MIN_WIDTH + BID_GAP)).toInt(),
+            )
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.width(side), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Context(Modifier.fillMaxWidth(), TextAlign.Center)
+                    Spacer(Modifier.size(3.dp))
+                    BidSeal(chosen, height = rowHeight) { bid(chosen) }
+                }
+                Spacer(Modifier.width(8.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(BID_GAP)) {
+                    val rows = values.chunked(columns)
+                    val passOwnRow = !opening && columns - rows.last().size < 2
+                    rows.forEachIndexed { index, row ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(BID_GAP), verticalAlignment = Alignment.CenterVertically) {
+                            row.forEach { tile(it) }
+                            val spare = columns - row.size
+                            if (index == rows.lastIndex && !opening && !passOwnRow) {
+                                // Pass ends the scale, no wider than three bids.
+                                PassButton(pass, Modifier.weight(minOf(spare, 3).toFloat()).heightIn(min = rowHeight))
+                                if (spare > 3) Spacer(Modifier.weight((spare - 3).toFloat()))
+                            } else if (spare > 0) {
+                                Spacer(Modifier.weight(spare.toFloat()))
+                            }
+                        }
+                    }
+                    if (passOwnRow) PassButton(pass, Modifier.fillMaxWidth().heightIn(min = rowHeight))
                 }
             }
             return@Panel
         }
-        if (landscape) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                Txt(label, size = 18, opacity = 0.8f)
-                if (!opening) {
-                    Spacer(Modifier.width(16.dp))
-                    PassButton(onPass, Modifier.widthIn(min = 120.dp))
+        // Upright: who holds the bid and what's at stake, the seal, and Pass, over two rows of the scale.
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Context(Modifier.weight(1f), TextAlign.Start)
+            BidSeal(chosen, height = if (short) 40.dp else 46.dp) { bid(chosen) }
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                if (!opening) PassButton(pass, Modifier.widthIn(min = 68.dp))
+            }
+        }
+        Spacer(Modifier.size(if (short) 4.dp else 7.dp))
+        values.chunked(7).forEach { row ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(BID_GAP)) {
+                row.forEach { tile(it) }
+                repeat(7 - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+/** One step of the scale: a hand-cut paper tile with an ink foot that gets heavier as the bid gets bolder. */
+@Composable
+private fun RowScope.BidTile(value: Int, chosen: Boolean, doubles: Boolean, height: Dp, onClick: () -> Unit) {
+    val heat = heat(value)
+    val tone = tone(value)
+    val safe = value < BOLD_BID
+    val text = when {
+        chosen -> PaperLight
+        safe -> InkSoft
+        else -> tone
+    }
+    val shape = RoundedCornerShape(topStart = 6.dp, topEnd = 8.dp, bottomEnd = 5.dp, bottomStart = 7.dp)
+    Pressable(
+        onClick,
+        Modifier
+            .weight(1f)
+            .heightIn(min = height)
+            .graphicsLayer { rotationZ = if (chosen) -3f else 0f }
+            .drawBehind {
+                // Where the stakes double: a brush mark in the gap before 20.
+                if (doubles) {
+                    val x = -BID_GAP.toPx() / 2
+                    drawLine(Red.copy(alpha = 0.5f), Offset(x, size.height * 0.2f), Offset(x, size.height * 0.8f), 2.dp.toPx(), StrokeCap.Round)
                 }
             }
-        } else {
-            Txt(label, size = if (short) 16 else 18, opacity = 0.8f, maxLines = 1)
+            .semantics { selected = chosen; contentDescription = "Bid $value, ${stakes(value)}" }
+            .testTag("bid-$value"),
+        shape = shape,
+        fill = if (chosen) (if (safe) Ink else tone) else PaperLight,
+        border = if (chosen) Color.Transparent else tone.copy(alpha = 0.35f + heat * 0.3f),
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Txt("$value", size = if (height < 40.dp) 18 else 20, color = text, spacing = 0f, maxLines = 1)
+            Box(
+                Modifier
+                    .padding(top = 1.dp)
+                    .size(width = 18.dp, height = 1.5.dp + 3.5.dp * heat)
+                    .background(text.copy(alpha = 0.55f), RoundedCornerShape(2.dp)),
+            )
         }
-        Spacer(Modifier.size(if (short) 1.dp else 3.dp))
-        val rows = values.chunked(columns)
-        rows.forEachIndexed { index, row ->
-            // Pass shares the last row when it has room, which keeps the panel low.
-            val passHere = !landscape && !opening && index == rows.lastIndex && row.size < columns
-            Row(Modifier.fillMaxWidth().padding(vertical = 1.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                row.forEach { cell(it) }
-                val spare = columns - row.size
-                if (passHere) PassButton(onPass, Modifier.weight(spare.toFloat()))
-                else repeat(spare) { Spacer(Modifier.weight(1f)) }
+    }
+}
+
+/** The picked bid, in a seal that presses into the paper like the start screen's buttons. Pressing it bids. */
+@Composable
+private fun BidSeal(value: Int, height: Dp, onClick: () -> Unit) {
+    val bold = value >= BOLD_BID
+    val fill = if (bold) Red else Ink
+    val edge = if (bold) SealEdgeRed else SealEdgeInk
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    Box(
+        Modifier
+            .defaultMinSize(minWidth = 92.dp, minHeight = maxOf(height, 40.dp))
+            .graphicsLayer {
+                rotationZ = -2f
+                translationY = if (pressed) 3.dp.toPx() else 0f
             }
-        }
-        if (!landscape && !opening && values.size % columns == 0) {
-            Spacer(Modifier.size(4.dp))
-            PassButton(onPass, Modifier.fillMaxWidth())
+            .drawBehind {
+                val outline = sealOutline(size, 2828, 8.dp.toPx(), 2.dp.toPx())
+                if (!pressed) translate(top = 4.dp.toPx()) { drawPath(outline, edge) }
+                drawPath(outline, fill)
+            }
+            .clickable(source, indication = null, role = Role.Button, onClick = onClick)
+            .semantics(mergeDescendants = true) { contentDescription = "Bid $value" }
+            .testTag("bid-seal")
+            .padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Txt("Bid", size = 16, color = PaperLight.copy(alpha = 0.85f), italic = true, spacing = 0f)
+            Spacer(Modifier.width(6.dp))
+            Txt("$value", size = if (height < 44.dp) 26 else 30, weight = FontWeight.W600, color = PaperLight, spacing = 0f, maxLines = 1)
         }
     }
 }
 
 @Composable
 private fun PassButton(onPass: () -> Unit, modifier: Modifier) {
-    PaperButton("Pass", onPass, modifier.testTag("bid-pass"), size = 20, horizontal = 6.dp)
+    Pressable(
+        onPass,
+        modifier.defaultMinSize(minHeight = 44.dp).testTag("bid-pass"),
+        shape = RoundedCornerShape(999.dp),
+        border = Ink.copy(alpha = 0.45f),
+    ) {
+        Txt("Pass", Modifier.padding(horizontal = 12.dp), size = 20, spacing = 0.4f, maxLines = 1)
+    }
 }
 
 private val PICK_W = 72.dp

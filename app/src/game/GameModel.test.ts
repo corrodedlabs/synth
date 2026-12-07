@@ -145,6 +145,10 @@ describe("gameReducer", () => {
     model = gameReducer(model, { _tag: "BidPlaced", playerIndex: 2, bid: "pass" });
     expect(model.bidsPlaced).toBe(2);
     expect(model.currentBid).toBe(17);
+    // a pass leaves the bid with whoever made it
+    expect(model.highBidder).toBe(1);
+    model = gameReducer(model, { _tag: "HandReset" });
+    expect(model.highBidder).toBeNull();
   });
 
   it("clears exactly one trick on TrickEnded, keeping an early next lead", () => {
