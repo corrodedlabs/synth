@@ -48,6 +48,11 @@ private class FakeStore : SessionStore {
 }
 
 private class Harness(scope: CoroutineScope) : SessionCallbacks {
+    override fun presentDeal(firstBidder: PlayerIndex, firstPacket: Boolean): Long {
+        dealsPresented.add(firstBidder to firstPacket)
+        return dealHold
+    }
+
     val sockets = mutableListOf<FakeSocket>()
     val connectUrls = mutableListOf<String>()
     var failConnects = 0
@@ -63,6 +68,8 @@ private class Harness(scope: CoroutineScope) : SessionCallbacks {
     val reconnectStates = mutableListOf<Boolean>()
     val updates = mutableListOf<Int>()
     val profile = gamePacing()
+    val dealsPresented = mutableListOf<Pair<Int, Boolean>>()
+    var dealHold = 0L
 
     val session = GameSession(
         callbacks = this,
@@ -120,6 +127,30 @@ class GameSessionTest {
         h.socket.receive("(room-members \"their table\" (\"g@x\" bot-1 \"$ME\" \"host@x\"))", "(game-started)", MIN_DEAL)
         settle()
         settle(h.profile.dealCompleteMs)
+    }
+
+    // --- the dealer's shuffle ---
+
+    @Test
+    fun `holds a live deal back while the dealer shuffles and deals`() = runTest {
+        val h = harness()
+        h.dealHold = 2_100
+        h.session.joinByLink("Asha", "their table")
+        settle(CONNECT_BEAT_MS)
+        h.socket.receive("(room-members \"their table\" (\"g@x\" bot-1 \"$ME\" \"host@x\"))", "(game-started)", MIN_DEAL)
+        settle()
+        // hand 1 opens at server seat 0, which is two seats on from us at seat 2
+        assertEquals(listOf(2 to true), h.dealsPresented)
+        assertTrue(h.actions.none { it is GameAction.HandDealt })
+        settle(2_099)
+        assertTrue(h.actions.none { it is GameAction.HandDealt })
+        settle(1)
+        assertTrue(h.actions.any { it is GameAction.HandDealt })
+        settle(h.profile.dealCompleteMs)
+        // the second packet only sends the packets round
+        h.socket.receive(MIN_DEAL)
+        settle()
+        assertEquals(2 to false, h.dealsPresented.last())
     }
 
     // --- client-hello ---

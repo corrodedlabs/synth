@@ -149,6 +149,8 @@ fun GameScreens(controller: GameController, shareInvite: (String) -> Unit) {
             )
             phase == GamePhase.CONNECTING -> ConnectingScreen(controller)
             // Play online seated us: no lobby, the deal is on its way.
+            // The dealer's shuffle before the first deal shows on the table itself.
+            phase == GamePhase.LOBBY && controller.shuffling -> PlayOverlay(controller)
             phase == GamePhase.SEARCHING || (phase == GamePhase.LOBBY && controller.uiModel.online) ->
                 SearchScreen(controller, name, found = phase == GamePhase.LOBBY)
             phase == GamePhase.LOBBY -> LobbyScreen(controller, shareInvite)

@@ -64,6 +64,10 @@ interface SessionCallbacks {
     fun getPacing(): GamePacingProfile
     fun status(text: String)
 
+    // A live deal is landing: show the dealer's shuffle (first packet only)
+    // and the packets going round. Returns how long to hold our cards back.
+    fun presentDeal(firstBidder: PlayerIndex, firstPacket: Boolean): Long = 0
+
     // a table-mate's emote, already translated to a view seat
     fun emote(seat: PlayerIndex, emote: String)
 
@@ -774,6 +778,14 @@ class GameSession(
                 if (model.seatNames == null && model.members.size == 4) {
                     dispatch(seatPresentation(model.members))
                 }
+                // Hand N's first bidder sits at server seat (N-1) mod 4; the
+                // dealer shuffles and deals from their left. Our cards are shown
+                // once our packet has landed. A rejoin's snapshot never comes here.
+                val hold = callbacks.presentDeal(
+                    toView((callbacks.getModel().handNumber - 1) % 4),
+                    callbacks.getModel().hand.isEmpty(),
+                )
+                if (hold > 0) delay(hold)
                 dispatch(GameAction.HandDealt(event.cards))
                 delay(callbacks.getPacing().dealCompleteMs)
             }

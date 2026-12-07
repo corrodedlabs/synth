@@ -60,12 +60,12 @@ class GamePacingTest {
         assertEquals(GameSpeed.QUICK, parseGameSpeed("quick"))
     }
 
-    private val RELAXED_WEB = listOf<Long>(3750, 875, 103, 847, 1500, 2018, 700, 775, 813, 350)
-    private val STANDARD_WEB = listOf<Long>(3000, 700, 82, 676, 1200, 1630, 560, 620, 650, 280)
-    private val QUICK_WEB = listOf<Long>(2160, 504, 59, 487, 864, 1196, 403, 446, 468, 202)
+    private val RELAXED_WEB = listOf<Long>(3750, 875, 103, 847, 1500, 2018, 700, 775, 813, 350, 1813, 813)
+    private val STANDARD_WEB = listOf<Long>(3000, 700, 82, 676, 1200, 1630, 560, 620, 650, 280, 1450, 650)
+    private val QUICK_WEB = listOf<Long>(2160, 504, 59, 487, 864, 1196, 403, 446, 468, 202, 1044, 468)
 
     private fun GamePacingProfile.values() = listOf(
         bidPauseMs, cardPauseMs, dealCardStaggerMs, dealCompleteMs, trickReadMs, trickResolveMs,
-        cardTravelMs, winnerRevealMs, cardCollectMs, scoreLandingMs,
+        cardTravelMs, winnerRevealMs, cardCollectMs, scoreLandingMs, shuffleMs, dealRoundMs,
     )
 }

@@ -386,14 +386,14 @@ static vec3 deck_anchor(const Table *t, int seat, int side, float inward)
 }
 
 /* What the cards keep off, in CSS pixels: the screen's edges, the score's band and each seat's ring and
- * name (the web's seat label is at most 120 wide). */
+ * name below it (the web's seat label is at most 120 wide). */
 static bool rect_clear(const Table *t, float l, float top, float r, float b)
 {
     if (l < 0 || top < HUD_BAND || r > t->css_w || b > t->css_h)
         return false;
     for (int seat = 1; seat < 4; seat++) {
         TablePoint s = t->layout.seats[seat];
-        if (l < s.x + 62 && r > s.x - 62 && top < s.y + 48 && b > s.y - 48)
+        if (l < s.x + 62 && r > s.x - 62 && top < s.y + 60 && b > s.y - 48)
             return false;
     }
     return true;

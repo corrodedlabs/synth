@@ -94,6 +94,11 @@ class GameController(context: Context) : SessionCallbacks {
         private set
     var reduceMotion by mutableStateOf(store.reduceMotion)
         private set
+    // The dealer is shuffling a match's first hand: the table shows, though the deal hasn't landed yet.
+    var shuffling by mutableStateOf(false)
+        private set
+    // The native table holds the 16 the dealer set aside for the second packets.
+    private var deckWaiting = false
     var diagnostics by mutableStateOf(store.diagnostics)
         private set
     // Each finished hand, for diagnostics (GameActivity).
@@ -141,6 +146,8 @@ class GameController(context: Context) : SessionCallbacks {
         command("mute ${if (muted) 1 else 0}")
         sendPacing()
         command("reset")
+        // a new native table has no set-aside deck to deal the second packets from
+        deckWaiting = false
         if (current.hand.isNotEmpty()) command("hand " + current.hand.joinToString(" ", transform = ::token))
         current.playedCards.forEach { command("place ${it.playerIndex} ${token(it.card)}") }
         current.activePlayer?.let { command("active $it") }
@@ -213,6 +220,29 @@ class GameController(context: Context) : SessionCallbacks {
     override fun getModel(): GameModel = current
     override fun getPacing(): GamePacingProfile = gamePacing.profile()
     override fun status(text: String) { statusText = text }
+
+    // The dealer's shuffle, cut and packets, before our cards show. Only live deals come here, so a rejoin never
+    // replays it. Returns how long the session holds the cards back.
+    override fun presentDeal(firstBidder: PlayerIndex, firstPacket: Boolean): Long {
+        val pacing = getPacing()
+        if (pacing.reducedMotion || pacing.shuffleMs + pacing.dealRoundMs == 0L) {
+            deckWaiting = false
+            return 0
+        }
+        if (!firstPacket) {
+            if (!deckWaiting) return 0
+            deckWaiting = false
+            command("dealround $firstBidder ${pacing.dealRoundMs}")
+            return pacing.dealRoundMs
+        }
+        // a new hand: the last one's table goes, and the table comes up for the shuffle
+        command("reset")
+        shuffling = true
+        deckWaiting = true
+        command("sound deal")
+        command("shuffle $firstBidder ${pacing.shuffleMs} ${pacing.dealRoundMs}")
+        return pacing.shuffleMs + pacing.dealRoundMs
+    }
     override fun seatAbandoned(name: String) { abandonedName = name }
     override fun seatResolved() { abandonedName = null }
     override fun leaderboard(rows: List<LeaderboardRow>) { standings = rows }
@@ -256,6 +286,8 @@ class GameController(context: Context) : SessionCallbacks {
             }
             is GameAction.RoomLeft -> {
                 command("reset")
+                shuffling = false
+                deckWaiting = false
                 abandonedName = null
                 bidNotes.clear()
                 arrangement = null
@@ -265,6 +297,7 @@ class GameController(context: Context) : SessionCallbacks {
             }
             is GameAction.SearchStarted, is GameAction.SearchUpdated -> searchHeardAt = SystemClock.uptimeMillis()
             is GameAction.HandDealt -> {
+                shuffling = false
                 val first = current.hand.size == action.cards.size
                 if (first) {
                     command("reset")

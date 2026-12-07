@@ -439,7 +439,7 @@ static int backs_on_table(Table *t, float css_w, float css_h, int *crossing)
         bool off = l < 0 || top < 64 || r > css_w || b > css_h;
         for (int seat = 1; seat < 4; seat++) {
             TablePoint s = t->layout.seats[seat];
-            off = off || (l < s.x + 60 && r > s.x - 60 && top < s.y + 45 && b > s.y - 45);
+            off = off || (l < s.x + 60 && r > s.x - 60 && top < s.y + 58 && b > s.y - 45);
         }
         if (off)
             (*crossing)++;
