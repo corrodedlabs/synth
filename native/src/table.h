@@ -76,6 +76,7 @@ typedef struct {
     TablePoint played[4];
     TablePoint hand_center;
     float hand_width_scale, hand_card_scale, table_card_scale;
+    float marker;          /* the width of a seat's ring; the partner's card lies just under theirs */
 } TableLayout;
 
 typedef void TableEventFn(void *user, const char *line);
@@ -132,7 +133,11 @@ typedef struct {
 } Table;
 
 void table_init(Table *t);
+/* The layout from the window's size alone, before the trick is fitted to what's on screen. */
 TableLayout table_layout(float width, float height);
+/* What the table really uses: table_layout with the trick laid out between the partner's ring and the top of
+ * a full fan (GameState.ts's layTrick), which moves the side seats too. Kotlin draws the seats from this. */
+TableLayout table_fitted_layout(float width, float height);
 /* Sets the view, in pixels; density is pixels per CSS pixel. Cards go to their new places at once. */
 void table_resize(Table *t, float view_w, float view_h, float density);
 void table_command(Table *t, const char *line);
