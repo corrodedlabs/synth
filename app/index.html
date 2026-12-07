@@ -928,11 +928,19 @@
       </div>
 
 
-      <div id="bid-panel" class="panel hidden">
-        <div id="bid-label"></div>
-        <div id="bid-chips">
+      <div id="bid-panel" class="panel hidden" role="group" aria-labelledby="bid-label">
+        <div id="bid-head">
+          <div id="bid-context">
+            <div id="bid-label"></div>
+            <div id="bid-stakes"></div>
+          </div>
+          <button id="bid-seal" type="button" aria-label="Bid 16">
+            <span class="bid-seal-word" aria-hidden="true">Bid</span><span id="bid-value" aria-hidden="true">16</span>
+          </button>
+          <button id="bid-pass" type="button" class="bid-pass">Pass</button>
+        </div>
+        <div id="bid-chips" role="toolbar" aria-label="Bids, safe to bold">
           <button id="bid-raise" type="button" class="bid-chip">16</button>
-          <button id="bid-pass" type="button" class="bid-chip bid-pass">Pass</button>
         </div>
       </div>
 

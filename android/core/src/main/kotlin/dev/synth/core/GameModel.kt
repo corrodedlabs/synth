@@ -80,6 +80,7 @@ data class GameModel(
     val theirTricks: Int = 0,
     val currentBid: Int = 16,
     val bidsPlaced: Int = 0, // bids and passes seen this auction
+    val highBidder: PlayerIndex? = null, // who holds currentBid, once anyone has bid
     val bidWinner: PlayerIndex? = null,
     val finalBid: Int? = null,
     val trumpSuit: Suit? = null, // known if we chose it or after exposure
@@ -217,6 +218,7 @@ fun gameReducer(state: GameModel, action: GameAction): GameModel = when (action)
             is BidValue.Amount -> bid.value
         },
         bidsPlaced = state.bidsPlaced + 1,
+        highBidder = if (action.bid is BidValue.Amount) action.playerIndex else state.highBidder,
     )
 
     is GameAction.BidWon -> state.copy(
@@ -291,6 +293,7 @@ fun gameReducer(state: GameModel, action: GameAction): GameModel = when (action)
         theirTricks = 0,
         currentBid = 16,
         bidsPlaced = 0,
+        highBidder = null,
         bidWinner = null,
         finalBid = null,
         trumpSuit = null,

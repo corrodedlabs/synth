@@ -988,6 +988,7 @@ class GameSession(
                     theirTricks = tricksByView[1] + tricksByView[3],
                     currentBid = s.bidResult?.value ?: s.highBid?.value ?: 16,
                     bidsPlaced = if (s.bidResult != null || s.highBid != null) 1 else 0,
+                    highBidder = s.highBid?.let { toView(it.seat) },
                     bidWinner = s.bidResult?.let { toView(it.seat) },
                     finalBid = s.bidResult?.value,
                     trumpSuit = s.trumpSuit,

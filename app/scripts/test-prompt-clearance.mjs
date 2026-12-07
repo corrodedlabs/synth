@@ -127,14 +127,14 @@ await page.evaluate(() => {
 await page.waitForSelector("#search-panel:not(.hidden)", { timeout: 20000 });
 await page.click("#search-bots-now");
 
-// The tallest panel a player can be asked with: a bid to beat, 14 chips and a Pass. Whoever speaks first here
+// The tallest panel a player can be asked with: a bid to beat, 14 bids on its scale and a Pass. Whoever speaks first here
 // may get fewer, so the rest are added to measure the worst of it.
 await page.waitForFunction(() => window.__game.state().pendingRequest?.kind === "bid", null, { timeout: 90000 });
 await page.evaluate(() => {
   const chips = document.getElementById("bid-chips");
   const pass = document.getElementById("bid-pass");
   const number = () => chips.querySelectorAll(".bid-chip:not(.bid-pass)").length;
-  while (number() < 14) chips.insertBefore(document.getElementById("bid-raise").cloneNode(true), pass);
+  while (number() < 14) chips.append(document.getElementById("bid-raise").cloneNode(true));
   while (number() > 14) chips.querySelector(".bid-extra").remove();
   pass.classList.remove("hidden");
 });

@@ -74,6 +74,7 @@ export interface GameModel {
   readonly theirTricks: number;
   readonly currentBid: number;
   readonly bidsPlaced: number; // bids and passes seen this auction
+  readonly highBidder: PlayerIndex | null; // who holds currentBid, once anyone has bid
   readonly bidWinner: PlayerIndex | null;
   readonly finalBid: number | null;
   readonly trumpSuit: Suit | null; // known if we chose it or after exposure
@@ -181,6 +182,7 @@ export const initialGameModel: GameModel = {
   theirTricks: 0,
   currentBid: 16,
   bidsPlaced: 0,
+  highBidder: null,
   bidWinner: null,
   finalBid: null,
   trumpSuit: null,
@@ -295,6 +297,7 @@ export function gameReducer(state: GameModel, action: GameAction): GameModel {
         ...state,
         currentBid: action.bid === "pass" ? state.currentBid : action.bid,
         bidsPlaced: state.bidsPlaced + 1,
+        highBidder: action.bid === "pass" ? state.highBidder : action.playerIndex,
       };
 
     case "BidWon":
@@ -383,6 +386,7 @@ export function gameReducer(state: GameModel, action: GameAction): GameModel {
         theirTricks: 0,
         currentBid: 16,
         bidsPlaced: 0,
+        highBidder: null,
         bidWinner: null,
         finalBid: null,
         trumpSuit: null,
