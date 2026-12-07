@@ -66,6 +66,7 @@ document.addEventListener('visibilitychange', () => {
   cardTapPoint: (cardId: string) => gameState.cardTapPoint(cardId),
   playedCardBounds: () => gameState.playedCardScreenBounds(),
   handCardBounds: () => gameState.handCardScreenBounds(),
+  cardOutlines: () => gameState.cardOutlines(),
   bid: (value: number) => gameState.getSession()?.submitBid(value),
   pass: () => gameState.getSession()?.submitBid('pass'),
   trump: (suit: 'hearts' | 'diamonds' | 'clubs' | 'spades') => gameState.getSession()?.chooseTrump(suit),

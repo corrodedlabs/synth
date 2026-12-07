@@ -844,6 +844,13 @@ export class UiOverlay {
     this.showTableMoment(glyph, trumpRevealCaption(revealer), `${glyph} is now live`, duration, true);
   }
 
+  // The deal's note ("First four cards"), not a trump reveal.
+  hideDealMoment() {
+    if (this.tableMoment.classList.contains("visible") && !this.tableMoment.classList.contains("trump")) {
+      this.hideTableMoment();
+    }
+  }
+
   hideTableMoment() {
     if (this.tableMomentTimer !== null) {
       window.clearTimeout(this.tableMomentTimer);
@@ -969,7 +976,7 @@ export class UiOverlay {
 
   // The rules that place the reveal button and our own call can't see how far the fan reaches either,
   // so they rise off the cards the way a prompt does.
-  private keepOffCards() {
+  public keepOffCards() {
     const fanTop = this.callbacks.fanTop();
     const rise = (el: HTMLElement) =>
       fanTop === null ? 0 : Math.ceil(Math.max(0, el.offsetTop + el.offsetHeight + FAN_CLEARANCE - fanTop));

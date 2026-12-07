@@ -183,3 +183,56 @@ export function objectScreenBounds(
     bottom: Math.max(...ys),
   };
 }
+
+type Point = { x: number; y: number };
+
+// The outline a card covers on screen: the convex hull of its projected
+// vertices. A tilted card's bounding box claims corners the card never
+// reaches, so a test asking "is this text on a card?" uses this instead.
+// With `shadow`, the outline is of the object's shadow instead: each vertex is
+// carried along the light onto the plane that catches shadows.
+export function objectScreenHull(
+  object: THREE.Object3D,
+  camera: THREE.PerspectiveCamera,
+  canvas: HTMLElement,
+  shadow?: { readonly light: THREE.Vector3; readonly planeY: number }
+): Point[] {
+  camera.updateMatrixWorld(true);
+  object.updateWorldMatrix(true, true);
+  const points: Point[] = [];
+  object.traverse((child) => {
+    if (!(child instanceof THREE.Mesh)) return;
+    child.geometry.computeBoundingBox();
+    const box = child.geometry.boundingBox;
+    if (!box) return;
+    for (const x of [box.min.x, box.max.x]) {
+      for (const y of [box.min.y, box.max.y]) {
+        for (const z of [box.min.z, box.max.z]) {
+          const world = new THREE.Vector3(x, y, z).applyMatrix4(child.matrixWorld);
+          if (shadow && shadow.light.y !== 0) {
+            world.addScaledVector(shadow.light, (shadow.planeY - world.y) / shadow.light.y);
+          }
+          const point = world.project(camera);
+          points.push({
+            x: ((point.x + 1) / 2) * canvas.clientWidth,
+            y: ((1 - point.y) / 2) * canvas.clientHeight,
+          });
+        }
+      }
+    }
+  });
+  if (points.length < 3) return points;
+  // Andrew's monotone chain
+  points.sort((a, b) => a.x - b.x || a.y - b.y);
+  const cross = (o: Point, a: Point, b: Point) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+  const half = (list: Point[]) => {
+    const out: Point[] = [];
+    for (const point of list) {
+      while (out.length >= 2 && cross(out[out.length - 2], out[out.length - 1], point) <= 0) out.pop();
+      out.push(point);
+    }
+    out.pop();
+    return out;
+  };
+  return [...half(points), ...half([...points].reverse())];
+}

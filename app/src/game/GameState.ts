@@ -34,8 +34,8 @@ import { mockGameProgram } from "./MockGameProgram";
 import { GamePacing } from "./GamePacing";
 import type { GamePacingProfile } from "./GamePacing";
 import { PlayArea } from "./PlayArea";
-import { objectScreenBounds, responsiveTableLayout, screenPointOnPlane } from "./TableLayout";
-import type { ResponsiveTableLayout } from "./TableLayout";
+import { objectScreenBounds, objectScreenHull, responsiveTableLayout, screenPointOnPlane } from "./TableLayout";
+import type { OpponentSeat, ResponsiveTableLayout, ScreenPoint } from "./TableLayout";
 
 export class GameState {
   private sceneManager: SceneManager;
@@ -51,6 +51,8 @@ export class GameState {
     window.innerHeight
   );
   private turnLine = "";
+  // Takes a trick's outcome away before its cards move.
+  private outcomeTimer: number | null = null;
   private ui: UiOverlay;
   private sound = new SoundService();
   private session: GameSession | null = null;
@@ -212,6 +214,7 @@ export class GameState {
     this.hand.setWidthScale(this.tableLayout.handWidthScale);
     this.hand.setCardScale(this.tableLayout.handCardScale);
     this.hand.setScreenCenter(this.tableLayout.handCenter, this.tableLayout.viewport);
+    this.fitHandAboveStatus();
     this.playArea.setCardScale(this.tableLayout.tableCardScale);
     this.playArea.setViewportLayout(this.tableLayout);
     this.positionSeatAnchors();
@@ -223,6 +226,127 @@ export class GameState {
     );
     // re-laying out the fan flattens a raised card — it must not stay armed
     this.dragControls.clearSelection();
+  }
+
+  // The light that throws the cards' shadows, as a direction, and the plane
+  // that catches them.
+  private shadowCaster() {
+    const light = this.lighting.getDirectionalLight();
+    const plane = this.table.getShadowPlane();
+    return light && plane
+      ? { light: light.target.position.clone().sub(light.position).normalize(), planeY: plane.position.y }
+      : undefined;
+  }
+
+  // The status line sits under the hand. Where a full fan, with the shadow it
+  // throws, would reach down onto the line's words, the fan rises clear of them.
+  private fitHandAboveStatus() {
+    const status = document.getElementById("status-line")?.getBoundingClientRect();
+    if (!status || status.height === 0) return;
+    const canvas = this.sceneManager.domElement;
+    // A turn prompt is set larger than other news, so the line grows a little each way.
+    const statusTop = status.top - 5;
+    const gap = 6;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const fan = this.hand.fanScreenExtent(canvas, 8, this.shadowCaster());
+      const beside = fan.right <= status.left || fan.left >= status.right;
+      const overlap = fan.bottom + gap - statusTop;
+      if (beside || overlap <= 0.5) return;
+      const handCenter = {
+        x: this.tableLayout.handCenter.x,
+        y: this.tableLayout.handCenter.y - overlap,
+      };
+      this.tableLayout = { ...this.tableLayout, handCenter };
+      this.hand.setScreenCenter(handCenter, this.tableLayout.viewport);
+    }
+  }
+
+  // Where a message of this size can sit on the table with nothing under it:
+  // in the middle of the trick's cross, between the trick and the hand, between
+  // the partner and their card, or else beside the cross on the side nearest
+  // `side` (the trick's winner). It keeps off every card's lane (a winning card
+  // grows a little), the fan (raised cards included) and the seats, with the
+  // calls they make. Null when nowhere is free.
+  private freeTableSpot(width: number, height: number, side: PlayerIndex | null = null): ScreenPoint | null {
+    // A prompt up takes its own place (and the stylesheet already seats a message clear of it).
+    for (const id of ["bid-panel", "trump-panel"]) {
+      const panel = document.getElementById(id);
+      if (panel && !panel.classList.contains("hidden")) return null;
+    }
+    const canvas = this.sceneManager.domElement;
+    const slots = this.playArea.slotScreenBounds(canvas, this.tableLayout.tableCardScale * 1.12);
+    const fan = this.hand.fanScreenExtent(canvas, 8);
+    const blocked: Array<{ left: number; top: number; right: number; bottom: number }> = [...slots];
+    let partnerBottom = 0;
+    for (const seat of [1, 2, 3] as const) {
+      const label = document.getElementById(`seat-label-${seat}`);
+      if (!label?.classList.contains("visible")) continue;
+      for (const part of label.querySelectorAll<HTMLElement>(".seat-marker, .player-copy, .partner-tag")) {
+        const rect = part.getBoundingClientRect();
+        if (rect.width === 0) continue;
+        blocked.push(rect);
+        if (seat === 2) partnerBottom = Math.max(partnerBottom, rect.bottom);
+      }
+      // In the auction a call (a bid's seal, "Pass") and the turn word sit beside the ring, on the
+      // table's side. Once cards are down a side seat's turn word goes under its name.
+      const marker = label.querySelector<HTMLElement>(".seat-marker")?.getBoundingClientRect();
+      const auction = this.model.phase === "bidding" || (this.model.phase === "choosing-trump" && this.model.hand.length < 8);
+      if (marker && (auction || seat === 2)) {
+        const reach = 130;
+        blocked.push(
+          seat === 1
+            ? { left: marker.left - reach, right: marker.left, top: marker.top, bottom: marker.bottom }
+            : { left: marker.right, right: marker.right + reach, top: marker.top, bottom: marker.bottom }
+        );
+      }
+    }
+    const margin = 6;
+    const fits = ({ x, y }: ScreenPoint) => {
+      const box = {
+        left: x - width / 2 - margin,
+        right: x + width / 2 + margin,
+        top: y - height / 2 - margin,
+        bottom: y + height / 2 + margin,
+      };
+      if (box.left < 0 || box.right > window.innerWidth || box.top < 0 || box.bottom > fan.top) return false;
+      return blocked.every(
+        (rect) =>
+          rect.right <= box.left || rect.left >= box.right || rect.bottom <= box.top || rect.top >= box.bottom
+      );
+    };
+    const centreX = window.innerWidth / 2;
+    const middleY = (slots[2].bottom + slots[0].top) / 2;
+    const column = { left: Math.min(slots[0].left, slots[2].left), right: Math.max(slots[0].right, slots[2].right) };
+    const leftGap = { x: (slots[3].right + column.left) / 2, y: (slots[3].top + slots[3].bottom) / 2 };
+    const rightGap = { x: (column.right + slots[1].left) / 2, y: (slots[1].top + slots[1].bottom) / 2 };
+    const candidates: ScreenPoint[] = [
+      { x: centreX, y: middleY },
+      { x: centreX, y: (slots[0].bottom + fan.top) / 2 },
+      { x: centreX, y: (partnerBottom + slots[2].top) / 2 },
+      ...(side === 3 ? [leftGap, rightGap] : [rightGap, leftGap]),
+    ];
+    return candidates.find(fits) ?? null;
+  }
+
+  // Puts a table message where nothing lies under it, if there is such a place.
+  private placeTableMessage(element: HTMLElement | null, side: PlayerIndex | null = null) {
+    if (!element) return;
+    element.style.top = "";
+    element.style.left = "";
+    // As it comes, then on one line (kept narrow for the room between the side
+    // seats, out of their way it needn't be), then on two (beside the cross).
+    let spot: ScreenPoint | null = null;
+    for (const maxWidth of ["", "calc(100vw - 24px)", "150px"]) {
+      element.style.maxWidth = maxWidth;
+      spot = this.freeTableSpot(element.offsetWidth, element.offsetHeight, side);
+      if (spot !== null) break;
+    }
+    if (spot === null) {
+      element.style.maxWidth = "";
+      return;
+    }
+    element.style.top = `${spot.y}px`;
+    element.style.left = `${spot.x}px`;
   }
 
   private positionSeatAnchors() {
@@ -253,6 +377,8 @@ export class GameState {
       playing && !this.arranging ? this.legalCardIds() : [],
       this.pacing.profile().reducedMotion
     );
+    // raised cards reach higher: the reveal button and our call rise off them
+    this.ui.keepOffCards();
   }
 
   // "You" for ourselves, the real player name (set at deal time) otherwise.
@@ -298,16 +424,20 @@ export class GameState {
   // Whose turn it is should read at a glance: the seat lights up and says what it's doing,
   // and the bottom line says it in words.
   private setActiveSeat(playerIndex: PlayerIndex | null) {
-    const doing = this.turnWord();
+    const doing = this.turnWord(playerIndex);
     for (const seat of [1, 2, 3] as const) {
       const label = document.getElementById(`seat-label-${seat}`);
       label?.classList.toggle("active", seat === playerIndex);
+      // A side seat says it under its name: beside the ring is where its card lands.
+      const copy = label?.querySelector(".player-copy");
       if (seat === playerIndex) {
         label?.setAttribute("data-turn", doing);
+        copy?.setAttribute("data-turn", doing);
         // Their last call is stale now, and this is where the turn is shown.
         document.getElementById(`seat-action-${seat}`)?.classList.remove("visible");
       } else {
         label?.removeAttribute("data-turn");
+        copy?.removeAttribute("data-turn");
       }
     }
     const line =
@@ -317,12 +447,17 @@ export class GameState {
     if (line) this.ui.status(line);
   }
 
-  private turnWord(): string {
+  private turnWord(playerIndex: PlayerIndex | null): string {
     switch (this.model.phase) {
       case "bidding":
         return "bidding";
       case "choosing-trump":
-        return "choosing trump";
+        // Only the chooser hears that trump is set: to everyone else the phase
+        // lingers until their own first play, while the others already play.
+        // The last four cards come once trump is set.
+        return this.model.hand.length < 8 && (playerIndex === null || playerIndex === this.model.bidWinner)
+          ? "choosing trump"
+          : "playing";
       default:
         return "playing";
     }
@@ -448,17 +583,44 @@ export class GameState {
   // Float an emote bubble by its sender's seat: opponents at their enso
   // markers, our own from the bottom edge (clear of the bid/result panels).
   private showEmote(seat: PlayerIndex, emote: string) {
-    const canvas = this.sceneManager.domElement;
     const label = seat === 0 ? null : document.getElementById(`seat-label-${seat}`);
     const rect = label?.getBoundingClientRect();
     const screen = seat === 0
-      ? { x: canvas.clientWidth / 2, y: canvas.clientHeight - 150 }
+      ? this.ownEmoteSpot()
       : rect
         ? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
         : null;
     if (!screen) return;
     this.sound.emote();
     this.ui.showEmoteAt(seat, screen.x, screen.y, emote);
+  }
+
+  // Ours rises from just above the button it was sent with, off the hand and
+  // the trick. Where a seat's name sits above that button (a phone on its
+  // side) it rises from beside the button instead.
+  private ownEmoteSpot(): ScreenPoint | null {
+    const button = document.getElementById("emote-button")?.getBoundingClientRect();
+    if (!button || button.width === 0) return null;
+    const above = { x: button.left + button.width / 2, y: button.top - 30 };
+    // the bubble's path: it is ~46px across and drifts ~80px up as it fades
+    const path = { left: above.x - 26, right: above.x + 26, top: above.y - 110, bottom: above.y + 26 };
+    // A name's box is as wide as the name, but a turn word ("playing…") may come
+    // in under it while the bubble rises: keep clear of the wider of the two.
+    const parts = [...document.querySelectorAll<HTMLElement>(".seat-name-label.visible .player-copy, .seat-name-label.visible .seat-marker")]
+      .map((part) => part.getBoundingClientRect())
+      .map((rect) => {
+        const centre = (rect.left + rect.right) / 2;
+        return { left: Math.min(rect.left, centre - 48), right: Math.max(rect.right, centre + 48), top: rect.top, bottom: rect.bottom + 24 };
+      });
+    const inTheWay = parts.some((rect) => rect.right > path.left && rect.left < path.right && rect.bottom > path.top && rect.top < path.bottom);
+    if (!inTheWay) return above;
+    // Beside the button instead, left of whatever stands above it.
+    const y = button.top + button.height / 2;
+    const besideTop = y - 110;
+    const leftmost = parts
+      .filter((rect) => rect.bottom > besideTop && rect.top < y + 26 && rect.right > button.left - 80)
+      .reduce((left, rect) => Math.min(left, rect.left), button.left);
+    return { x: Math.min(button.left - 34, leftmost - 28), y };
   }
 
   public getModel(): GameModel {
@@ -799,6 +961,32 @@ export class GameState {
     return this.hand.cardScreenBounds(this.sceneManager.domElement);
   }
 
+  // The on-screen outline of every card in play, moving or not, for tests
+  // that keep text clear of the cards.
+  public cardOutlines() {
+    const canvas = this.sceneManager.domElement;
+    const camera = this.sceneManager.camera;
+    // The fan's shadow is a band under the hand that reads as part of it.
+    const shadow = this.shadowCaster();
+    return [
+      ...this.hand.getCards().map((card) => ({
+        kind: "hand" as const,
+        id: (card.mesh.userData.modelId as string) ?? "",
+        player: 0,
+        moving: card.isMoving(),
+        points: objectScreenHull(card.mesh, camera, canvas),
+        shadow: shadow ? objectScreenHull(card.mesh, camera, canvas, shadow) : [],
+      })),
+      ...this.playArea.tableCards().map(({ card, player, collecting }) => ({
+        kind: collecting ? ("collecting" as const) : ("played" as const),
+        id: (card.mesh.userData.modelId as string) ?? "",
+        player,
+        moving: card.isMoving(),
+        points: objectScreenHull(card.mesh, camera, canvas),
+      })),
+    ];
+  }
+
   public update() {
     this.sceneManager.update();
   }
@@ -924,6 +1112,8 @@ export class GameState {
         this.ui.hideSearch();
         this.ui.setInMatch(true);
         this.ui.clearStatus("Dealing…", "Starting…");
+        // the status line is laid out for the table only now
+        this.fitHandAboveStatus();
         // a live table always offers a way out (not in ?mock=1 — no server)
         this.ui.setLeaveMatchVisible(this.session !== null);
         // The server deals exactly two packets of four. The model already
@@ -955,10 +1145,13 @@ export class GameState {
           this.pacing.profile().reducedMotion || !firstPacket ? 1_200 : 3_000,
           true
         );
+        this.placeTableMessage(document.getElementById("table-moment"));
         this.renderLegality();
         break;
 
       case "CardPlayed":
+        // Play has moved on: the deal's note gives way rather than lie over a card on its way.
+        this.ui.hideDealMoment();
         this.sound.cardPlay();
         this.playCard(action.card, action.playerIndex);
         this.saveArrangement();
@@ -1028,10 +1221,12 @@ export class GameState {
           case "bid":
             this.ui.clearStatus("Reconnected — back at the table."); // the panel says so now
             this.ui.showBidPanel(action.request.minBid, this.model.bidsPlaced === 0);
+            this.placeTableMessage(document.querySelector<HTMLElement>("#table-moment.visible"));
             break;
           case "trump":
             this.ui.clearBidHistory(); // the auction is over: its calls leave the table
             this.ui.showTrumpPanel();
+            this.placeTableMessage(document.querySelector<HTMLElement>("#table-moment.visible"));
             this.ui.status("You won the bid. Choose trump.");
             break;
           case "play":
@@ -1066,9 +1261,18 @@ export class GameState {
           const taker = action.winner === 0 ? "You take" : `${seat} takes`;
           const ours = action.winner === 0 || action.winner === 2;
           this.ui.showTrickOutcome(taker, action.points, ours);
+          this.placeTableMessage(document.getElementById("trick-outcome"), action.winner);
           this.feel.avatarReact(
             document.querySelector<HTMLElement>(`#seat-label-${action.winner} .player-avatar`)
           );
+          // The outcome is read while the cards lie still, and has faded by the
+          // time they gather: they never pass under it.
+          if (this.outcomeTimer !== null) window.clearTimeout(this.outcomeTimer);
+          const pacing = this.pacing.profile();
+          this.outcomeTimer = window.setTimeout(() => {
+            this.outcomeTimer = null;
+            this.ui.hideTrickOutcome();
+          }, Math.max(0, pacing.winnerRevealMs - (pacing.cardCollectMs > 0 ? 220 : 0)));
         }
         this.playArea.resolveTrick(action.winner, {
           onCollect: () => {
@@ -1258,19 +1462,55 @@ export class GameState {
   private playCard(cardModel: CardModel, playerIndex: PlayerIndex) {
     const card = this.findHandCard(cardModel) ?? this.createCard(cardModel);
 
+    let arc: number | undefined;
     if (this.hand.getCards().includes(card)) {
       this.hand.removeCard(card);
     } else {
       const startPosition = this.startPositionForPlayer(playerIndex);
       card.setPosition(startPosition.x, startPosition.y, startPosition.z, true);
       this.sceneManager.scene.add(card.mesh);
+      // It sets off from just clear of its player's name, so a low toss will do.
+      if (playerIndex !== 0) arc = 0.15;
     }
 
     // Table cards use their own responsive scale; the hand can remain more
     // readable without making the bottom play collide with it.
     card.setDimmed(false);
     card.mesh.scale.setScalar(this.tableLayout.tableCardScale);
-    this.playArea.playCard(card, playerIndex);
+    this.playArea.playCard(card, playerIndex, arc);
+  }
+
+  // An opponent's card comes from their side of the table, but not from under
+  // their ring: the DOM seat is drawn over the canvas, so a card leaving the
+  // ring would slide out under the name. It starts on the line from the seat
+  // to its lane, at the first point where the whole card is clear of the seat.
+  private opponentCardStart(playerIndex: OpponentSeat): ScreenPoint {
+    const seat = this.tableLayout.opponentSeats[playerIndex];
+    const lane = this.tableLayout.playedCards[playerIndex];
+    const label = document.getElementById(`seat-label-${playerIndex}`);
+    if (!label) return seat;
+    const parts = [...label.querySelectorAll<HTMLElement>(".seat-marker, .player-copy, .partner-tag")]
+      .map((part) => part.getBoundingClientRect())
+      .filter((rect) => rect.width > 0);
+    const slot = this.playArea.slotScreenBounds(this.sceneManager.domElement, this.tableLayout.tableCardScale)[playerIndex];
+    // a little larger than the card, for the shadow and the lift of the toss
+    const halfWidth = ((slot.right - slot.left) / 2) * 1.1 + 4;
+    const halfHeight = ((slot.bottom - slot.top) / 2) * 1.1 + 4;
+    const steps = 40;
+    for (let step = 0; step <= steps; step++) {
+      const t = step / steps;
+      const x = seat.x + (lane.x - seat.x) * t;
+      const y = seat.y + (lane.y - seat.y) * t;
+      const clear = parts.every(
+        (rect) =>
+          rect.right <= x - halfWidth ||
+          rect.left >= x + halfWidth ||
+          rect.bottom <= y - halfHeight ||
+          rect.top >= y + halfHeight
+      );
+      if (clear) return { x, y };
+    }
+    return lane;
   }
 
   private findHandCard(cardModel: CardModel): Card | null {
@@ -1280,10 +1520,10 @@ export class GameState {
   private startPositionForPlayer(playerIndex: PlayerIndex) {
     const screen = playerIndex === 0
       ? this.tableLayout.handCenter
-      : this.tableLayout.opponentSeats[playerIndex];
+      : this.opponentCardStart(playerIndex);
     return screenPointOnPlane(
       screen,
-      0.5,
+      playerIndex === 0 ? 0.5 : 0.2,
       this.sceneManager.camera,
       this.tableLayout.viewport
     );

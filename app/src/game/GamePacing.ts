@@ -62,7 +62,8 @@ export function gamePacing(speed: GameSpeed = "standard", reducedMotion = false)
   const scale = multipliers[speed];
   const cardTravelMs = round(560 * scale);
   const dealCardStaggerMs = round(82 * scale);
-  const winnerRevealMs = round(620 * scale);
+  // The trick's outcome is read in this time, while the cards lie still.
+  const winnerRevealMs = round(1_000 * scale);
   const cardCollectMs = round(650 * scale);
   const scoreLandingMs = round(280 * scale);
 
