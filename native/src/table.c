@@ -67,6 +67,7 @@ TableLayout table_layout(float width, float height)
             .hand_width_scale = clampf(width / 1100, 0.58f, 0.78f),
             .hand_card_scale = 0.68f,
             .table_card_scale = 0.62f,
+            .marker = marker,
         };
     } else if (compact) {
         float marker = 66, side_x = marker / 2 + 19, top_y = clampf(height * 0.16f, 118, 150);
@@ -83,6 +84,7 @@ TableLayout table_layout(float width, float height)
             .hand_width_scale = clampf(width / 500, 0.7f, 0.84f) * squaring,
             .hand_card_scale = (width <= 375 ? 1.08f : 1.12f) * squaring,
             .table_card_scale = 1.08f * squaring,
+            .marker = marker,
         };
     } else {
         float marker = 88, side_x = clampf(width * 0.12f, 100, 220), top_y = clampf(height * 0.14f, 112, 138);
@@ -101,6 +103,7 @@ TableLayout table_layout(float width, float height)
             .hand_width_scale = clampf(width / 1024, 0.8f, 1),
             .hand_card_scale = is_short ? 0.86f : 1,
             .table_card_scale = is_short ? 0.76f : 0.95f,
+            .marker = marker,
         };
     }
     return l;
@@ -202,17 +205,97 @@ static void arrange_hand(Table *t, float seconds)
     }
 }
 
+static const float TILTS[4] = {0.05f, -0.07f, 0.04f, 0.08f};
+
 static void place_trick_card(Table *t, int card, int stack, bool immediate)
 {
-    static const float tilts[4] = {0.05f, -0.07f, 0.04f, 0.08f};
     TableCard *c = &t->cards[card];
     vec3 p = t->played[c->seat];
     float rx = face_camera_rx(t, p);
     p.y += (stack + 1) * 0.005f;
     float seconds = immediate ? 0 : t->travel_ms / 1000.0f;
-    move_card(c, p, rx, tilts[c->seat], t->layout.table_card_scale, t->now, 0, seconds);
+    move_card(c, p, rx, TILTS[c->seat], t->layout.table_card_scale, t->now, 0, seconds);
     c->flight_start = t->now;
     c->flight_end = t->now + seconds;
+}
+
+/* The top and bottom on screen, in CSS pixels, of a card lying as `pose`. */
+static void pose_span(const Table *t, const TablePose *pose, float *top, float *bottom)
+{
+    TablePoint q[4];
+    table_card_corners(t, pose, q);
+    float density = t->view_w / t->css_w;
+    *top = 1e9f;
+    *bottom = -1e9f;
+    for (int i = 0; i < 4; i++) {
+        *top = q[i].y / density < *top ? q[i].y / density : *top;
+        *bottom = q[i].y / density > *bottom ? q[i].y / density : *bottom;
+    }
+}
+
+/* Half a trick card's height on screen, lying in its seat's lane. */
+static float lane_half(const Table *t, int seat)
+{
+    vec3 p = screen_on_plane(t, t->layout.played[seat], PLANE_Y);
+    TablePose pose = {.position = p, .rx = face_camera_rx(t, p), .rz = TILTS[seat], .scale = t->layout.table_card_scale};
+    float top, bottom;
+    pose_span(t, &pose, &top, &bottom);
+    return (bottom - top) / 2;
+}
+
+/* Hand.ts's fanScreenExtent(8).top: the highest a full fan reaches, each card raised as on a hover. */
+static float fan_top(const Table *t)
+{
+    float best = 1e9f;
+    for (int i = 0; i < TABLE_MAX_HAND; i++) {
+        TablePose pose = {.scale = t->layout.hand_card_scale};
+        fan_slot(t, i, TABLE_MAX_HAND, &pose.position, &pose.rx, &pose.rz);
+        float lift = 0.12f * pose.scale;
+        pose.position = v3_add(pose.position, v3(0, cosf(pose.rx) * lift, sinf(pose.rx) * lift));
+        float top, bottom;
+        pose_span(t, &pose, &top, &bottom);
+        best = top < best ? top : best;
+    }
+    return best;
+}
+
+/* GameState.ts's layTrick: the trick is a cross between the partner and our fan, laid out from what is on
+ * screen. The partner's card lies just under their ring, ours just above the fan, and the side seats sit
+ * with their cards level with the middle of the two. So each card lies in front of whoever threw it, and the
+ * partner's never sits down by ours. Needs the camera and the hand's centre. */
+static void fit_trick(Table *t)
+{
+    TableLayout base = t->layout;
+    float fan = fan_top(t);
+    /* A card's size on screen depends on where it lies, so settle it twice. */
+    for (int pass = 0; pass < 2; pass++) {
+        float top_half = lane_half(t, 2), our_half = lane_half(t, 0);
+        float top_y = base.seats[2].y + base.marker / 2 + (top_half * 0.3f > 8 ? top_half * 0.3f : 8) + top_half;
+        float ours = fan - (our_half * 0.3f > 12 ? our_half * 0.3f : 12) - our_half;
+        float bottom_y = base.played[0].y < ours ? base.played[0].y : ours;
+        float middle = (top_y + bottom_y) / 2;
+        t->layout = base;
+        t->layout.seats[1].y = t->layout.seats[3].y = middle;
+        t->layout.played[1].y = t->layout.played[3].y = middle;
+        t->layout.played[2].y = top_y;
+        t->layout.played[0].y = bottom_y;
+    }
+}
+
+TableLayout table_fitted_layout(float width, float height)
+{
+    Table *t = calloc(1, sizeof *t);
+    if (!t)
+        return table_layout(width, height);
+    t->view_w = t->css_w = width;
+    t->view_h = t->css_h = height;
+    t->layout = table_layout(width, height);
+    update_camera(t);
+    t->hand_center = screen_on_plane(t, t->layout.hand_center, HAND_Y);
+    fit_trick(t);
+    TableLayout l = t->layout;
+    free(t);
+    return l;
 }
 
 static void relayout(Table *t)
@@ -221,6 +304,7 @@ static void relayout(Table *t)
     update_camera(t);
     vec3 hc = screen_on_plane(t, t->layout.hand_center, HAND_Y);
     t->hand_center = hc;
+    fit_trick(t);
     for (int i = 0; i < 4; i++)
         t->played[i] = screen_on_plane(t, t->layout.played[i], PLANE_Y);
     arrange_hand(t, 0);
@@ -309,7 +393,7 @@ static void cmd_play(Table *t, int seat, int card, bool immediate)
         c->armed = false;
     } else {
         /* Someone else's card comes in from their side. It appears most of the way from their ring to
-           its place, so it never crosses their name or the partner's "partner" under it. */
+           its place, so it never crosses their name. */
         *c = (TableCard){0};
         vec3 start = t->hand_center;
         if (seat != 0) {
@@ -395,14 +479,18 @@ static vec3 deck_anchor(const Table *t, int seat, int side, float inward)
 }
 
 /* What the cards keep off, in CSS pixels: the screen's edges, the score's band and each seat's ring and
- * name below it (the web's seat label is at most 120 wide). */
+ * name. A side seat's name is below its ring (the web's seat label is at most 120 wide). The partner's is
+ * right of theirs, and their call or turn word left of it, so theirs is a band level with the ring. */
 static bool rect_clear(const Table *t, float l, float top, float r, float b)
 {
     if (l < 0 || top < HUD_BAND || r > t->css_w || b > t->css_h)
         return false;
     for (int seat = 1; seat < 4; seat++) {
         TablePoint s = t->layout.seats[seat];
-        if (l < s.x + 62 && r > s.x - 62 && top < s.y + 60 && b > s.y - 48)
+        float ring = t->layout.marker / 2;
+        bool hit = seat == 2 ? l < s.x + ring + 150 && r > s.x - ring - 90 && top < s.y + ring + 4 && b > s.y - ring - 4
+                             : l < s.x + 62 && r > s.x - 62 && top < s.y + 60 && b > s.y - 48;
+        if (hit)
             return false;
     }
     return true;
@@ -435,7 +523,8 @@ static float choose_inward(const Table *t, int seat)
     float half = deck_scale(t) * 0.5f * 1.15f;
     for (size_t i = 0; i < sizeof steps / sizeof *steps; i++) {
         vec3 p[4] = {deck_anchor(t, seat, -1, steps[i]), deck_anchor(t, seat, 0, steps[i]), deck_anchor(t, seat, 1, steps[i])};
-        p[3] = v3_add(p[0], v3(0, 0.35f, 0));
+        /* the dealer's hand, with the whole deck stacked in it */
+        p[3] = v3_add(p[0], v3(0, 0.35f + TABLE_DECK * BACK_THICK, 0));
         if (footprint_clear(t, p, 4, half * CARD_W, half * CARD_H))
             return steps[i];
     }
