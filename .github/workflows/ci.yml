@@ -43,6 +43,8 @@ jobs:
         run: raco test storage.rkt
       - name: Diagnostics reports reader
         run: raco test reports.rkt
+      - name: Search log reader
+        run: raco test searches.rkt
       - name: Server integration tests
         run: raco test -t tests.rkt
 
