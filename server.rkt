@@ -626,7 +626,13 @@
                        [points #:mutable]       ; alist seat → card points taken
                        [tricks-taken #:mutable] ; alist seat → tricks taken
                        [last-result #:mutable]  ; hand-result body, between hands
-                       [awaiting #:mutable]))
+                       [awaiting #:mutable]
+                       ;; this hand's tricks as the table gathers them:
+                       ;; (winner-seat . cards), in the order they were won
+                       [won-tricks #:mutable]
+                       ;; the last hand's tricks gathered up, for the next
+                       ;; deal; #f before the first hand (a fresh pack)
+                       [next-deck #:mutable]))
 
   ;; room name → match-state
   (define *match-states* (make-hash))
@@ -646,7 +652,8 @@
     (set-match-state-points! state (fresh-seat-alist))
     (set-match-state-tricks-taken! state (fresh-seat-alist))
     (set-match-state-last-result! state #f)
-    (set-match-state-awaiting! state #f))
+    (set-match-state-awaiting! state #f)
+    (set-match-state-won-tricks! state '()))
 
   (define (alist-add alist key delta)
     (map (λ (entry)
@@ -675,6 +682,9 @@
               (set-match-state-tricks-taken!
                state (alist-add (match-state-tricks-taken state) winner 1))
               (set-match-state-trick-leader! state winner)
+              (set-match-state-won-tricks!
+               state (append (match-state-won-tricks state)
+                             (list (cons winner (map second trick)))))
               (set-match-state-trick! state '())))
            (else (set-match-state-trick! state trick)))))))
 
@@ -695,20 +705,20 @@
                 (send-datum player data))
               players)))
 
-  ;; deals four cards to everyone, mutating the shared user structs so the
-  ;; rejoin snapshot always sees live hands. Sends are best-effort: a player
-  ;; inside their reconnect grace window misses the live deal and is caught
-  ;; up by the snapshot instead.
+  ;; deals a packet of four cards to everyone, the first bidder first,
+  ;; mutating the shared user structs so the rejoin snapshot always sees
+  ;; live hands. Sends are best-effort: a player inside their reconnect
+  ;; grace window misses the live deal and is caught up by the snapshot.
   (define distribute-cards-to-players
-    (λ (players deck)
+    (λ (players first-seat deck)
       (match/values
-          (distribute-cards deck 4)
+          (deal-packets deck 4)
         [(new-cards-for-players remaining-deck)
          (for-each (λ (new-cards player)
                      (send-datum player `(hand ,(user-email player) ,new-cards))
                      (set-user-hand! player (append (user-hand player) new-cards)))
                    new-cards-for-players
-                   players)
+                   (append (drop players first-seat) (take players first-seat)))
          remaining-deck])))
 
   ;; next message of the expected kind from this player's channel; other
@@ -768,14 +778,22 @@
   ;; returns (values points-won bid-value bid-winner)
   (define play-one-hand
     (λ (players first-seat state)
-      (let* ((deck (distribute-cards-to-players players (fresh-deck)))
+      (let* ((gathered (match-state-next-deck state))
+             (deck (distribute-cards-to-players
+                    players first-seat
+                    ;; a match's first hand gets a new pack; after that the
+                    ;; dealer gives the gathered tricks a quick shuffle and
+                    ;; the cut is made for them
+                    (if (and gathered (valid-deck? gathered))
+                        (casual-shuffle gathered)
+                        (fresh-deck))))
              (bid-result (perform-bidding players first-seat state)))
         (set-match-state-bid-result! state bid-result)
         (set-match-state-stage! state 'choosing-trump)
         (let ((trump-suit (choose-trump-suit players (cdr bid-result) state)))
           (set-match-state-trump-suit! state trump-suit)
           (send-datum-to-all players `(bid-result ,bid-result))
-          (distribute-cards-to-players players deck)
+          (distribute-cards-to-players players first-seat deck)
           (set-match-state-stage! state 'playing)
           (let ((points-won
                  (play-game (map user-hand players)
@@ -815,6 +833,9 @@
                               (send-datum (list-ref players player-index)
                                           `(error ,error-msg)))
                             #:first-leader first-seat)))
+            ;; pick the tricks up for the next deal
+            (let ((next (gather-tricks (match-state-won-tricks state))))
+              (set-match-state-next-deck! state (and (valid-deck? next) next)))
             (send-datum-to-all players `(points-won ,points-won))
             (values points-won (car bid-result) (cdr bid-result)))))))
 
@@ -863,15 +884,17 @@
 
   ;; everything a restart needs to pick a match back up at the top of the
   ;; hand it was in: who sits where (and which seats are bots), the hand
-  ;; number, and the running game points
-  (define (live-snapshot room started hand evens odds members target)
+  ;; number, the running game points, and the gathered deck the next hand
+  ;; is shuffled from (#f before the first hand)
+  (define (live-snapshot room started hand evens odds members target deck)
     `((room . ,room)
       (started . ,started)
       (hand . ,hand)
       (evens . ,evens)
       (odds . ,odds)
       (target . ,target)
-      (members . ,(map (λ (m) (cons (user-email m) (bot-user? m))) members))))
+      (members . ,(map (λ (m) (cons (user-email m) (bot-user? m))) members))
+      (deck . ,deck)))
 
   (define start-game
     (λ (room-name)
@@ -914,10 +937,12 @@
                      #:evens (evens0 0)
                      #:odds (odds0 0)
                      #:target (target +match-target+)
-                     #:started-at (started-at (current-seconds)))
+                     #:started-at (started-at (current-seconds))
+                     #:next-deck (next-deck #f))
     (let ((state (match-state members target first-hand evens0 odds0 'bidding
                               #f #f #f #f '() 0 (fresh-seat-alist)
-                              (fresh-seat-alist) #f #f)))
+                              (fresh-seat-alist) #f #f '()
+                              (and next-deck (valid-deck? next-deck) next-deck))))
       (hash-set! *match-states* name state)
       (with-handlers ((exn:fail?
                        (λ (e)
@@ -938,7 +963,8 @@
         ;; first leader sit at seat (N-1) mod 4, so the deal rotates.
         (let match-loop ((hand-number first-hand) (evens evens0) (odds odds0))
           (save-live-match! name (live-snapshot name started-at hand-number
-                                                evens odds members target))
+                                                evens odds members target
+                                                (match-state-next-deck state)))
           (check-liveness! members)
           ;; the shared user structs carry live hands: empty them
           ;; and reset the state view for the new hand
@@ -970,7 +996,8 @@
                    (save-live-match! name (live-snapshot name started-at
                                                          (add1 hand-number)
                                                          evens odds members
-                                                         target))
+                                                         target
+                                                         (match-state-next-deck state)))
                    ;; drain the deciding seat *before* the broadcast:
                    ;; a genuine next-hand can only be sent after
                    ;; hand-result lands, so anything in there is stale
@@ -1017,6 +1044,9 @@
                 ;; rows written before tables had a choice carry no target
                 (target (let ((entry (assq 'target snapshot)))
                           (if entry (cdr entry) +match-target+)))
+                ;; rows from before the patterned shuffle carry no deck
+                (deck (let ((entry (assq 'deck snapshot)))
+                        (and entry (cdr entry))))
                 (members (map (λ (seat)
                                 (if (cdr seat)
                                     (create-bot-user)
@@ -1031,7 +1061,8 @@
                                 #:evens evens
                                 #:odds odds
                                 #:target target
-                                #:started-at started))))))
+                                #:started-at started
+                                #:next-deck deck))))))
      (load-live-matches)))
 
   ;; everything a reconnecting client needs to redraw mid-match; #f fields
