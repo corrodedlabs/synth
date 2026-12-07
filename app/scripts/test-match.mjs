@@ -144,8 +144,8 @@ check(
   host1.matchUs === guest1.matchThem && host1.matchThem === guest1.matchUs
 );
 check(
-  "one team scored ±1/±2/±4 game points",
-  [1, -2, 2, -4].includes(host1.matchUs) !== [1, -2, 2, -4].includes(host1.matchThem)
+  "one team scored ±1/±2 game points",
+  [1, -1, 2, -2].includes(host1.matchUs) !== [1, -1, 2, -2].includes(host1.matchThem)
 );
 check("host sees the result panel", await visible(host, "result-panel"));
 check("host sees the deal button", await visible(host, "next-hand"));

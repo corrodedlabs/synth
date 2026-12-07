@@ -113,6 +113,7 @@ typedef struct {
     int back_stack_count;
     int dealer;
     float deck_inward;     /* how far in from the dealer's lane the deck lies, chosen per deal */
+    float deck_fit;        /* the deck's size, from 1 down, where the full size crowds a seat: chosen per deal */
     double backs_at, backs_until;  /* the show runs between these; nothing is drawn outside them */
 
     float css_w, css_h;    /* the view in CSS pixels */

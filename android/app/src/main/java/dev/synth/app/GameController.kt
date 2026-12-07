@@ -1,5 +1,11 @@
 package dev.synth.app
 
+import dev.synth.core.TableState
+import dev.synth.core.TableStatus
+import dev.synth.core.checkTable
+import dev.synth.core.unavailableNote
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
@@ -81,7 +87,16 @@ class GameController(context: Context) : SessionCallbacks {
         private set
     var muted by mutableStateOf(store.muted)
         private set
+    // An invite link's table: offered to join once the server says it has a seat free. While the server is
+    // asked, the button waits; a table that can't be joined shows tableNote in its place.
     var joinTarget by mutableStateOf<String?>(null)
+    var joinStatus by mutableStateOf<TableStatus?>(null)
+        private set
+    var joinChecking by mutableStateOf(false)
+        private set
+    var tableNote by mutableStateOf<String?>(null)
+        private set
+    private var joinCheck: Job? = null
     val bidNotes = mutableStateListOf<BidNote>()
     val emotes = mutableStateListOf<EmoteNote>()
     var arrangement by mutableStateOf<ArrangementPreset?>(null)
@@ -125,6 +140,7 @@ class GameController(context: Context) : SessionCallbacks {
     }
 
     private fun newSession() = GameSession(this, OkHttpSocketFactory(), store, serverUrl, scope)
+    private val tableCheckSockets = OkHttpSocketFactory()
 
     /** The test machine's server, for debug builds. */
     fun useServer(url: String) {
@@ -157,11 +173,56 @@ class GameController(context: Context) : SessionCallbacks {
     fun foreground() = session.nudge()
 
     // What the screens can ask for.
-    fun createTable(name: String, target: Int) { click(); session.createTable(name, target) }
-    fun playOnline(name: String) { click(); session.findMatch(name) }
+    fun createTable(name: String, target: Int) { click(); tableNote = null; session.createTable(name, target) }
+    fun playOnline(name: String) { click(); tableNote = null; session.findMatch(name) }
     fun cancelSearch() { click(); session.cancelSearch() }
     fun playBotsNow() { click(); session.playBotsNow() }
-    fun joinByLink(name: String, room: String) { click(); joinTarget = null; session.joinByLink(name, room) }
+    fun joinByLink(name: String, room: String) {
+        click()
+        joinTarget = null
+        tableNote = null
+        session.joinByLink(name, room)
+    }
+
+    /** An invite link opened the app: ask about its table before offering to join it. */
+    fun offerJoin(room: String) {
+        joinTarget = room
+        joinStatus = null
+        tableNote = null
+        joinChecking = true
+        explainTable(room, refused = false)
+    }
+
+    fun dismissJoin() {
+        joinCheck?.cancel()
+        joinChecking = false
+        joinTarget = null
+        tableNote = null
+    }
+
+    // A table with a seat free gets its join button (back); any other says why not. refused: a join was just
+    // turned away, so a server that can't say means the table is gone.
+    private fun explainTable(room: String, refused: Boolean) {
+        joinCheck?.cancel()
+        joinCheck = scope.launch {
+            val status = checkTable(tableCheckSockets, serverUrl, room)
+            joinChecking = false
+            when {
+                status?.state == TableState.OPEN -> { joinTarget = room; joinStatus = status; tableNote = null }
+                status != null -> { joinTarget = null; tableNote = unavailableNote(room, status.state) }
+                refused -> { joinTarget = null; tableNote = unavailableNote(room, TableState.GONE) }
+                else -> joinStatus = null
+            }
+        }
+    }
+
+    override fun joinRefused(roomName: String) {
+        // the note below says it better than the status line
+        statusText = ""
+        joinChecking = true
+        joinTarget = roomName
+        explainTable(roomName, refused = true)
+    }
     fun showStandings(name: String) { click(); session.showStandings(name) }
     fun closeStandings() { click(); standings = null; session.goHome() }
     fun addBot(seat: Int? = null) { click(); session.addBot(seat) }

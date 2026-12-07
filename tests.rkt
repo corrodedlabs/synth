@@ -274,11 +274,23 @@
        ;; hosting user leaves: the table must not outlive them and pollute
        ;; the room list the later tests assert on — and the watcher learns
        ;; about that live, too
+       ;; an invite link asks first, with no user of its own: one seated of four
+       (let ((asker (connect-to-ws)))
+         (send-msg asker `(room-status ,room-name))
+         (check-equal? (recv-until asker (tagged 'room-status)) `(room-status ,room-name open 1 6))
+         (send-msg asker '(room-status never-was-a-table))
+         (check-equal? (recv-until asker (tagged 'room-status)) '(room-status never-was-a-table gone 0 0))
+         (send-msg asker '(room-status))
+         (check-equal? (recv-until asker (tagged 'error)) '(error invalid-message))
+         (ws-close! asker))
        (ws-close! connection)
        (let ((push (recv-until watcher (λ (m)
                                          (and ((tagged 'active-rooms) m)
                                               (null? (cadr m)))))))
          (check-pred null? (cadr push) "the closed table vanishes live"))
+       ;; and once the host has gone, the link says the table was closed
+       (send-msg watcher `(room-status ,room-name))
+       (check-equal? (recv-until watcher (tagged 'room-status)) `(room-status ,room-name closed 0 0))
        (ws-close! watcher)
        (sleep 0.5)))
 
@@ -294,10 +306,25 @@
          (send-msg extra '(join-room match-room match-extra))
          (check-equal? (recv-until extra (λ (m) (and (pair? m) (eq? (car m) 'error))))
                        '(error room-full))
+         (send-msg extra '(room-status match-room))
+         (check-equal? (recv-until extra (tagged 'room-status)) '(room-status match-room full 4 6))
          (ws-close! extra)
          (sleep 0.3))
 
        (send-msg (scripted-connection host) '(start-game match-room))
+       ;; once the match is under way, a link to the table says so
+       (let* ((asker (connect-to-ws))
+              (ask (λ ()
+                     (send-msg asker '(room-status match-room))
+                     (recv-until asker (tagged 'room-status)))))
+         ;; the match thread takes the table a moment after start-game
+         (check-equal? (let loop ((tries 20))
+                         (let ((reply (ask)))
+                           (if (and (eq? (caddr reply) 'full) (> tries 0))
+                               (begin (sleep 0.1) (loop (sub1 tries)))
+                               reply)))
+                       '(room-status match-room playing 4 0))
+         (ws-close! asker))
 
        ;; hand 1: seat 0 opens at 16, everyone passes
        (let ((result (await host (λ (events) (nth-hand-result events 1))
@@ -308,7 +335,7 @@
          (check-equal? (result-ref result 'target) +match-target+)
          (let ((made (result-ref result 'made))
                (delta (result-ref result 'delta)))
-           (check-equal? delta (if made 1 -2))
+           (check-equal? delta (if made 1 -1))
            ;; seat 0 is on the evens team; only their score moves
            (check-equal? (result-ref result 'evens) delta)
            (check-equal? (result-ref result 'odds) 0))
@@ -381,7 +408,7 @@
          (check-equal? (result-ref result 'bid) 16)
          ;; seat 1 is on the odds team: evens carries over, odds moves
          (check-equal? (result-ref result 'evens) evens-after-1)
-         (check-equal? (result-ref result 'odds) (if made 1 -2)))
+         (check-equal? (result-ref result 'odds) (if made 1 -1)))
        (check-equal? (list-ref ((events-tagged 'bid-placed)
                                 (unbox (scripted-events host)))
                                4)
@@ -679,7 +706,7 @@
    ;; MATCH-TARGET=0 ends the match after exactly one hand, whatever the
    ;; cards: a made bid lifts the bidders to the target, a set leaves the
    ;; defenders already on it. (Target 1 would be probabilistic — under
-   ;; +1/−2 scoring a team of random players may never climb to +1.)
+   ;; +1/−1 scoring a team of random players may never climb to +1.)
    (test-begin
      (putenv "MATCH-TARGET" "0")
      (let* ((players (seat-scripted-table 'target-room
@@ -710,6 +737,9 @@
                                   rows)))
              (check-pred pair? host-row "the host is on the board")
              (check-equal? (second host-row) 1 "one match played")))
+         ;; and the table's invite link now says its match is over
+         (send-msg probe '(room-status target-room))
+         (check-equal? (recv-until probe (tagged 'room-status)) '(room-status target-room finished 0 0))
          (ws-close! probe))
        (for-each close-scripted! players))
      (putenv "MATCH-TARGET" ""))
@@ -896,9 +926,12 @@
        (check-pred pair? (await b (λ (events) (nth-hand-result events 1))
                                 #:timeout 20
                                 #:label 'online-hand-plays-on))
-       ;; b is the last human: leaving closes the match
+       ;; b is the last human: leaving closes the match. The bots can win a
+       ;; Quick match in the meantime, and a match that is over has nothing
+       ;; left to close.
        (send-msg (scripted-connection b) '(leave-game online-b))
-       (check-pred pair? (await b (λ (events) (findf (tagged 'game-aborted) events))
+       (check-pred pair? (await b (λ (events) (or (findf (tagged 'game-aborted) events)
+                                                  (findf (tagged 'match-over) events)))
                                 #:timeout 20
                                 #:label 'last-human-left))
        (close-scripted! a)

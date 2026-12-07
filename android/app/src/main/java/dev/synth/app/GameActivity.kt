@@ -170,7 +170,7 @@ class GameActivity : SDLActivity(), LifecycleOwner, SavedStateRegistryOwner {
     }
 
     private fun handleJoin(intent: Intent?) {
-        roomFrom(intent)?.let { controller.joinTarget = it }
+        roomFrom(intent)?.let(controller::offerJoin)
     }
 
     /** The table in an invite link: respawnfi.com/?join=ROOM or synth28://join/ROOM. */

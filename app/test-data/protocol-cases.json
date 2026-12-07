@@ -8,6 +8,18 @@
     { "wire": "room-joined", "expected": { "_tag": "RoomJoined" } },
     { "wire": "room-left", "expected": { "_tag": "RoomLeft" } },
     { "wire": "(room-closed \"a's table\")", "expected": { "_tag": "RoomClosed" } },
+    {
+      "wire": "(room-status \"a's table\" open 2 6)",
+      "expected": { "_tag": "RoomStatus", "roomName": "a's table", "state": "open", "seated": 2, "target": 6 }
+    },
+    {
+      "wire": "(room-status \"a's table\" finished 0 0)",
+      "expected": { "_tag": "RoomStatus", "roomName": "a's table", "state": "finished", "seated": 0, "target": 0 }
+    },
+    {
+      "wire": "(room-status \"a's table\" sideways 0 0)",
+      "expected": { "_tag": "Ignored", "raw": "(room-status \"a's table\" sideways 0 0)" }
+    },
     { "wire": "(removed-from-room \"a's table\")", "expected": { "_tag": "RemovedFromRoom" } },
     {
       "wire": "(active-rooms (((host . \"a@x\") (name . \"a's table\") (members \"bot-1\" \"a@x\") (target . 2)) ((host . \"b@x\") (name . \"b's table\") (members \"b@x\"))))",

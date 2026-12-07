@@ -13,16 +13,21 @@ const CARD_THICKNESS = 0.006;
 const TABLE_Y = 0.2;
 const HAND_Y = 0.3;
 // Nominal timings (ms). A whole phase is stretched to the pacing profile.
-const GATHER_DROP = 130;
-const GATHER_MERGE = 170;
-const LIFT = 120;
-const PACKET_GAP = 72;
-const PACKET_FLIGHT = 90;
-const SHUFFLE_PAUSE = 60;
-const CUT_SLIDE = 150;
-const CUT_DROP = 170;
+const GATHER_SHOW = 140;
+const GATHER_SLIDE = 220;
+const GATHER_STACK = 260;
+const SQUARE = 90;
+const PICK_UP = 150;
+const PACKET_GAP = 120;
+const PACKET_FLIGHT = 230;
+const CARD_STAGGER = 9;
+const CUT_SLIDE = 240;
+const CUT_OVER = 300;
 const DEAL_STAGGER = 110;
 const DEAL_FLIGHT = 320;
+// How high things go: a held pile sits just off the table, a packet hops low.
+const HELD = 0.07;
+const HOP = 0.13;
 // The leftover deck drops back in front of the dealer before the second round.
 const REDEAL_DROP = 0.18;
 // Screen pixels the cards keep from any name, line of text or button.
@@ -94,7 +99,7 @@ export class DealerDeck {
   private dealer: TableSeat = 0;
   private tween: TWEEN.Tween<{ t: number }> | null = null;
   // How far in from the dealer's trick lane the deck sits, chosen per deal.
-  private inward = 0.12;
+  private inward = 0.8;
   // What the cards must never cover: seat names, the status line, the score.
   private keepOut: () => readonly ScreenRect[] = () => [];
 
@@ -141,17 +146,23 @@ export class DealerDeck {
   }
 
   // Gather, two overhand shuffles, a cut, then the first round of packets.
-  // Returns nothing: the caller already knows the time from its pacing.
+  // The two piles sit side by side across the screen in front of the dealer.
+  // The last hand's tricks gather into one deck and square up; the dealer
+  // picks it up and drops small packets off its top onto the other side, a
+  // couple in the air at once, then does it again back the other way; a cut,
+  // a tap to square it, and the deal. Each card in a packet leaves a moment
+  // after the one under it, so a packet reads as cards and not as a block.
   public shuffleAndDeal(firstBidder: TableSeat, shuffleMs: number, roundMs: number) {
     this.clear();
     if (!this.layout || shuffleMs + roundMs <= 0) return;
     this.dealer = dealerSeat(firstBidder);
     this.inward = this.chooseInward(this.dealer);
+    const size = this.deckScale();
     this.tracks = this.meshes.map((mesh) => ({
       mesh,
       position: new THREE.Vector3(),
       yaw: 0,
-      scale: this.deckScale(),
+      scale: size,
       moves: [],
     }));
     this.tracks.forEach((track) => this.scene.add(track.mesh));
@@ -159,13 +170,17 @@ export class DealerDeck {
     const left = this.anchor(this.dealer, -1);
     const middle = this.anchor(this.dealer, 0);
     const right = this.anchor(this.dealer, 1);
-    const hand = left.clone().setY(left.y + 0.35);
     let clock = 0;
     const shuffleMoves: Move[] = [];
-    const move = (index: number, to: THREE.Vector3, start: number, end: number, arc = 0) => {
+    // A pile by hand is never quite square: each card sits a hair off.
+    const mess = () => (Math.random() - 0.5) * 0.025 * size;
+    const level = (base: THREE.Vector3, height: number, neat = false) =>
+      base.clone().add(
+        new THREE.Vector3(neat ? 0 : mess(), (height + 1) * CARD_THICKNESS, neat ? 0 : mess())
+      );
+    const move = (index: number, to: THREE.Vector3, start: number, end: number, arc = 0, yaw = jitter() * 0.6) => {
       const track = this.tracks[index];
       const last = track.moves[track.moves.length - 1];
-      const yaw = jitter();
       const entry: Move = {
         start,
         end,
@@ -181,63 +196,79 @@ export class DealerDeck {
       track.moves.push(entry);
       shuffleMoves.push(entry);
     };
-    const level = (base: THREE.Vector3, height: number) =>
-      base.clone().setY(base.y + (height + 1) * CARD_THICKNESS);
+    const squareUp = (pile: number[], base: THREE.Vector3, lift = 0) =>
+      pile.forEach((index, height) =>
+        move(index, level(base, height, true).setY(base.y + lift + (height + 1) * CARD_THICKNESS), clock, clock + SQUARE, 0, 0)
+      );
 
-    // The last hand's tricks, gathered as two piles (one per team), drop
-    // onto the table and one goes on top of the other.
+    // The last hand's tricks: one pile per team, either side of the dealer.
     const teamPiles = [this.tracks.slice(0, 16), this.tracks.slice(16)];
     teamPiles.forEach((pile, team) => {
       const base = team === 0 ? left : right;
       pile.forEach((track, height) => {
-        track.position = level(base, height).setY(base.y + 0.3 + height * CARD_THICKNESS);
+        track.position = level(base, height);
         track.yaw = jitter();
         track.mesh.visible = true;
       });
     });
-    teamPiles.forEach((pile, team) => {
-      const base = team === 0 ? left : right;
-      pile.forEach((track, height) =>
-        move(this.tracks.indexOf(track), level(base, height), clock, clock + GATHER_DROP)
-      );
-    });
-    clock += GATHER_DROP;
-    teamPiles[1].forEach((track, height) =>
-      move(this.tracks.indexOf(track), level(left, 16 + height), clock, clock + GATHER_MERGE, 0.25)
+    clock += GATHER_SHOW;
+    // One slides to the middle, the other goes on top of it.
+    teamPiles[0].forEach((track, height) =>
+      move(this.tracks.indexOf(track), level(middle, height), clock, clock + GATHER_SLIDE)
     );
-    clock += GATHER_MERGE;
+    teamPiles[1].forEach((track, height) =>
+      move(
+        this.tracks.indexOf(track),
+        level(middle, 16 + height),
+        clock + GATHER_SLIDE * 0.6 + height * 3,
+        clock + GATHER_SLIDE * 0.6 + GATHER_STACK + height * 3,
+        HOP * 1.4
+      )
+    );
+    clock += GATHER_SLIDE * 0.6 + GATHER_STACK + 16 * 3;
     let stack = this.tracks.map((_, index) => index);
+    squareUp(stack, middle);
+    clock += SQUARE;
 
-    // Two overhand shuffles: the deck goes up into the dealer's hand and
-    // small packets come off its top onto the other side.
-    for (let pass = 0; pass < 2; pass++) {
-      stack.forEach((index, height) => move(index, level(hand, height), clock, clock + LIFT));
-      clock += LIFT;
+    // Two overhand shuffles, the second back the way the first came.
+    const sides = [[left, right], [right, left]] as const;
+    for (const [from, to] of sides) {
+      // the dealer takes the deck up in one hand, just off the table
+      stack.forEach((index, height) =>
+        move(index, level(from, height, true).setY(from.y + HELD + (height + 1) * CARD_THICKNESS), clock, clock + PICK_UP, HOP * 0.5, 0)
+      );
+      clock += PICK_UP;
       const pile: number[] = [];
-      for (const size of overhandPackets(stack.length)) {
-        const packet = stack.slice(stack.length - size);
-        stack = stack.slice(0, stack.length - size);
-        packet.forEach((index, offset) =>
-          move(index, level(right, pile.length + offset), clock, clock + PACKET_FLIGHT, 0.12)
-        );
+      for (const packetSize of overhandPackets(stack.length)) {
+        const packet = stack.slice(stack.length - packetSize);
+        stack = stack.slice(0, stack.length - packetSize);
+        // the packet's bottom card leaves first, the ones above it just after
+        packet.forEach((index, offset) => {
+          const leave = clock + offset * CARD_STAGGER;
+          move(index, level(to, pile.length + offset), leave, leave + PACKET_FLIGHT, HOP);
+        });
         pile.push(...packet);
         clock += PACKET_GAP;
       }
-      clock += PACKET_FLIGHT - PACKET_GAP + SHUFFLE_PAUSE;
+      clock += PACKET_FLIGHT - PACKET_GAP + CARD_STAGGER * 6;
       stack = pile;
     }
 
-    // The cut: the top half slides off, the rest goes on top of it.
+    // The cut: the top half slides to the middle, and the rest goes over onto it.
     const half = stack.length / 2;
     const top = stack.slice(half);
     const bottom = stack.slice(0, half);
     top.forEach((index, height) => move(index, level(middle, height), clock, clock + CUT_SLIDE));
-    clock += CUT_SLIDE;
-    bottom.forEach((index, height) =>
-      move(index, level(middle, top.length + height), clock, clock + CUT_DROP, 0.3)
-    );
-    clock += CUT_DROP;
+    clock += CUT_SLIDE * 0.7;
+    bottom.forEach((index, height) => {
+      const leave = clock + height * 2;
+      move(index, level(middle, top.length + height), leave, leave + CUT_OVER, HOP * 1.6);
+    });
+    clock += CUT_OVER + bottom.length * 2;
     this.stack = [...top, ...bottom];
+    // and a tap on the table to square it
+    squareUp(this.stack, middle);
+    clock += SQUARE;
 
     // Fit the nominal shuffle into the profile's time.
     const stretch = shuffleMs / clock;
@@ -290,7 +321,8 @@ export class DealerDeck {
   // The real cards have arrived: dealt packets leave, and the leftover deck
   // (if any) is set aside until the second round, clear of the prompts.
   public finishRound() {
-    if (!this.tween) return;
+    // the round may have finished before the cards came: the leftover still goes
+    if (this.tracks.length === 0) return;
     this.stopTween();
     this.tracks.forEach((track) => {
       const last = track.moves[track.moves.length - 1];
@@ -324,9 +356,11 @@ export class DealerDeck {
         const last = track.moves[track.moves.length - 1];
         const from = last ? last.to.clone() : track.position.clone();
         const fromYaw = last ? last.toYaw : track.yaw;
+        // the four go out close together, not as one block
+        const lag = (PACKET - 1 - height) * 14 * stretch;
         track.moves.push({
-          start: begin,
-          end,
+          start: begin + lag,
+          end: end + lag,
           from,
           to: target.clone().setY(target.y + height * CARD_THICKNESS),
           arc: 0.45,
@@ -386,13 +420,14 @@ export class DealerDeck {
     }
   }
 
+  // The deck is the one thing on the table while it's shuffled: a little larger than a played card.
   private deckScale() {
-    return (this.layout?.tableCardScale ?? 1) * 0.82;
+    return (this.layout?.tableCardScale ?? 1) * 1.25;
   }
 
-  // In front of the dealer: their trick lane, drawn a little in
-  // towards the middle of the table, then nudged along the dealer's edge
-  // (-1 one side, +1 the other) for the shuffle's two piles.
+  // In front of the dealer: their trick lane, drawn in towards the middle
+  // of the table, then nudged to one side (-1) or the other (+1) for the
+  // shuffle's two piles.
   private anchor(seat: TableSeat, side: -1 | 0 | 1, inward = this.inward): THREE.Vector3 {
     const layout = this.layout!;
     const lanes = layout.playedCards;
@@ -406,20 +441,19 @@ export class DealerDeck {
       y: lane.y + (centre.y - lane.y) * inward,
     };
     const world = screenPointOnPlane(spot, TABLE_Y, this.camera, layout.viewport);
-    // Along the dealer's edge of the table: across the screen for the
-    // bottom and top seats, up and down it for the side seats.
-    const along = seat % 2 === 0 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 0, 1);
-    return world.add(along.multiplyScalar(side * 0.36 * this.deckScale()));
+    // The two piles sit side by side across the screen, whoever deals.
+    return world.add(new THREE.Vector3(side * 0.4 * this.deckScale(), 0, 0));
   }
 
-  // The least step in from the lane that keeps the whole shuffle (both
-  // piles, the raised hand) off every name and line of text.
+  // Nearest the middle of the table that keeps the whole shuffle (both
+  // piles, the raised hand) off every name and line of text: the shuffle
+  // reads best in the open middle, leaning a little towards the dealer.
   private chooseInward(seat: TableSeat): number {
-    const steps = [0.12, 0.25, 0.4, 0.55, 0.7];
+    const steps = [0.8, 0.65, 0.5, 0.35, 0.2];
     const half = this.deckScale() * 0.5;
     for (const inward of steps) {
       const points = ([-1, 0, 1] as const).map((side) => this.anchor(seat, side, inward));
-      points.push(points[0].clone().setY(points[0].y + 0.35));
+      points.push(points[0].clone().setY(points[0].y + HELD + DECK_SIZE * CARD_THICKNESS));
       if (this.clearOfText(points, half * 0.6 * 1.15, half * 0.9 * 1.15)) return inward;
     }
     return steps[steps.length - 1];

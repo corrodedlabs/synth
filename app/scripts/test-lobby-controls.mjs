@@ -50,30 +50,33 @@ const openTable = async (page, target) => {
 // A friend follows the host's invite link and takes the one-tap join.
 const joinByInvite = async (page, link, name) => {
   await page.goto(link);
-  await page.waitForSelector("#join-link:not(.hidden)", { timeout: 15000 });
+  await page.waitForSelector("#join-link:not(.hidden):not([disabled])", { timeout: 15000 });
   await page.fill("#player-name", name);
   await page.click("#join-link");
 };
 
-// Whoever opens a dead table's link is told so, on a working start screen.
-const inviteIsDead = async (link) => {
+// The note an invite link's start screen shows in place of its join button, once the server has said why.
+const unavailableNote = async (page) => {
+  await page
+    .waitForSelector("#join-note.unavailable:not(.hidden)", { timeout: 15000 })
+    .catch(() => {});
+  return page.evaluate(() => {
+    const note = document.getElementById("join-note");
+    const button = document.getElementById("join-link");
+    return note.classList.contains("unavailable") && !note.classList.contains("hidden") && button.classList.contains("hidden")
+      ? note.textContent
+      : "";
+  });
+};
+
+// Whoever opens a dead table's link is told why before any join is offered, on a working start screen.
+const inviteIsDead = async (link, why = "") => {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   page.on("pageerror", (error) => errors.push(`[late] ${error}`));
   await page.goto(link);
-  await page.waitForSelector("#join-link:not(.hidden)", { timeout: 15000 });
-  await page.fill("#player-name", "Late");
-  await page.click("#join-link");
-  await page.waitForSelector("#start-screen:not(.hidden)", { timeout: 15000 });
-  await page.waitForFunction(
-    () => document.getElementById("status-line").textContent.includes("no longer open"),
-    undefined,
-    { timeout: 10000 }
-  ).catch(() => {});
-  const dead = await page.evaluate(() =>
-    document.getElementById("status-line").textContent.includes("no longer open")
-  );
+  const note = await unavailableNote(page);
   await page.close();
-  return dead;
+  return note.includes(why) ? note : "";
 };
 
 const members = (page) => page.evaluate(() => window.__game.state().members.length);
@@ -175,7 +178,12 @@ await host.waitForFunction(
 check("host back at start screen", await atStartScreen(host));
 
 // the closed table is gone: its invite link now says so
-check(`closed table "${roomName}" can no longer be joined`, await inviteIsDead(roomLink));
+const closedNote = await inviteIsDead(roomLink, "was closed by its host");
+check(`closed table's link says so before offering a join ("${closedNote}")`, closedNote !== "");
+const unknownLink = new globalThis.URL(roomLink);
+unknownLink.searchParams.set("join", "No such table here");
+const unknownNote = await inviteIsDead(unknownLink.toString(), "isn't open any more");
+check(`a table the server never had says so too ("${unknownNote}")`, unknownNote !== "");
 
 // --- standings: the leaderboard panel answers from the start screen ---
 await host.click("#standings-button");
@@ -228,10 +236,12 @@ check("WhatsApp invite opens wa.me with the invite link",
 const invited = await browser.newPage({ viewport: { width: 1280, height: 800 } });
 invited.on("pageerror", (error) => errors.push(`[invited] ${error}`));
 await invited.goto(inviteUrl);
-await invited.waitForSelector("#join-link:not(.hidden)", { timeout: 15000 });
+await invited.waitForSelector("#join-link:not(.hidden):not([disabled])", { timeout: 15000 });
 const joinLabel = await invited.evaluate(() => document.getElementById("join-link").textContent);
 const inviteRoom = await host.evaluate(() => window.__game.state().roomName);
 check(`invite start screen names the table ("${joinLabel}")`, joinLabel.includes(inviteRoom));
+const seatsNote = await invited.evaluate(() => document.getElementById("join-note").textContent);
+check(`and says how many seats are free ("${seatsNote}")`, seatsNote === "3 seats free");
 await invited.fill("#player-name", "Linked");
 await invited.click("#join-link");
 await invited.waitForSelector("#lobby-panel:not(.hidden)", { timeout: 15000 });
@@ -243,14 +253,15 @@ await host.waitForFunction(() => window.__game.state().members.length === 2, und
   timeout: 10000,
 });
 await invited.close();
-await host.click("#leave-table"); // close this table before the next section
-await host.waitForSelector("#start-screen:not(.hidden)", { timeout: 10000 });
 
-// --- a stale invite (table gone) must hand back a working start screen ---
+// --- an invite that goes stale while it's open (the table closes first) must hand back a working start
+// screen that says why ---
 const late = await browser.newPage({ viewport: { width: 1280, height: 800 } });
 late.on("pageerror", (error) => errors.push(`[late] ${error}`));
 await late.goto(inviteUrl);
-await late.waitForSelector("#join-link:not(.hidden)", { timeout: 15000 });
+await late.waitForSelector("#join-link:not(.hidden):not([disabled])", { timeout: 15000 });
+await host.click("#leave-table"); // close this table before the next section
+await host.waitForSelector("#start-screen:not(.hidden)", { timeout: 10000 });
 await late.fill("#player-name", "Late");
 await late.click("#join-link");
 await late.waitForSelector("#start-screen:not(.hidden)", { timeout: 15000 });
@@ -262,8 +273,8 @@ check(
   "the dead table's join button is gone",
   await late.evaluate(() => document.getElementById("join-link").classList.contains("hidden"))
 );
-const lateStatus = await late.evaluate(() => document.getElementById("status-line").textContent);
-check(`the failure is explained ("${lateStatus}")`, lateStatus.includes("no longer open"));
+const lateNote = await unavailableNote(late);
+check(`the failure is explained ("${lateNote}")`, lateNote.includes("was closed by its host"));
 await late.close();
 
 // --- disconnect cleanup: host makes a new table, then the tab dies ---

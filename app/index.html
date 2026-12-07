@@ -25,7 +25,7 @@
     <meta property="og:image" content="https://respawnfi.com/og.jpg" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="The number 28 in a brush circle beside the jack, nine, ace and ten, with the words Twenty-Eight, the card game, online." />
+    <meta property="og:image:alt" content="The number 28 in a brush circle above the jack, nine, ace and ten, with the words Twenty-Eight, the card game, online." />
     <meta name="twitter:card" content="summary_large_image" />
     <script type="application/ld+json">
       {
@@ -928,7 +928,7 @@
           <li>Follow the led suit if you can. If you can't, play anything — or reveal the trump to start trumping.</li>
           <li>Highest card of the led suit wins the trick; once trump is revealed, trumps beat everything.</li>
           <li>Make at least your bid in points and your team wins the hand — fall short and you're <i>set</i>.</li>
-          <li>Each hand moves the bidders' match score: bids under 20 are worth +1 (−2 if set), 20 and up +2 (−4). First team to +6 wins the match; the deal passes around the table.</li>
+          <li>Each hand moves the bidders' match score: bids under 20 are worth +1 (−1 if set), 20 and up +2 (−2). First team to +6 wins the match; the deal passes around the table.</li>
         </ul>
         <a id="help-full-rules" href="/rules/" target="_blank" rel="noopener">Full rules, with examples</a>
         <button id="help-close" type="button">Close</button>
@@ -941,9 +941,6 @@
             <div id="bid-label"></div>
             <div id="bid-stakes"></div>
           </div>
-          <button id="bid-seal" type="button" aria-label="Bid 16">
-            <span class="bid-seal-word" aria-hidden="true">Bid</span><span id="bid-value" aria-hidden="true">16</span>
-          </button>
           <button id="bid-pass" type="button" class="bid-pass">Pass</button>
         </div>
         <div id="bid-chips" role="toolbar" aria-label="Bids, safe to bold">
@@ -1034,6 +1031,7 @@
         </div>
         <div id="home-actions">
           <button id="join-link" type="button" class="hidden"></button>
+          <p id="join-note" class="hidden" role="status"></p>
           <div id="home-choices">
             <button id="play-online" type="button">Play online</button>
             <button id="friends-button" type="button">Play with friends</button>

@@ -105,11 +105,23 @@ export interface MatchSnapshot {
   readonly request: ServerEvent | null; // the pending request, when it is ours
 }
 
+// What an invite link's table is up to, from (room-status …): open with seats left, full, its match under
+// way or over, closed by its host, or unknown to the server.
+export type TableState = "open" | "full" | "playing" | "finished" | "closed" | "gone";
+const TABLE_STATES: readonly TableState[] = ["open", "full", "playing", "finished", "closed", "gone"];
+
 export type ServerEvent =
   | { readonly _tag: "RoomCreated" }
   | { readonly _tag: "RoomJoined" }
   | { readonly _tag: "RoomLeft" }
   | { readonly _tag: "RoomClosed" }
+  | {
+      readonly _tag: "RoomStatus";
+      readonly roomName: string;
+      readonly state: TableState;
+      readonly seated: number;
+      readonly target: number;
+    }
   | { readonly _tag: "RemovedFromRoom" }
   | { readonly _tag: "ActiveRooms"; readonly rooms: readonly RoomInfo[] }
   | { readonly _tag: "StartGameFailed"; readonly reason: string }
@@ -246,6 +258,21 @@ export function decodeServerExpr(expr: SExpr, trimmed = writeSExpr(expr)): Serve
 
     case "room-closed":
       return { _tag: "RoomClosed" };
+
+    case "room-status": {
+      const [name, state, seated, target] = rest;
+      const stateName = state instanceof Sym ? state.name : "";
+      if ((typeof name !== "string" && !(name instanceof Sym)) || !TABLE_STATES.includes(stateName as TableState)) {
+        return { _tag: "Ignored", raw: trimmed };
+      }
+      return {
+        _tag: "RoomStatus",
+        roomName: memberName(name),
+        state: stateName as TableState,
+        seated: typeof seated === "number" ? seated : 0,
+        target: typeof target === "number" ? target : 0,
+      };
+    }
 
     case "removed-from-room":
       return { _tag: "RemovedFromRoom" };
@@ -620,6 +647,7 @@ export type ClientCommand =
       readonly targetEmail: string;
     }
   | { readonly _tag: "GetActiveRooms" }
+  | { readonly _tag: "RoomStatus"; readonly roomName: string }
   | { readonly _tag: "Ping" }
   | { readonly _tag: "AddBot"; readonly roomName: string; readonly seat?: number }
   | { readonly _tag: "StartGame"; readonly roomName: string }
@@ -660,6 +688,8 @@ export function encodeCommand(command: ClientCommand): string {
       ]);
     case "GetActiveRooms":
       return writeSExpr([sym("get-active-rooms")]);
+    case "RoomStatus":
+      return writeSExpr([sym("room-status"), command.roomName]);
     case "Ping":
       return writeSExpr([sym("ping")]);
     case "AddBot":

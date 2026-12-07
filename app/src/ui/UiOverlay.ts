@@ -2,7 +2,9 @@ import { GameModel, PlayerIndex, Suit } from "../game/GameModel";
 import type { SearchState } from "../game/GameModel";
 import type { ArrangementMode, ArrangementPreset } from "../game/CardArrangement";
 import type { GamePacingProfile } from "../game/GamePacing";
-import { lobbySeats, scoreText, searchSeats, secondsShown, signedText } from "./HudModel";
+import type { TableStatus } from "../game/GameSession";
+import type { TableState } from "../net/protocol";
+import { lobbySeats, scoreText, searchSeats, seatsNote, secondsShown, signedText, unavailableNote } from "./HudModel";
 import type { HandResultCopy } from "./HudModel";
 import { memberDisplayName, playerProfile } from "./PlayerProfile";
 import type { PlayerProfile } from "./PlayerProfile";
@@ -51,7 +53,7 @@ const MODE_KEY = "game28-match-length";
 const MAX_BID = 28;
 // Bids from here on win and lose twice the game points.
 const BOLD_BID = 20;
-const stakesWords = (bid: number) => (bid >= BOLD_BID ? "made plus 2, failed minus 4" : "made plus 1, failed minus 2");
+const stakesWords = (bid: number) => (bid >= BOLD_BID ? "made plus 2, failed minus 2" : "made plus 1, failed minus 1");
 // px between a seat's name and a prompt, and how far a call starts above its ring's middle.
 const PROMPT_CLEARANCE = 4;
 const SEAT_CALL_RISE = 21;
@@ -149,10 +151,10 @@ export class UiOverlay {
   private bidLabel = element("bid-label");
   private bidRaise = element("bid-raise") as HTMLButtonElement;
   private bidPass = element("bid-pass") as HTMLButtonElement;
-  private bidSeal = element("bid-seal") as HTMLButtonElement;
-  private bidValue = element("bid-value");
   private bidStakes = element("bid-stakes");
-  // The bid in the seal, what the last press came from, and whether this prompt has been answered.
+  // A touch picked a bid that a second touch on it confirms: the stakes line says so.
+  private bidConfirmHint = false;
+  // The bid picked, what the last press came from, and whether this prompt has been answered.
   private chosenBid = 16;
   private bidPointer = "";
   private bidAnswered = false;
@@ -169,6 +171,7 @@ export class UiOverlay {
   private leaveMatchButton = element("leave-match") as HTMLButtonElement;
   private speedButton = element("speed-button") as HTMLButtonElement;
   private joinLinkButton = element("join-link") as HTMLButtonElement;
+  private joinNote = element("join-note");
   private shareInviteButton = element("share-invite") as HTMLButtonElement;
   private shareWhatsAppButton = element("share-whatsapp") as HTMLButtonElement;
   private emoteButton = element("emote-button") as HTMLButtonElement;
@@ -252,9 +255,8 @@ export class UiOverlay {
     this.leaveTableButton.addEventListener("click", () => callbacks.onLeave());
 
     this.bidPass.addEventListener("click", () => this.answerBid("pass"));
-    this.bidSeal.addEventListener("click", () => this.answerBid(this.chosenBid));
-    // A mouse click or a key bids at once. A touch picks the bid first, and a second touch on it, or on the
-    // seal, bids it: a slip of the thumb can't bid 28. The lowest bid starts picked, so it is one touch.
+    // A mouse click or a key bids at once. A touch picks the bid first, and a second touch on it bids it:
+    // a slip of the thumb can't bid 28. The lowest bid starts picked, so it is one touch.
     this.bidChips.addEventListener("pointerdown", (event) => (this.bidPointer = event.pointerType));
     this.bidChips.addEventListener("click", (event) => {
       const chip = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-bid]");
@@ -262,7 +264,7 @@ export class UiOverlay {
       if (!chip || Number.isNaN(bid)) return;
       const touched = event.detail > 0 && this.bidPointer !== "mouse";
       this.bidPointer = "";
-      if (touched && bid !== this.chosenBid) this.chooseBid(bid);
+      if (touched && bid !== this.chosenBid) this.chooseBid(bid, true);
       else this.answerBid(bid);
     });
     this.bidChips.addEventListener("pointerover", (event) => {
@@ -621,14 +623,41 @@ export class UiOverlay {
 
   // The start screen collapses to a single "join this table" action when the
   // page was opened from an invite link; the usual actions stay underneath.
-  setJoinTarget(roomName: string | null) {
+  // While the table is being asked about the button waits; a table that can
+  // be joined says how full it is, and one that can't says why in its place.
+  // A status of null (the server didn't say) offers the join as it always did.
+  setJoinTarget(roomName: string | null, status: TableStatus | "checking" | null = null) {
     this.joinTarget = roomName;
+    this.joinNote.classList.remove("unavailable");
     if (roomName === null) {
       this.hide(this.joinLinkButton);
-    } else {
-      this.joinLinkButton.textContent = `Join “${roomName}”`;
-      this.show(this.joinLinkButton);
+      this.hide(this.joinNote);
+      return;
     }
+    const checking = status === "checking";
+    this.joinLinkButton.disabled = checking;
+    this.joinLinkButton.textContent = checking ? `Finding “${roomName}”…` : `Join “${roomName}”`;
+    this.show(this.joinLinkButton);
+    if (status !== null && status !== "checking" && status.state === "open") {
+      this.joinNote.textContent = seatsNote(status.seated);
+      this.show(this.joinNote);
+    } else {
+      this.hide(this.joinNote);
+    }
+  }
+
+  // The link's table can't be joined: no button, only the reason, above the usual ways to play.
+  showTableUnavailable(roomName: string, state: TableState) {
+    this.joinTarget = null;
+    this.hide(this.joinLinkButton);
+    this.joinNote.textContent = unavailableNote(roomName, state);
+    this.joinNote.classList.add("unavailable");
+    this.show(this.joinNote);
+  }
+
+  // The start screen shows a join note only while it belongs to the link just opened.
+  clearJoinNote() {
+    if (this.joinTarget === null) this.hide(this.joinNote);
   }
 
   // An emote bubble that pops near a seat and drifts away. A seat shows one at a time: a new one takes the
@@ -654,6 +683,7 @@ export class UiOverlay {
     this.hideSearch();
     this.showFriendsSetup(false, false);
     this.refreshHomeAvatar();
+    this.clearJoinNote();
     this.show(this.startScreen);
   }
 
@@ -954,26 +984,32 @@ export class UiOverlay {
     this.makeRoomForPrompt();
   }
 
-  private chooseBid(value: number) {
+  // `touched`: picked by a touch, which a second touch on the same bid confirms.
+  private chooseBid(value: number, touched = false) {
     this.chosenBid = value;
+    this.bidConfirmHint = touched;
     for (const chip of this.bidChips.querySelectorAll<HTMLElement>("[data-bid]")) {
       chip.setAttribute("aria-pressed", String(Number(chip.dataset.bid) === value));
     }
     this.showChosenBid(value);
   }
 
-  // The seal and the stakes show the bid picked, or the one under the mouse.
+  // The stakes show the bid picked, or the one under the mouse.
   private showChosenBid(value: number) {
-    this.bidValue.textContent = String(value);
-    this.bidSeal.setAttribute("aria-label", `Bid ${value}`);
     this.bidPanel.classList.toggle("bold", value >= BOLD_BID);
-    const [made, failed] = value >= BOLD_BID ? ["+2", "−4"] : ["+1", "−2"];
+    const [made, failed] = value >= BOLD_BID ? ["+2", "−2"] : ["+1", "−1"];
     const part = (word: string, points: string) => {
       const b = document.createElement("b");
       b.textContent = points;
       return [`${word} `, b] as const;
     };
     this.bidStakes.replaceChildren(...part("made", made), " · ", ...part("failed", failed));
+    if (this.bidConfirmHint && value === this.chosenBid) {
+      const hint = document.createElement("span");
+      hint.className = "bid-confirm-hint";
+      hint.textContent = ` · tap ${value} again to bid`;
+      this.bidStakes.append(hint);
+    }
   }
 
   private answerBid(bid: number | "pass") {

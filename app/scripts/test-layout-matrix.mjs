@@ -379,7 +379,7 @@ function measureScreen() {
     if (el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX !== "hidden") {
       fault("container-scroll-x", `#${el.id}`, { scrollWidth: el.scrollWidth, clientWidth: el.clientWidth });
     }
-    if (el.scrollHeight > el.clientHeight + 1 && el.id !== "room-list" && !(browsing && el.id === "start-screen")) {
+    if (el.scrollHeight > el.clientHeight + 1) {
       fault("needs-scroll", `#${el.id}`, { scrollHeight: el.scrollHeight, clientHeight: el.clientHeight });
     }
     const rect = el.getBoundingClientRect();

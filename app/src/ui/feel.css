@@ -778,7 +778,7 @@ body {
 }
 #bid-head {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 10px;
   margin-bottom: 8px;
@@ -809,46 +809,10 @@ body {
 #bid-panel.bold #bid-stakes b {
   color: var(--red);
 }
-/* The chosen bid, in a seal that presses into the paper like the start screen's buttons. */
-#bid-panel #bid-seal {
-  display: inline-flex;
-  align-items: baseline;
-  justify-content: center;
-  gap: 6px;
-  min-width: 104px;
-  min-height: 48px;
-  margin: 0 0 4px;
-  padding: 2px 18px 4px;
-  font: inherit;
-  color: var(--paper);
-  background: var(--ink);
-  border: none;
-  border-radius: 9px 13px 8px 12px;
-  box-shadow: 0 4px 0 #241c18;
-  filter: url(#rough);
-  transform: rotate(-2deg);
-  transition: background-color 140ms ease, box-shadow 140ms ease;
-}
-#bid-panel.bold #bid-seal {
-  background: var(--red);
-  box-shadow: 0 4px 0 var(--red-dark);
-}
-#bid-panel #bid-seal:active {
-  transform: rotate(-2deg) translateY(3px);
-  box-shadow: 0 1px 0 #241c18;
-}
-#bid-panel.bold #bid-seal:active {
-  box-shadow: 0 1px 0 var(--red-dark);
-}
-.bid-seal-word {
-  font-size: 18px;
+/* After a touch picks a bid: a second touch on it bids. */
+.bid-confirm-hint {
+  color: var(--red);
   font-style: italic;
-  opacity: 0.85;
-}
-#bid-value {
-  font-size: 34px;
-  font-weight: 600;
-  line-height: 1;
 }
 #bid-panel #bid-pass {
   justify-self: end;
@@ -1336,6 +1300,26 @@ body {
   cursor: pointer;
   line-height: 1.15;
   overflow-wrap: anywhere;
+}
+/* Under the join button: how full the table is, or, in its place, why the link's table can't be joined. */
+#join-note {
+  margin: -4px 0 4px;
+  font-size: 17px;
+  font-style: italic;
+  line-height: 1.3;
+  text-align: center;
+  color: var(--ink);
+  opacity: 0.8;
+  overflow-wrap: anywhere;
+}
+#join-note.unavailable {
+  margin: 0 0 6px;
+  font-size: 19px;
+  opacity: 1;
+}
+#join-link:disabled {
+  cursor: default;
+  opacity: 0.6;
 }
 #play-online,
 #friends-button,
@@ -2146,17 +2130,6 @@ body {
   #bid-stakes {
     font-size: 13px;
   }
-  #bid-panel #bid-seal {
-    min-width: 88px;
-    min-height: 44px;
-    padding: 1px 12px 3px;
-  }
-  #bid-value {
-    font-size: 30px;
-  }
-  .bid-seal-word {
-    font-size: 16px;
-  }
   #bid-panel #bid-pass {
     min-width: 64px;
     padding: 0 12px;
@@ -2482,18 +2455,6 @@ body {
   #bid-stakes {
     margin-top: 0;
     font-size: 13px;
-  }
-  #bid-panel #bid-seal {
-    min-width: 86px;
-    min-height: 40px;
-    margin-bottom: 3px;
-    padding: 0 12px 2px;
-  }
-  #bid-value {
-    font-size: 27px;
-  }
-  .bid-seal-word {
-    font-size: 15px;
   }
   #bid-panel #bid-pass {
     min-width: 64px;
@@ -2932,12 +2893,6 @@ body {
   #bid-panel .bid-chip.doubles::before {
     left: -5px;
   }
-  #bid-panel #bid-seal {
-    min-height: 36px;
-  }
-  #bid-value {
-    font-size: 24px;
-  }
   #bid-panel #bid-pass {
     min-height: 36px;
   }
@@ -2991,14 +2946,6 @@ body {
   #bid-stakes {
     margin-top: 0;
     font-size: 13px;
-  }
-  #bid-panel #bid-seal {
-    min-height: 40px;
-    margin-bottom: 3px;
-    padding: 0 12px 2px;
-  }
-  #bid-value {
-    font-size: 27px;
   }
   #bid-panel #bid-chips {
     gap: 3px;
@@ -3059,9 +3006,6 @@ body {
   #bid-head,
   #bid-chips {
     display: contents;
-  }
-  #bid-panel #bid-seal {
-    display: none;
   }
   #bid-context {
     display: flex;

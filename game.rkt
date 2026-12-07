@@ -406,7 +406,7 @@
       (list (>= bidder-team bid-value) bidder-team defender-team))))
 
 ;; A match is many hands: each hand moves only the bidding team's game
-;; points — +1 made / -2 set for bids under 20, +2 / -4 from 20 up. The
+;; points — +1 made / -1 set for bids under 20, +2 / -2 from 20 up. The
 ;; defenders never score. First team to +match-target+ wins the match.
 
 (define +match-target+ 6)
@@ -414,8 +414,8 @@
 (define hand-game-points
   (λ (bid-value made?)
     (if (< bid-value 20)
-        (if made? 1 -2)
-        (if made? 2 -4))))
+        (if made? 1 -1)
+        (if made? 2 -2))))
 
 ;; 'evens, 'odds, or #f while the match is still going. Only one team's
 ;; score moves per hand, so both reaching the target at once is impossible.
@@ -823,15 +823,15 @@
 
   ;; --- match scoring ---
 
-  (test-case "game points double at the bid-20 boundary"
+  (test-case "game points double at the bid-20 boundary, and a set costs what a make wins"
     (check-equal? (hand-game-points 16 #t) 1)
-    (check-equal? (hand-game-points 16 #f) -2)
+    (check-equal? (hand-game-points 16 #f) -1)
     (check-equal? (hand-game-points 19 #t) 1)
-    (check-equal? (hand-game-points 19 #f) -2)
+    (check-equal? (hand-game-points 19 #f) -1)
     (check-equal? (hand-game-points 20 #t) 2)
-    (check-equal? (hand-game-points 20 #f) -4)
+    (check-equal? (hand-game-points 20 #f) -2)
     (check-equal? (hand-game-points 28 #t) 2)
-    (check-equal? (hand-game-points 28 #f) -4))
+    (check-equal? (hand-game-points 28 #f) -2))
 
   (test-case "the match ends when a team reaches the target"
     (check-equal? (match-winner 0 0) #f)

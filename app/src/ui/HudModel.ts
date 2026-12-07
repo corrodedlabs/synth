@@ -1,3 +1,4 @@
+import type { TableState } from "../net/protocol";
 // The score HUD, the result wording and the lobby seating as plain data, with
 // no DOM in sight, so the awkward cases (a negative score, a table to 2, a
 // seat nobody has taken yet) can be tested directly.
@@ -175,4 +176,27 @@ export function searchSeats(
 // zero, and never above what it said.
 export function secondsShown(secondsLeft: number, elapsedMs: number): number {
   return Math.max(0, Math.min(secondsLeft, Math.ceil(secondsLeft - elapsedMs / 1000)));
+}
+
+// Under an invite link's join button: how many seats are left.
+export function seatsNote(seated: number): string {
+  const free = Math.max(0, 4 - seated);
+  return free === 1 ? "One seat left" : `${free} seats free`;
+}
+
+// Why an invite link's table can't be joined, and what to do instead.
+export function unavailableNote(roomName: string, state: TableState): string {
+  const table = `“${roomName}”`;
+  switch (state) {
+    case "full":
+      return `${table} is full. Play online, or open a table of your own.`;
+    case "playing":
+      return `The match at ${table} has already started. Play online, or open a table of your own.`;
+    case "finished":
+      return `The match at ${table} has finished. Play online, or open a table of your own.`;
+    case "closed":
+      return `${table} was closed by its host. Play online, or open a table of your own.`;
+    default:
+      return `${table} isn't open any more. Play online, or open a table of your own.`;
+  }
 }

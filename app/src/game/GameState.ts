@@ -28,7 +28,7 @@ import {
   initialGameModel,
   isLegalPlay,
 } from "./GameModel";
-import { forgetActiveMatch, GameSession, storedActiveMatch } from "./GameSession";
+import { checkTable, forgetActiveMatch, GameSession, storedActiveMatch } from "./GameSession";
 import type { SessionIntent } from "./GameSession";
 import { Hand } from "./Hand";
 import { mockGameProgram } from "./MockGameProgram";
@@ -525,9 +525,22 @@ export class GameState {
     this.ui.setJoinTarget(roomName);
   }
 
+  // An invite link: ask the server about its table first, so a full, finished or closed one says so on the
+  // start screen instead of offering a join that can only fail.
   public prepareJoinLink(roomName: string) {
-    this.ui.setJoinTarget(roomName);
+    this.ui.setJoinTarget(roomName, "checking");
     this.ui.showStartScreen();
+    void this.explainTable(roomName, false);
+  }
+
+  // Shows what the link's table is up to: a table with a seat free gets its join button back, any other
+  // says why not. refused: a join was just turned away, so a server that can't say means the table is gone.
+  private async explainTable(roomName: string, refused: boolean) {
+    const status = await checkTable(roomName);
+    if (status?.state === "open") this.ui.setJoinTarget(roomName, status);
+    else if (status !== null) this.ui.showTableUnavailable(roomName, status.state);
+    else if (refused) this.ui.showTableUnavailable(roomName, "gone");
+    else this.ui.setJoinTarget(roomName, null);
   }
 
   public startMock() {
@@ -608,6 +621,7 @@ export class GameState {
           this.ui.showLeaderboard(rows);
         },
         seatAbandoned: (name) => this.ui.showAbandonPanel(name),
+        joinRefused: (roomName) => void this.explainTable(roomName, true),
         seatResolved: () => {
           this.ui.hideAbandonPanel();
           // the deal-button duty may just have moved to (or away from) us
@@ -1025,6 +1039,10 @@ export class GameState {
       .filter((element): element is HTMLElement => {
         if (!element || element.closest(".hidden")) return false;
         if (element.id === "status-line" && element.textContent?.trim() === "") return false;
+        // the table's messages wait in the middle, unseen, until they are shown
+        if (["table-moment", "trick-outcome"].includes(element.id) && !element.classList.contains("visible")) {
+          return false;
+        }
         const style = getComputedStyle(element);
         return style.display !== "none" && style.visibility !== "hidden";
       })

@@ -20,6 +20,7 @@ const WIRE_TAGS: Record<Exclude<ServerEvent["_tag"], "Disconnected">, true> = {
   RoomJoined: true,
   RoomLeft: true,
   RoomClosed: true,
+  RoomStatus: true,
   RemovedFromRoom: true,
   ActiveRooms: true,
   StartGameFailed: true,

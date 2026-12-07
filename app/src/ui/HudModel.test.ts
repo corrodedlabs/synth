@@ -9,8 +9,10 @@ import {
   progressLabel,
   scoreText,
   searchSeats,
+  seatsNote,
   secondsShown,
   signedText,
+  unavailableNote,
 } from "./HudModel";
 
 describe("pipRow", () => {
@@ -209,5 +211,18 @@ describe("secondsShown", () => {
   it("stops at zero", () => {
     expect(secondsShown(3, 10_000)).toBe(0);
     expect(secondsShown(0, 0)).toBe(0);
+  });
+});
+
+describe("invite link notes", () => {
+  it("says how many seats are left", () => {
+    expect(seatsNote(1)).toBe("3 seats free");
+    expect(seatsNote(3)).toBe("One seat left");
+  });
+
+  it("says why a table can't be joined, as the app does", () => {
+    expect(unavailableNote("T", "full")).toBe("“T” is full. Play online, or open a table of your own.");
+    expect(unavailableNote("T", "finished")).toBe("The match at “T” has finished. Play online, or open a table of your own.");
+    expect(unavailableNote("T", "gone")).toBe("“T” isn't open any more. Play online, or open a table of your own.");
   });
 });

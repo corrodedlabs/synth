@@ -1,5 +1,6 @@
 package dev.synth.app.ui
 
+import dev.synth.core.seatsNote
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -206,16 +207,31 @@ private fun StartScreen(controller: GameController, name: String, onName: (Strin
         Spacer(Modifier.size(if (compact) 6.dp else 12.dp))
 
         if (invite != null) {
+            val checking = controller.joinChecking
             PaperButton(
-                "Join “$invite”",
+                if (checking) "Finding “$invite”…" else "Join “$invite”",
                 { focus.clearFocus(); controller.joinByLink(name, invite) },
                 Modifier.testTag("invite-join").padding(horizontal = 12.dp).widthIn(min = 240.dp, max = 330.dp),
+                enabled = !checking,
                 size = 19,
                 fill = PressTint,
                 spacing = 1f,
             )
-            LinkButton("not this time", { controller.joinTarget = null }, Modifier.testTag("invite-dismiss"))
+            controller.joinStatus?.takeIf { !checking }?.let {
+                Txt(seatsNote(it.seated), Modifier.testTag("invite-seats"), size = 15, italic = true, opacity = 0.8f)
+            }
+            LinkButton("not this time", { controller.dismissJoin() }, Modifier.testTag("invite-dismiss"))
             Spacer(Modifier.size(if (compact) 4.dp else 10.dp))
+        }
+        // The link's table can't be joined: why, in the button's place, above the usual ways to play.
+        controller.tableNote?.let { note ->
+            Txt(
+                note,
+                Modifier.testTag("invite-unavailable").padding(horizontal = 24.dp).widthIn(max = 340.dp),
+                size = if (compact) 16 else 18,
+                italic = true,
+            )
+            Spacer(Modifier.size(if (compact) 6.dp else 12.dp))
         }
 
         val squeezed = compact && invite != null

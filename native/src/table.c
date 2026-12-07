@@ -439,7 +439,9 @@ static void start_collect(Table *t, int winner)
 /* ---- The dealer's shuffle and deal, as the web's DealerDeck.ts shows them ---- */
 
 #define BACK_THICK 0.006f
-#define DECK_SCALE 0.82f
+#define DECK_SCALE 1.45f  /* the deck is the one thing on the table while it's shuffled */
+#define HELD 0.07f         /* how far off the table the dealer holds the deck */
+#define HOP 0.13f          /* how high a packet hops */
 #define KEEP_CLEAR 6.0f
 #define HUD_BAND 64.0f     /* the score along the top */
 
@@ -450,7 +452,7 @@ int table_dealer_seat(int first_bidder)
 
 static float deck_scale(const Table *t)
 {
-    return t->layout.table_card_scale * DECK_SCALE;
+    return t->layout.table_card_scale * DECK_SCALE * (t->deck_fit > 0 ? t->deck_fit : 1);
 }
 
 static float jitter(void)
@@ -458,8 +460,8 @@ static float jitter(void)
     return ((float)rand() / (float)RAND_MAX - 0.5f) * 0.08f;
 }
 
-/* In front of the dealer: their trick lane, drawn `inward` towards the middle of the table, then nudged along
- * the dealer's edge (-1 one side, +1 the other) for the shuffle's two piles. */
+/* In front of the dealer: their trick lane, drawn `inward` towards the middle of the table, then nudged to one
+ * side (-1) or the other (+1) for the shuffle's two piles, which sit side by side across the screen. */
 static vec3 deck_anchor(const Table *t, int seat, int side, float inward)
 {
     TablePoint centre = {0, 0};
@@ -470,11 +472,7 @@ static vec3 deck_anchor(const Table *t, int seat, int side, float inward)
     TablePoint lane = t->layout.played[seat];
     TablePoint spot = {lane.x + (centre.x - lane.x) * inward, lane.y + (centre.y - lane.y) * inward};
     vec3 w = screen_on_plane(t, spot, PLANE_Y);
-    float off = (float)side * 0.36f * deck_scale(t);
-    if (seat % 2 == 0)
-        w.x += off;
-    else
-        w.z += off;
+    w.x += (float)side * 0.4f * deck_scale(t);
     return w;
 }
 
@@ -517,16 +515,24 @@ static bool footprint_clear(const Table *t, const vec3 *points, int n, float hal
 }
 
 /* The least step in from the lane that keeps the whole shuffle off every seat and the score. */
-static float choose_inward(const Table *t, int seat)
+/* The least step in from the lane, at the largest size, that keeps the whole shuffle off every seat and the
+ * score. A narrow phone has too little room between the side seats for the full-size deck: it shrinks a little
+ * there, and only there. Sets the deck's size as it goes. */
+static float choose_inward(Table *t, int seat)
 {
-    static const float steps[] = {0.12f, 0.25f, 0.4f, 0.55f, 0.7f};
-    float half = deck_scale(t) * 0.5f * 1.15f;
-    for (size_t i = 0; i < sizeof steps / sizeof *steps; i++) {
-        vec3 p[4] = {deck_anchor(t, seat, -1, steps[i]), deck_anchor(t, seat, 0, steps[i]), deck_anchor(t, seat, 1, steps[i])};
-        /* the dealer's hand, with the whole deck stacked in it */
-        p[3] = v3_add(p[0], v3(0, 0.35f + TABLE_DECK * BACK_THICK, 0));
-        if (footprint_clear(t, p, 4, half * CARD_W, half * CARD_H))
-            return steps[i];
+    /* nearest the open middle of the table, leaning a little towards the dealer */
+    static const float steps[] = {0.8f, 0.65f, 0.5f, 0.35f, 0.2f};
+    static const float fits[] = {1, 0.9f, 0.8f, 0.7f};
+    for (size_t f = 0; f < sizeof fits / sizeof *fits; f++) {
+        t->deck_fit = fits[f];
+        float half = deck_scale(t) * 0.5f * 1.15f;
+        for (size_t i = 0; i < sizeof steps / sizeof *steps; i++) {
+            vec3 p[4] = {deck_anchor(t, seat, -1, steps[i]), deck_anchor(t, seat, 0, steps[i]), deck_anchor(t, seat, 1, steps[i])};
+            /* the dealer's hand, with the whole deck stacked in it */
+            p[3] = v3_add(p[0], v3(0, HELD + TABLE_DECK * BACK_THICK, 0));
+            if (footprint_clear(t, p, 4, half * CARD_W, half * CARD_H))
+                return steps[i];
+        }
     }
     return steps[sizeof steps / sizeof *steps - 1];
 }
@@ -590,7 +596,9 @@ static void plan_round(Table *t, int first, float start, float seconds)
             const TableBackMove *last = b->move_count ? &b->moves[b->move_count - 1] : NULL;
             float yaw = (last ? last->to_yaw : b->yaw) + (seat % 2 ? NM_PI / 2 : 0);
             float scale = deck_scale(t) * (seat == 0 ? 1.1f : 0.45f);
-            back_move(t, i, level(target, h), begin, end, 0.45f, yaw, scale, true);
+            /* the four go out close together, not as one block */
+            float lag = (float)(3 - h) * 0.014f * stretch;
+            back_move(t, i, level(target, h), begin + lag, end + lag, 0.45f, yaw, scale, true);
         }
         t->back_stack_count -= 4;
     }
@@ -602,6 +610,19 @@ static void clear_moves(Table *t)
         t->backs[i].move_count = 0;
 }
 
+/* A pile by hand is never quite square: each card sits a hair off. */
+static vec3 messy(vec3 base, int height, float size)
+{
+    float dx = ((float)rand() / (float)RAND_MAX - 0.5f) * 0.025f * size;
+    float dz = ((float)rand() / (float)RAND_MAX - 0.5f) * 0.025f * size;
+    return v3_add(level(base, height), v3(dx, 0, dz));
+}
+
+/* Gather, two overhand shuffles, a cut, then the first round of packets, as the web's DealerDeck.ts does it.
+ * The last hand's tricks gather into one deck and square up; the dealer picks it up just off the table and
+ * drops small packets off its top onto the other side, a couple in the air at once, then does it again back
+ * the other way; a cut, a tap to square it, and the deal. Each card in a packet leaves a moment after the one
+ * under it, so a packet reads as cards and not as a block. */
 static void cmd_shuffle(Table *t, int first, float shuffle_s, float round_s)
 {
     clear_moves(t);
@@ -615,62 +636,80 @@ static void cmd_shuffle(Table *t, int first, float shuffle_s, float round_s)
     vec3 left = deck_anchor(t, t->dealer, -1, t->deck_inward);
     vec3 middle = deck_anchor(t, t->dealer, 0, t->deck_inward);
     vec3 right = deck_anchor(t, t->dealer, 1, t->deck_inward);
-    vec3 hand = v3_add(left, v3(0, 0.35f, 0));
-    float clock = 0;
+    float clock = 0.140f;
+#define SOFT_YAW (jitter() * 0.6f)
 
-    /* The last hand's tricks, one pile per team, drop onto the table and one goes on the other. */
+    /* The last hand's tricks, one pile per team either side of the dealer. One slides to the middle and the
+     * other goes on top of it. */
     for (int i = 0; i < TABLE_DECK; i++) {
         TableBack *b = &t->backs[i];
-        vec3 base = i < 16 ? left : right;
-        b->rest = v3_add(level(base, i % 16), v3(0, 0.3f, 0));
+        b->rest = messy(i < 16 ? left : right, i % 16, scale);
         b->yaw = jitter();
         b->scale = scale;
-        back_move(t, i, level(base, i % 16), 0, 0.130f, 0, b->yaw, scale, false);
     }
-    clock += 0.130f;
-    for (int i = 16; i < TABLE_DECK; i++)
-        back_move(t, i, level(left, i), clock, clock + 0.170f, 0.25f, jitter(), scale, false);
-    clock += 0.170f;
+    for (int i = 0; i < 16; i++)
+        back_move(t, i, messy(middle, i, scale), clock, clock + 0.220f, 0, SOFT_YAW, scale, false);
+    for (int i = 16; i < TABLE_DECK; i++) {
+        float leave = clock + 0.132f + (float)(i - 16) * 0.003f;
+        back_move(t, i, messy(middle, i, scale), leave, leave + 0.260f, HOP * 1.4f, SOFT_YAW, scale, false);
+    }
+    clock += 0.132f + 0.260f + 16 * 0.003f;
     int stack[TABLE_DECK], n = TABLE_DECK;
-    for (int i = 0; i < TABLE_DECK; i++)
+    for (int i = 0; i < TABLE_DECK; i++) {
         stack[i] = i;
+        back_move(t, i, level(middle, i), clock, clock + 0.090f, 0, 0, scale, false);
+    }
+    clock += 0.090f;
 
-    /* Two overhand shuffles: up into the dealer's hand, then small packets off the top onto the other side. */
+    /* Two overhand shuffles, the second back the way the first came. */
     for (int pass = 0; pass < 2; pass++) {
+        vec3 from = pass == 0 ? left : right, to = pass == 0 ? right : left;
+        /* the dealer takes the deck up in one hand, just off the table */
         for (int h = 0; h < n; h++)
-            back_move(t, stack[h], level(hand, h), clock, clock + 0.120f, 0, jitter(), scale, false);
-        clock += 0.120f;
+            back_move(t, stack[h], v3_add(level(from, h), v3(0, HELD, 0)), clock, clock + 0.150f, HOP * 0.5f, 0, scale,
+                      false);
+        clock += 0.150f;
         int pile[TABLE_DECK], m = 0;
         while (n > 0) {
             int size = 3 + rand() % 4;
             if (size > n)
                 size = n;
+            /* the packet's bottom card leaves first, the ones above it just after */
             for (int k = 0; k < size; k++) {
                 int card = stack[n - size + k];
-                back_move(t, card, level(right, m), clock, clock + 0.090f, 0.12f, jitter(), scale, false);
+                float leave = clock + (float)k * 0.009f;
+                back_move(t, card, messy(to, m, scale), leave, leave + 0.230f, HOP, SOFT_YAW, scale, false);
                 pile[m++] = card;
             }
             n -= size;
-            clock += 0.072f;
+            clock += 0.120f;
         }
-        clock += 0.090f - 0.072f + 0.060f;
+        clock += 0.230f - 0.120f + 0.009f * 6;
         memcpy(stack, pile, sizeof pile);
         n = m;
     }
 
-    /* The cut: the top half slides off, the rest goes on top of it. */
+    /* The cut: the top half slides to the middle, and the rest goes over onto it. */
     int half = n / 2;
     for (int h = 0; h < n - half; h++)
-        back_move(t, stack[half + h], level(middle, h), clock, clock + 0.150f, 0, jitter(), scale, false);
-    clock += 0.150f;
-    for (int h = 0; h < half; h++)
-        back_move(t, stack[h], level(middle, n - half + h), clock, clock + 0.170f, 0.3f, jitter(), scale, false);
-    clock += 0.170f;
+        back_move(t, stack[half + h], messy(middle, h, scale), clock, clock + 0.240f, 0, SOFT_YAW, scale, false);
+    clock += 0.240f * 0.7f;
+    for (int h = 0; h < half; h++) {
+        float leave = clock + (float)h * 0.002f;
+        back_move(t, stack[h], messy(middle, n - half + h, scale), leave, leave + 0.300f, HOP * 1.6f, SOFT_YAW, scale,
+                  false);
+    }
+    clock += 0.300f + (float)half * 0.002f;
     t->back_stack_count = 0;
     for (int h = half; h < n; h++)
         t->back_stack[t->back_stack_count++] = stack[h];
     for (int h = 0; h < half; h++)
         t->back_stack[t->back_stack_count++] = stack[h];
+    /* and a tap on the table to square it */
+    for (int h = 0; h < t->back_stack_count; h++)
+        back_move(t, t->back_stack[h], level(middle, h), clock, clock + 0.090f, 0, 0, scale, false);
+    clock += 0.090f;
+#undef SOFT_YAW
 
     /* Fit the nominal shuffle into the time asked for. */
     float stretch = shuffle_s / clock;

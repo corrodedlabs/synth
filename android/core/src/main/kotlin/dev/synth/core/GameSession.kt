@@ -12,6 +12,7 @@ import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 // --- the outside world ---
 
@@ -87,6 +88,58 @@ interface SessionCallbacks {
     // The server refuses this client. Retries have stopped; the stored match
     // is kept so the updated app can still rejoin it.
     fun updateRequired(minVersion: Int)
+
+    // a table we asked to join turned us away (gone or full since the link was opened)
+    fun joinRefused(roomName: String) {}
+}
+
+data class TableStatus(val state: TableState, val seated: Int)
+
+/**
+ * Asks the server what an invite link's table is up to, on a connection of its own with no user behind it,
+ * before the start screen offers to join. Null when the server can't say in time: the join is then offered
+ * as before, and a refused join still lands back on the start screen.
+ */
+suspend fun checkTable(factory: GameSocketFactory, url: String, roomName: String, timeoutMs: Long = 4_000): TableStatus? =
+    withTimeoutOrNull(timeoutMs) {
+        val socket = try {
+            factory.connect(url)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return@withTimeoutOrNull null
+        }
+        try {
+            socket.send(encodeCommand(ClientCommand.RoomStatus(roomName)))
+            for (frame in socket.incoming) {
+                val event = decodeServerEvent(frame)
+                if (event is ServerEvent.RoomStatus && event.roomName == roomName) {
+                    return@withTimeoutOrNull TableStatus(event.state, event.seated)
+                }
+            }
+            null
+        } finally {
+            socket.close()
+        }
+    }
+
+/** Under the join button: how many seats are left. */
+fun seatsNote(seated: Int): String {
+    val free = maxOf(0, 4 - seated)
+    return if (free == 1) "One seat left" else "$free seats free"
+}
+
+/** Why an invite link's table can't be joined, and what to do instead. The web's unavailableNote says the same. */
+fun unavailableNote(roomName: String, state: TableState): String {
+    val table = "“$roomName”"
+    val reason = when (state) {
+        TableState.FULL -> "$table is full."
+        TableState.PLAYING -> "The match at $table has already started."
+        TableState.FINISHED -> "The match at $table has finished."
+        TableState.CLOSED -> "$table was closed by its host."
+        else -> "$table isn't open any more."
+    }
+    return "$reason Play online, or open a table of your own."
 }
 
 // What the session should do once the socket is up.
@@ -749,6 +802,8 @@ class GameSession(
             ServerEvent.RoomLeft -> exitRoom("You left the table.")
 
             ServerEvent.RoomClosed -> if (inRoom) exitRoom("The host closed the table.")
+            // answers checkTable's own connection, never this one
+            is ServerEvent.RoomStatus -> {}
 
             ServerEvent.RemovedFromRoom -> if (inRoom) exitRoom("The host removed you from the table.")
 
@@ -1049,7 +1104,9 @@ class GameSession(
         // a failed entry (vanished or full table — e.g. a stale invite
         // link) must hand back a working start screen, not a bare felt
         if (!inRoom && (match == "no-such-room" || match == "room-full")) {
+            val refused = joinedRoomName
             goIdle()
+            if (refused != null) callbacks.joinRefused(refused)
             return true
         }
         return false

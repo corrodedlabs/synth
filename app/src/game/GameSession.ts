@@ -1,5 +1,5 @@
 import { Effect, Fiber, Queue } from "effect";
-import { cardPoints, ServerEvent } from "../net/protocol";
+import { cardPoints, decodeServerEvent, encodeCommand, ServerEvent, TableState } from "../net/protocol";
 import { connectSocket, GameSocket, SocketError } from "../net/SocketService";
 import { memberDisplayName } from "../ui/PlayerProfile";
 import {
@@ -33,6 +33,8 @@ export interface SessionCallbacks {
   readonly leaderboard: (
     rows: ReadonlyArray<{ name: string; played: number; won: number }>
   ) => void;
+  // a table we asked to join turned us away (gone or full since the link was opened)
+  readonly joinRefused?: (roomName: string) => void;
 }
 
 // What the session should do once the socket is up.
@@ -103,6 +105,43 @@ function serverUrl(): string {
   const configured = import.meta.env.VITE_SERVER_URL as string | undefined;
   if (configured) return configured;
   return "ws://localhost:8081/test";
+}
+
+export interface TableStatus {
+  readonly state: TableState;
+  readonly seated: number;
+}
+
+// Asks the server what an invite link's table is up to, on a socket of its own with no user behind it,
+// before the start screen offers to join. null when the server can't say in time: the join button then
+// shows as before, and a refused join still lands back on the start screen.
+export function checkTable(roomName: string, timeoutMs = 4000): Promise<TableStatus | null> {
+  return new Promise((resolve) => {
+    let socket: WebSocket;
+    const finish = (status: TableStatus | null) => {
+      window.clearTimeout(timer);
+      socket.onmessage = socket.onerror = socket.onclose = null;
+      socket.close();
+      resolve(status);
+    };
+    const timer = window.setTimeout(() => finish(null), timeoutMs);
+    try {
+      socket = new WebSocket(serverUrl());
+    } catch {
+      window.clearTimeout(timer);
+      resolve(null);
+      return;
+    }
+    socket.onopen = () => socket.send(encodeCommand({ _tag: "RoomStatus", roomName }));
+    socket.onmessage = (message) => {
+      const event = decodeServerEvent(String(message.data));
+      if (event?._tag === "RoomStatus" && event.roomName === roomName) {
+        finish({ state: event.state, seated: event.seated });
+      }
+    };
+    socket.onerror = () => finish(null);
+    socket.onclose = () => finish(null);
+  });
 }
 
 // App-level liveness ping so hosting proxies (fly.io, Netlify previews) don't
@@ -886,7 +925,10 @@ export class GameSession {
           // a failed entry (vanished or full table — e.g. a stale invite
           // link) must hand back a working start screen, not a bare felt
           if (!this.inRoom && (match === "no-such-room" || match === "room-full")) {
+            const refused = this.joinedRoomName;
+            this.joinedRoomName = null;
             dispatch({ _tag: "PhaseChanged", phase: "idle" });
+            if (refused !== null) this.callbacks.joinRefused?.(refused);
             return true;
           }
           return false;

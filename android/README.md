@@ -31,7 +31,11 @@ build/native/synth_table --demo
 ```
 
 The native table takes the commands listed in `native/src/table.h`. Rerun `app/scripts/bake-atlas.mjs`
-when the card art changes. The copied Java in `org/libsdl/app` must match the SDL version Apsis pins.
+when the card art changes. The atlas's card back gets a printed frame the web's back doesn't have (an ink
+line, a red one and a suit in each corner), because the table draws backs small and flat. Each back is drawn
+over a darker copy a little larger and nearer the player, so a pile shows its edges. The dealer's deck is
+`DECK_SCALE` × a played card; where it would crowd a seat on a narrow phone, `choose_inward` shrinks it a
+little (`deck_fit`) and `test_shuffle` checks that it stays clear at every size. The copied Java in `org/libsdl/app` must match the SDL version Apsis pins.
 
 ## Testing
 
@@ -151,6 +155,11 @@ Invite links open the app because `app/public/.well-known/assetlinks.json`, serv
 `https://respawnfi.com/.well-known/assetlinks.json`, lists Play's app-signing certificate (Play Console →
 App integrity → App signing). Builds signed another way, such as debug builds, aren't covered, so their
 links open in the browser unless the app is allowed under Settings → Apps → 28 → Open by default.
+
+An invite link first asks the server about its table (`GameController.offerJoin`, through `checkTable` in
+`GameSession.kt`): the join button waits on "Finding …", then the start screen shows either the button with
+"N seats free" or, in its place, why the table can't be joined. A server too old to answer leaves the join
+offered after 4 s, as before. Deploy the server's `room-status` first.
 
 The release app talks to `wss://twenty-eight-game.fly.dev/test`, so deploy the server's `client-hello`
 before anyone installs a build. An older server answers `invalid-request`, which the app ignores.

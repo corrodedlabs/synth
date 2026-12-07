@@ -42,10 +42,41 @@ const dataUrl = await page.evaluate(async () => {
     ctx.drawImage(image, x, y, CELL_W, CELL_H);
     ctx.drawImage(image, x + GUTTER, y + GUTTER, CELL_W - GUTTER * 2, CELL_H - GUTTER * 2);
   };
+  // The table draws the back small and flat, so it gets a printed frame on top of the web's ring: an ink
+  // line, a red one inside it, and a suit in each corner. Without it a pile reads as a sheet of paper.
+  const frameBack = (cell) => {
+    const x = (cell % 6) * CELL_W + GUTTER;
+    const y = Math.floor(cell / 6) * CELL_H + GUTTER;
+    const w = CELL_W - GUTTER * 2;
+    const h = CELL_H - GUTTER * 2;
+    const line = (inset, width, colour, radius) => {
+      ctx.beginPath();
+      ctx.roundRect(x + inset, y + inset, w - inset * 2, h - inset * 2, radius);
+      ctx.lineWidth = width;
+      ctx.strokeStyle = colour;
+      ctx.stroke();
+    };
+    line(11, 3, "rgba(28, 24, 20, 0.82)", 12);
+    line(18, 1.6, "rgba(139, 38, 28, 0.85)", 8);
+    ctx.font = "22px serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const corners = [
+      ["♠", 34, 36, "#1c1814"],
+      ["♥", w - 34, 36, "#8b261c"],
+      ["♦", 34, h - 36, "#8b261c"],
+      ["♣", w - 34, h - 36, "#1c1814"],
+    ];
+    for (const [glyph, cx, cy, colour] of corners) {
+      ctx.fillStyle = colour;
+      ctx.fillText(glyph, x + cx, y + cy);
+    }
+  };
   SUITS.forEach((suit, s) =>
     RANKS.forEach((rank, r) => draw(textures.getCardTexture(suit, rank).image, s * 8 + r))
   );
   draw(textures.getBackTexture().image, 32);
+  frameBack(32);
   return canvas.toDataURL("image/png");
 });
 

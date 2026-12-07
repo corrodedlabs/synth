@@ -87,8 +87,8 @@ export function gamePacing(speed: GameSpeed = "standard", reducedMotion = false)
     dealCompleteMs: dealCardStaggerMs * 3 + round(430 * scale),
     // Gather, two overhand shuffles and a cut, then four packets of four:
     // about two seconds in all at standard speed.
-    shuffleMs: round(1_450 * scale),
-    dealRoundMs: round(650 * scale),
+    shuffleMs: round(3_600 * scale),
+    dealRoundMs: round(1_000 * scale),
     // All four cards remain readable before the winner is announced.
     trickReadMs: round(1_200 * scale),
     // Winner reveal plus collection must finish before the next lead.

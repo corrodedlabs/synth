@@ -54,9 +54,11 @@ suites, headless — on each push.
      then a mid-hand socket drop (backgrounded phone) shows the reconnecting
      holding screen — never the start screen's create/join — and auto-rejoins
      before the hand plays out; leaving clears the stored match.
-   - `test-lobby-controls.mjs` — standings panel, invite links (incl. a
-     stale invite recovering to the start screen), kick bot/human, leave,
-     close table, disconnect cleanup.
+   - `test-lobby-controls.mjs` — standings panel, invite links (the seats
+     left under the join button; a closed or unknown table's link saying why
+     with no join offered; an invite that goes stale while open recovering to
+     the start screen with the reason), kick bot/human, leave, close table,
+     disconnect cleanup.
    - `test-multi-tables.mjs` — two concurrent tables; the guest joins table B
      by its invite link (there is no room browser any more).
    - `test-play-online.mjs` — two pages search together and become partners

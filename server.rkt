@@ -230,6 +230,8 @@
            room-update-members!
            close-room!
            rooms-with-member
+           remember-ended-room!
+           ended-room
            (struct-out game-room))
   
   ;; game room is always public
@@ -251,6 +253,25 @@
   ;; hash from host email to game-room struct
   (define *game-rooms* (make-hash))
 
+  ;; Tables that are gone, by name, so an old invite link can say why:
+  ;; 'closed (the host shut it before a match) or 'finished (its match is
+  ;; over). Kept a day; a new table under the same name forgets it.
+  (define *ended-rooms* (make-hash))
+  (define +ended-room-days+ 1)
+
+  (define (ended-room-fresh? entry)
+    (< (- (current-seconds) (cdr entry)) (* +ended-room-days+ 24 60 60)))
+
+  (define (remember-ended-room! name why)
+    (for ([(old entry) (in-hash (hash-copy *ended-rooms*))])
+      (unless (ended-room-fresh? entry) (hash-remove! *ended-rooms* old)))
+    (hash-set! *ended-rooms* name (cons why (current-seconds))))
+
+  ;; 'closed, 'finished, or #f when the server knows nothing of the name
+  (define (ended-room name)
+    (let ((entry (hash-ref *ended-rooms* name #f)))
+      (and entry (ended-room-fresh? entry) (car entry))))
+
   ;; the protocol is unauthenticated, so the host's chosen target is
   ;; clamped to something sane rather than trusted
   (define (sane-target requested)
@@ -259,6 +280,7 @@
         6))
 
   (define (add-game-room host-email room-name requested-target)
+    (hash-remove! *ended-rooms* room-name)
     (let ((host-user (get-user-by-email host-email)))
       (hash-set! *game-rooms*
                  host-email
@@ -406,6 +428,7 @@
            send-datum-to-all
            request-leave!
            user-in-running-game?
+           match-running?
            rejoin-snapshot
            broadcast-emote
            broadcast-room-list!
@@ -430,6 +453,8 @@
   (define *online-games* (make-hash))
 
   (define (online-game? name) (hash-ref *online-games* name #f))
+
+  (define (match-running? name) (and (hash-ref *running-games* name #f) #t))
 
   ;; online matches are always Quick
   (define +online-target+ 2)
@@ -889,6 +914,8 @@
   ;; views, the resume row on disk, the bots, and any seat whose owner is
   ;; no longer connected
   (define (end-match! name members)
+    ;; a friends' table's invite link now says its match is over
+    (unless (online-game? name) (remember-ended-room! name 'finished))
     (hash-remove! *running-games* name)
     (hash-remove! *online-games* name)
     (hash-remove! *match-states* name)
@@ -1180,6 +1207,7 @@
   (match room
     ((game-room host name members _)
      (close-room! room)
+     (remember-ended-room! name 'closed)
      (for-each (λ (member)
                  (cond
                    ((bot-user? member) (release-user member))
@@ -1288,6 +1316,20 @@
                                                  ,(room-seat-emails room-name members)))
                'room-joined)))))))
     (_ '(error invalid-message))))
+
+
+;; What an invite link's table is up to, asked before offering to join it:
+;; (room-status <name> <state> <seated> <target>), state one of open, full,
+;; playing, finished, closed or gone (no table of that name is known).
+(define (room-status name)
+  (let ((room (find-room-by-name name)))
+    (cond
+      (room
+       (let ((seated (length (game-room-members room))))
+         `(room-status ,name ,(if (>= seated 4) 'full 'open) ,seated ,(game-room-target room))))
+      ((match-running? name) `(room-status ,name playing 4 0))
+      ((ended-room name) => (λ (why) `(room-status ,name ,why 0 0)))
+      (else `(room-status ,name gone 0 0)))))
 
 (define (add-bot-to-room room-name (seat #f))
   (let ((members (add-bot-to-game-room room-name seat)))
@@ -1676,6 +1718,11 @@
       ;; tagged so clients can tell the reply apart from other lists
       ((get-active-rooms) `(active-rooms ,(get-active-rooms)))
       ((get-room-details) (get-room-details (cadr message)))
+      ;; needs no user: an invite link asks before its join button shows
+      ((room-status)
+       (if (and (pair? (cdr message)) (or (string? (cadr message)) (symbol? (cadr message))))
+           (room-status (cadr message))
+           '(error invalid-message)))
       ((add-bot-to-room)
        ;; an optional seat: the table seat the host tapped
        (let ((result (add-bot-to-room (cadr message)

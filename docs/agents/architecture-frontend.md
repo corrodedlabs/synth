@@ -33,6 +33,25 @@ Server events drive a pure reducer; rendering reacts to dispatched actions
   used by the Playwright suites
 - URL params: `?port=`/`?server=` (game server), `?join=<table>` (invite
   link), `?mock=1`, `?debug`
+- Invite links: `GameState.prepareJoinLink` asks the server `(room-status …)`
+  through `checkTable` (`GameSession.ts`) on a socket of its own. The join
+  button says "Finding …" meanwhile; an open table gets its button and
+  "N seats free" (`#join-note`); a full, playing, finished, closed or unknown
+  one gets only the reason (`unavailableNote` in `HudModel.ts`) above the usual
+  actions. No answer in 4 s offers the join as before. A join refused anyway
+  (`joinRefused`) asks again and says why. Android says the same words.
+- Link previews: `app/netlify/edge-functions/invite-preview.ts` gives `?join=`
+  pages their own title and `og-invite.jpg`; see `docs/deployment.md`
+- `app/src/game/DealerDeck.ts` — the dealer's face-down deck between hands:
+  the last hand's two piles gather, two overhand shuffles there and back, a
+  cut, then packets of four go round. It sits in the open middle of the
+  table, leaning towards the dealer, and steps back only as far as it must
+  to keep off names, the score and any message showing (`chooseInward`).
+  Timing is `shuffleMs`/`dealRoundMs` in `GamePacing.ts`; the native table
+  (`native/src/table.c`, `cmd_shuffle`) mirrors it
+- The bid panel shows who holds the bid, what the bid is worth (made/failed)
+  and the numbers; a mouse click bids at once, a touch picks a higher bid
+  first and asks for a second tap ("tap N again to bid")
 - Touch plays are two-step (first tap arms/raises the card, second commits);
   mouse clicks and drags play directly. Unplayable cards dim while the
   server waits on the player.

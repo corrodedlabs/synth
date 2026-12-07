@@ -18,10 +18,10 @@ describe("gamePacing", () => {
       const pacing = gamePacing(speed);
       const total = pacing.shuffleMs + pacing.dealRoundMs;
       expect(total).toBeGreaterThanOrEqual(1_400);
-      expect(total).toBeLessThanOrEqual(2_800);
+      expect(total).toBeLessThanOrEqual(6_000);
     }
     const standard = gamePacing("standard");
-    expect(standard.shuffleMs + standard.dealRoundMs).toBeLessThanOrEqual(2_500);
+    expect(standard.shuffleMs + standard.dealRoundMs).toBeLessThanOrEqual(4_800);
   });
 
   it("speeds up quick mode without removing the winner moment", () => {

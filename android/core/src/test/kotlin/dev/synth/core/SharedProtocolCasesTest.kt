@@ -65,6 +65,13 @@ class SharedProtocolCasesTest {
         ServerEvent.RoomJoined -> tagged("RoomJoined")
         ServerEvent.RoomLeft -> tagged("RoomLeft")
         ServerEvent.RoomClosed -> tagged("RoomClosed")
+        is ServerEvent.RoomStatus -> tagged(
+            "RoomStatus",
+            "roomName" to str(event.roomName),
+            "state" to str(event.state.wire),
+            "seated" to num(event.seated),
+            "target" to num(event.target),
+        )
         ServerEvent.RemovedFromRoom -> tagged("RemovedFromRoom")
         is ServerEvent.ActiveRooms -> tagged(
             "ActiveRooms",

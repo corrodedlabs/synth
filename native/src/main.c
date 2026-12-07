@@ -228,6 +228,17 @@ static void draw_card(App *app, int card, const TablePose *pose, bool dimmed)
     simple_draw(&app->simple, &app->simple.quad, &clip, app->atlas_slot, &material);
 }
 
+/* A card back's edge, in the paper's own colour darkened, under the card itself. */
+static void draw_back_edge(App *app, const TablePose *pose)
+{
+    Table *t = &app->table;
+    mat4 clip = table_card_matrix(t, pose, CARD_W, CARD_H);
+    SimpleMaterial material = {.corner = 0.08f, .aspect = CARD_W / CARD_H};
+    table_atlas_uv(TABLE_BACK, material.uv);
+    material.tint = (SimpleColour){0.52f, 0.48f, 0.43f, 1};
+    simple_draw(&app->simple, &app->simple.quad, &clip, app->atlas_slot, &material);
+}
+
 static void draw_names(App *app)
 {
     Table *t = &app->table;
@@ -277,8 +288,16 @@ static void draw_dealer_deck(App *app)
         if (!covered)
             draw_shadow(app, &poses[i], NULL, false);
     }
-    for (int i = 0; i < n; i++)
+    /* Each card shows its edge: a darker rim just round it, deeper on the side towards us, so a pile reads
+     * as a stack of cards and not one sheet. Drawn with the card, so the card above covers all but the rim. */
+    for (int i = 0; i < n; i++) {
+        TablePose edge = poses[i];
+        edge.scale *= 1.035f;
+        edge.position.z += 0.012f * poses[i].scale;
+        edge.position.y -= 0.001f;
+        draw_back_edge(app, &edge);
         draw_card(app, TABLE_BACK, &poses[i], false);
+    }
 }
 
 static void draw_table(App *app)
@@ -324,7 +343,7 @@ static const struct {
     const char *command;
 } DEMO[] = {
     {0.2, "seats You|Asha|Ravi|Meera"},
-    {0.3, "shuffle 0 1450 650"},
+    {0.3, "shuffle 0 3600 1000"},
     {2.4, "deal hearts-J spades-9 clubs-A diamonds-10"},
     {2.41, "sound deal"},
     {3.2, "dealround 0 650"},

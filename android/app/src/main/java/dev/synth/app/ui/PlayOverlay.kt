@@ -758,7 +758,7 @@ private val SealEdgeInk = Color(0xFF241C18)
 private val SealEdgeRed = Color(0xFF7C2C21)
 private val InkSoft = Color(0xFF6F625B)
 
-private fun stakes(bid: Int) = if (bid >= BOLD_BID) "made +2 · failed −4" else "made +1 · failed −2"
+private fun stakes(bid: Int) = if (bid >= BOLD_BID) "made +2 · failed −2" else "made +1 · failed −1"
 
 /** How bold a bid is: 0 up to 19, rising to 1 at 28. */
 private fun heat(bid: Int) = ((bid - (BOLD_BID - 1)).coerceAtLeast(0)).toFloat() / (MAX_BID - (BOLD_BID - 1))
@@ -768,9 +768,9 @@ private fun tone(bid: Int) = lerp(Ink, Red, heat(bid))
 /**
  * The bid is a decision, not a form. The scale runs from the safe end to the bold one: the low bids are quiet ink,
  * and every step past 19 carries more of the seal's red, with a brush mark where the stakes double. What's picked
- * sits in a seal of its own, in ink while it's safe and red once it's bold, beside what it would win or lose.
- * The lowest bid starts picked. A touch on another bid picks it; a second touch on it, or one on the seal, bids it,
- * so a slip of the thumb can't bid 28 and the lowest bid is still one touch.
+ * is filled in, in ink while it's safe and red once it's bold, under what it would win or lose.
+ * The lowest bid starts picked. A touch on another bid picks it and a second touch on it bids it, so a slip of
+ * the thumb can't bid 28 and the lowest bid is still one touch.
  */
 @Composable
 private fun BidPanel(
@@ -786,6 +786,8 @@ private fun BidPanel(
 ) {
     val values = (minBid..MAX_BID).toList()
     var chosen by remember(minBid) { mutableStateOf(minBid) }
+    // a touch moved the pick: the stakes line says a second touch bids it
+    var picked by remember(minBid) { mutableStateOf(false) }
     var answered by remember(minBid) { mutableStateOf(false) }
     val bid = { value: Int -> if (!answered) { answered = true; onBid(value) } }
     val pass = { if (!answered) { answered = true; onPass() } }
@@ -801,7 +803,7 @@ private fun BidPanel(
     @Composable
     fun RowScope.tile(value: Int) {
         BidTile(value, value == chosen, doubles = value == BOLD_BID && minBid < BOLD_BID, rowHeight) {
-            if (value == chosen) bid(value) else chosen = value
+            if (value == chosen) bid(value) else { chosen = value; picked = true }
         }
     }
 
@@ -810,13 +812,14 @@ private fun BidPanel(
         Column(modifier, horizontalAlignment = if (align == TextAlign.Start) Alignment.Start else Alignment.CenterHorizontally) {
             Txt(label, size = if (short) 15 else 16, align = align, maxLines = 1, spacing = 0.2f)
             Txt(stakes(chosen), size = 13, color = if (chosen >= BOLD_BID) Red else InkSoft, align = align, maxLines = 1, spacing = 0.2f)
+            if (picked) Txt("tap $chosen again to bid", size = 12, color = Red, align = align, maxLines = 1, spacing = 0.2f)
         }
     }
 
     Panel(modifier.width(panelWidth).testTag("bid-panel"), padding = padding, entering = true) {
         if (landscape) {
-            // A phone on its side has little height over the hand: the seal and what's at stake stand beside the
-            // scale, and Pass ends its last row.
+            // A phone on its side has little height over the hand: what's at stake stands beside the scale, and
+            // Pass ends its last row.
             val side = 112.dp
             val columns = minOf(
                 values.size + if (opening) 0 else 2,
@@ -825,8 +828,6 @@ private fun BidPanel(
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.width(side), horizontalAlignment = Alignment.CenterHorizontally) {
                     Context(Modifier.fillMaxWidth(), TextAlign.Center)
-                    Spacer(Modifier.size(3.dp))
-                    BidSeal(chosen, height = rowHeight) { bid(chosen) }
                 }
                 Spacer(Modifier.width(8.dp))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(BID_GAP)) {
@@ -850,13 +851,10 @@ private fun BidPanel(
             }
             return@Panel
         }
-        // Upright: who holds the bid and what's at stake, the seal, and Pass, over two rows of the scale.
+        // Upright: who holds the bid and what's at stake, and Pass, over two rows of the scale.
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Context(Modifier.weight(1f), TextAlign.Start)
-            BidSeal(chosen, height = if (short) 40.dp else 46.dp) { bid(chosen) }
-            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-                if (!opening) PassButton(pass, Modifier.widthIn(min = 68.dp))
-            }
+            if (!opening) PassButton(pass, Modifier.widthIn(min = 68.dp))
         }
         Spacer(Modifier.size(if (short) 4.dp else 7.dp))
         values.chunked(7).forEach { row ->
@@ -907,40 +905,6 @@ private fun RowScope.BidTile(value: Int, chosen: Boolean, doubles: Boolean, heig
                     .size(width = 18.dp, height = 1.5.dp + 3.5.dp * heat)
                     .background(text.copy(alpha = 0.55f), RoundedCornerShape(2.dp)),
             )
-        }
-    }
-}
-
-/** The picked bid, in a seal that presses into the paper like the start screen's buttons. Pressing it bids. */
-@Composable
-private fun BidSeal(value: Int, height: Dp, onClick: () -> Unit) {
-    val bold = value >= BOLD_BID
-    val fill = if (bold) Red else Ink
-    val edge = if (bold) SealEdgeRed else SealEdgeInk
-    val source = remember { MutableInteractionSource() }
-    val pressed by source.collectIsPressedAsState()
-    Box(
-        Modifier
-            .defaultMinSize(minWidth = 92.dp, minHeight = maxOf(height, 40.dp))
-            .graphicsLayer {
-                rotationZ = -2f
-                translationY = if (pressed) 3.dp.toPx() else 0f
-            }
-            .drawBehind {
-                val outline = sealOutline(size, 2828, 8.dp.toPx(), 2.dp.toPx())
-                if (!pressed) translate(top = 4.dp.toPx()) { drawPath(outline, edge) }
-                drawPath(outline, fill)
-            }
-            .clickable(source, indication = null, role = Role.Button, onClick = onClick)
-            .semantics(mergeDescendants = true) { contentDescription = "Bid $value" }
-            .testTag("bid-seal")
-            .padding(horizontal = 14.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Txt("Bid", size = 16, color = PaperLight.copy(alpha = 0.85f), italic = true, spacing = 0f)
-            Spacer(Modifier.width(6.dp))
-            Txt("$value", size = if (height < 44.dp) 26 else 30, weight = FontWeight.W600, color = PaperLight, spacing = 0f, maxLines = 1)
         }
     }
 }
