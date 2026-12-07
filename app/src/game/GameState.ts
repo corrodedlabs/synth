@@ -28,6 +28,7 @@ import {
   isLegalPlay,
 } from "./GameModel";
 import { forgetActiveMatch, GameSession, storedActiveMatch } from "./GameSession";
+import type { SessionIntent } from "./GameSession";
 import { Hand } from "./Hand";
 import { mockGameProgram } from "./MockGameProgram";
 import { GamePacing } from "./GamePacing";
@@ -35,9 +36,6 @@ import type { GamePacingProfile } from "./GamePacing";
 import { PlayArea } from "./PlayArea";
 import { objectScreenBounds, responsiveTableLayout, screenPointOnPlane } from "./TableLayout";
 import type { ResponsiveTableLayout } from "./TableLayout";
-
-// How long Play with bots may take to reach a deal before it says something's wrong.
-const PLAY_NOW_LIMIT_MS = 15_000;
 
 export class GameState {
   private sceneManager: SceneManager;
@@ -79,8 +77,6 @@ export class GameState {
   private trumpPlaced = false;
   // How the deciding hand went, for the match-over panel.
   private finalHandLine = "";
-  // Play with bots, in progress: the number of members we last added a bot for.
-  private playNow: { botAskedAt: number; started: boolean; watchdog: number } | null = null;
   private hudValues = { score: 0, theirScore: 0, tricks: 0, theirTricks: 0, matchUs: 0, matchThem: 0 };
   private scoreTween: TWEEN.Tween<typeof this.hudValues> | null = null;
 
@@ -116,14 +112,13 @@ export class GameState {
 
     this.ui = new UiOverlay({
       onCreate: (name, target) => this.createTable(name, target),
-      onPlayBots: (name, target) => this.startPlayNow(name, target),
-      onBrowse: (name) => this.browseTables(name),
-      onJoin: (roomName) => this.session?.join(roomName),
+      onPlayOnline: (name) => this.playOnline(name),
+      onCancelSearch: () => this.session?.cancelSearch(),
+      onPlayBotsNow: () => this.session?.playBotsNow(),
       onJoinLink: (name, roomName) => this.joinTable(name, roomName),
       onEmote: (emote) => this.session?.sendEmote(emote),
       fanTop: () => this.hand.fanScreenTop(this.sceneManager.domElement),
       onStandings: (name) => this.showStandings(name),
-      onRefreshRooms: () => this.session?.refreshRooms(),
       onAddBot: (seat) => this.session?.addBot(seat),
       onStartGame: () => this.session?.startGame(),
       onLeave: () => this.session?.leaveRoom(),
@@ -362,46 +357,11 @@ export class GameState {
     this.startSession(playerName, "create-room", undefined, undefined, target);
   }
 
-  // Play with bots is ordinary lobby traffic run in sequence: create a table, ask for
-  // a bot each time the members change, start when it's full. Every step already
-  // has its answer from the server, so a failure stops short with a message and
-  // leaves the player somewhere they can carry on from.
-  private startPlayNow(playerName: string, target: number) {
-    if (this.playNow) return;
-    this.ui.setPlayBotsBusy(true);
-    this.ui.status("Setting the table…");
-    const watchdog = window.setTimeout(() => {
-      this.stopPlayNow();
-      this.ui.setPlayBotsBusy(false);
-      if (this.model.phase !== "bidding") {
-        this.ui.status("That took too long. Check your connection and try again.");
-      }
-    }, PLAY_NOW_LIMIT_MS);
-    this.playNow = { botAskedAt: 0, started: false, watchdog };
-    this.createTable(playerName, target);
-  }
-
-  private stopPlayNow() {
-    if (!this.playNow) return;
-    window.clearTimeout(this.playNow.watchdog);
-    this.playNow = null;
-  }
-
-  private advancePlayNow() {
-    if (!this.playNow || this.model.phase !== "lobby") return;
-    const seated = this.model.members.length;
-    if (seated >= 4) {
-      // The server sends the seats again as the match starts, before the first deal ends this.
-      if (!this.playNow.started) this.session?.startGame();
-      this.playNow.started = true;
-    } else if (this.playNow.botAskedAt !== seated) {
-      this.playNow.botAskedAt = seated;
-      this.session?.addBot();
-    }
-  }
-
-  public browseTables(playerName: string) {
-    this.startSession(playerName, "browse-rooms");
+  // Play online: the server looks for people searching right now, and fills
+  // the seats it can't with bots. Everything after the search is a match like
+  // any other.
+  public playOnline(playerName: string) {
+    this.startSession(playerName, "find-match");
   }
 
   // Page load found an interrupted match in localStorage: reconnect under
@@ -423,28 +383,29 @@ export class GameState {
 
   private startSession(
     playerName: string,
-    intent: "create-room" | "browse-rooms" | "rejoin" | "join" | "standings",
+    intent: SessionIntent,
     joinRoom?: string,
     rejoinEmail?: string,
     tableTarget?: number
   ) {
     // The name was fixed when this connection was made: one edited since then
-    // (after browsing, or after leaving a table) needs a connection of its own.
+    // (after the standings, or after leaving a table) needs a connection of its own.
     if (
       this.session?.canRename() &&
-      (intent === "create-room" || intent === "join") &&
+      (intent === "create-room" || intent === "join" || intent === "find-match") &&
       (playerName.trim() || "Player") !== this.session.displayName
     ) {
       this.session.destroy();
       this.session = null;
     }
     if (this.session) {
-      // already connected (e.g. browsing) — just issue the new intent
+      // already connected (e.g. after the standings) — just issue the new intent
       if (intent === "create-room") {
         if (tableTarget !== undefined) this.session.tableTarget = tableTarget;
         this.session.createRoom();
       } else if (intent === "join" && joinRoom) this.session.join(joinRoom);
-      else this.session.refreshRooms();
+      else if (intent === "find-match") this.session.findMatch();
+      else if (intent === "standings") this.session.requestLeaderboard();
       return;
     }
     this.mockMode = false;
@@ -454,10 +415,6 @@ export class GameState {
         getModel: () => this.model,
         getPacing: () => this.pacing.profile(),
         status: (text) => this.ui.status(text),
-        rooms: (rooms) => {
-          this.ui.clearStatus("Connecting…");
-          this.ui.showRooms(rooms);
-        },
         emote: (seat, emote) => this.showEmote(seat, emote),
         leaderboard: (rows) => {
           this.ui.clearStatus("Connecting…");
@@ -689,7 +646,7 @@ export class GameState {
 
   // Walk away from a running match: tell the server (an explicit leave
   // aborts for everyone at once — no reconnect grace), close our socket,
-  // and reset to the start screen. The next create/browse builds a fresh
+  // and reset to the start screen. The next create or search builds a fresh
   // session.
   public leaveMatch() {
     if (!this.session) return;
@@ -742,6 +699,7 @@ export class GameState {
     this.ui.setLeaveMatchVisible(false);
     this.renderScore();
     this.ui.hideLobby();
+    this.ui.hideSearch();
     this.positionSeatLabels(); // hides them (seatNames reset)
   }
 
@@ -909,10 +867,8 @@ export class GameState {
             this.session.destroy();
             this.session = null;
           }
-          this.stopPlayNow();
           const reconnecting = storedActiveMatch() !== null;
           this.clearTableScene(!reconnecting);
-          this.ui.resetRoomBrowser();
           if (reconnecting) {
             // our match is still live somewhere — hold the player on a
             // screen with no create/join actions (a second table under the
@@ -925,23 +881,36 @@ export class GameState {
         }
         break;
 
+      case "SearchStarted":
+      case "SearchUpdated":
+        if (this.model.search) {
+          this.ui.showSearch(this.model.search, this.session?.displayName ?? "", this.session?.email ?? "");
+        }
+        break;
+
+      case "SearchEnded":
+        if (this.model.phase === "idle") {
+          this.ui.hideSearch();
+          this.ui.showStartScreen();
+        }
+        break;
+
       case "RoomEntered":
-        this.ui.updateLobby(this.model, this.session?.email ?? "");
-        this.advancePlayNow();
+        // Play online seated us: no lobby, the deal is on its way
+        if (this.model.online) this.ui.searchFound();
+        else this.ui.updateLobby(this.model, this.session?.email ?? "");
         break;
 
       case "MembersChanged":
         // mid-match this is a seat replacement, not a lobby change
-        if (this.model.phase === "lobby") {
+        if (this.model.phase === "lobby" && !this.model.online) {
           this.ui.updateLobby(this.model, this.session?.email ?? "");
-          this.advancePlayNow();
         }
         break;
 
       case "RoomLeft":
         // tear down any in-progress game (aborted games land here mid-hand
         // or while the between-hands result panel is up)
-        this.stopPlayNow();
         this.clearTableScene();
         this.ui.showStartScreen();
         break;
@@ -951,8 +920,8 @@ export class GameState {
         break;
 
       case "HandDealt":
-        this.stopPlayNow();
         this.ui.hideLobby();
+        this.ui.hideSearch();
         this.ui.setInMatch(true);
         this.ui.clearStatus("Dealing…", "Starting…");
         // a live table always offers a way out (not in ?mock=1 — no server)
@@ -1237,7 +1206,6 @@ export class GameState {
         // any pending request/result is re-dispatched right after and
         // brings its own panel back up
         this.feel.cancelAll();
-        this.stopPlayNow();
         this.ui.setInMatch(true);
         this.hand.setLifted([], true);
         this.hand.cancelPendingDeals();
@@ -1251,6 +1219,7 @@ export class GameState {
         this.setActiveSeat(null);
         this.ui.hideTrickOutcome();
         this.ui.hideLobby();
+        this.ui.hideSearch();
         this.ui.hideReconnecting();
         this.ui.hideBidPanel();
         this.ui.hideTrumpPanel();

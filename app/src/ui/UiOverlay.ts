@@ -1,10 +1,10 @@
 import { GameModel, PlayerIndex, Suit } from "../game/GameModel";
+import type { SearchState } from "../game/GameModel";
 import type { ArrangementMode, ArrangementPreset } from "../game/CardArrangement";
 import type { GamePacingProfile } from "../game/GamePacing";
-import { RoomInfo } from "../net/protocol";
-import { lobbySeats, scoreText, signedText } from "./HudModel";
+import { lobbySeats, scoreText, searchSeats, secondsShown, signedText } from "./HudModel";
 import type { HandResultCopy } from "./HudModel";
-import { playerProfile } from "./PlayerProfile";
+import { memberDisplayName, playerProfile } from "./PlayerProfile";
 import type { PlayerProfile } from "./PlayerProfile";
 import { suitGlyph } from "./ScoreHud";
 
@@ -12,16 +12,15 @@ export { memberDisplayName } from "./PlayerProfile";
 
 export interface UiCallbacks {
   readonly onCreate: (playerName: string, target: number) => void;
-  // the big button: a table of the chosen length, three bots, and straight in
-  readonly onPlayBots: (playerName: string, target: number) => void;
-  readonly onBrowse: (playerName: string) => void;
-  readonly onJoin: (roomName: string) => void;
+  // the big button: the server finds people searching now, bots fill the rest
+  readonly onPlayOnline: (playerName: string) => void;
+  readonly onCancelSearch: () => void;
+  readonly onPlayBotsNow: () => void;
   readonly onJoinLink: (playerName: string, roomName: string) => void;
   readonly onEmote: (emote: string) => void;
   // Where the top of the player's fan is on screen, or null with no cards in hand.
   readonly fanTop: () => number | null;
   readonly onStandings: (playerName: string) => void;
-  readonly onRefreshRooms: () => void;
   readonly onAddBot: (seat?: number) => void;
   readonly onStartGame: () => void;
   readonly onLeave: () => void;
@@ -116,8 +115,16 @@ export function createPlayerIdentity(
 export class UiOverlay {
   private startScreen = element("start-screen");
   private playerNameInput = element("player-name") as HTMLInputElement;
-  private roomBrowser = element("room-browser");
-  private roomList = element("room-list");
+  private homeChoices = element("home-choices");
+  private friendsSetup = element("friends-setup");
+  private searchPanel = element("search-panel");
+  private searchTitle = element("search-title");
+  private searchFoundLine = element("search-found");
+  private searchSeatList = element("search-seats");
+  private searchSeconds = element("search-seconds");
+  private searchNote = element("search-note");
+  private searchBotsNow = element("search-bots-now") as HTMLButtonElement;
+  private searchCancel = element("search-cancel") as HTMLButtonElement;
   private lobbyPanel = element("lobby-panel");
   private lobbyTitle = element("lobby-title");
   private lobbySubtitle = element("lobby-subtitle");
@@ -167,7 +174,6 @@ export class UiOverlay {
   private menuButton = element("menu-button") as HTMLButtonElement;
   private menuPanel = element("menu-panel");
   private motionButton = element("motion-button") as HTMLButtonElement;
-  private playBotsButton = element("play-bots") as HTMLButtonElement;
   private homeAvatar = element("home-avatar");
   private homeFan = element("home-fan");
   private resultSeal = element("result-seal");
@@ -176,8 +182,10 @@ export class UiOverlay {
   private bidChips = element("bid-chips");
   private lobbyControls = element("lobby-controls");
   private scoreDisplay = element("score-display");
-  private bringRoomsIntoView = false;
   private selectedTarget = storedMode();
+  // The search's countdown: what the server last said, and when it said it.
+  private searchClock: { secondsLeft: number; at: number } | null = null;
+  private searchTimer: number | null = null;
   private seatedMembers: ReadonlySet<string> = new Set();
   private statusTimer: number | null = null;
   private tableMomentTimer: number | null = null;
@@ -201,13 +209,24 @@ export class UiOverlay {
       })
     );
 
-    // Play with friends opens a table to invite them to, of the length picked on the cards above it.
+    // Play online: the search screen comes up at once, and the server fills it in.
+    element("play-online").addEventListener("click", () => {
+      this.hide(this.startScreen);
+      callbacks.onPlayOnline(this.playerNameInput.value);
+    });
+    this.searchBotsNow.addEventListener("click", () => {
+      // one press is enough: the match starting is the answer
+      this.searchBotsNow.disabled = true;
+      this.searchBotsNow.textContent = "Starting…";
+      callbacks.onPlayBotsNow();
+    });
+    this.searchCancel.addEventListener("click", () => callbacks.onCancelSearch());
+    // Play with friends first asks how long the match runs, then opens a table to invite them to.
+    element("friends-button").addEventListener("click", () => this.showFriendsSetup(true));
+    element("friends-back").addEventListener("click", () => this.showFriendsSetup(false));
     element("create-button").addEventListener("click", () => {
       this.hide(this.startScreen);
       callbacks.onCreate(this.playerNameInput.value, this.selectedTarget);
-    });
-    this.playBotsButton.addEventListener("click", () => {
-      callbacks.onPlayBots(this.playerNameInput.value, this.selectedTarget);
     });
     for (const card of document.querySelectorAll<HTMLButtonElement>(".mode-card")) {
       card.addEventListener("click", () => {
@@ -216,13 +235,6 @@ export class UiOverlay {
     }
     this.selectMode(this.selectedTarget);
     this.playerNameInput.addEventListener("input", () => this.refreshHomeAvatar());
-    element("browse-button").addEventListener("click", () => {
-      this.show(this.roomBrowser);
-      this.roomList.innerHTML = `<div id="room-empty">looking for tables…</div>`;
-      this.bringRoomsIntoView = true;
-      callbacks.onBrowse(this.playerNameInput.value);
-    });
-    element("refresh-rooms").addEventListener("click", () => callbacks.onRefreshRooms());
     this.addBotButton.addEventListener("click", () => this.seatBot(this.addBotButton));
     this.startGameButton.addEventListener("click", () => callbacks.onStartGame());
     this.leaveTableButton.addEventListener("click", () => callbacks.onLeave());
@@ -437,10 +449,110 @@ export class UiOverlay {
     );
   }
 
-  // While the bots are being seated the button says so, and can't be pressed twice.
-  setPlayBotsBusy(busy: boolean) {
-    this.playBotsButton.disabled = busy;
-    this.playBotsButton.textContent = busy ? "Setting the table…" : "Play with bots";
+  // The start screen's two ways in, or the friends table's length and its open button.
+  private showFriendsSetup(open: boolean, focus = true) {
+    this.homeChoices.classList.toggle("hidden", open);
+    this.friendsSetup.classList.toggle("hidden", !open);
+    if (focus) element(open ? "create-button" : "friends-button").focus({ preventScroll: true });
+  }
+
+  // The search screen, as the server last described the group. The seconds
+  // count down here between its messages, and nowhere else.
+  showSearch(search: SearchState, selfName: string, selfEmail: string) {
+    this.hide(this.startScreen);
+    this.hide(this.lobbyPanel);
+    const selfNames = [selfName.trim() || "You", memberDisplayName(selfEmail)];
+    const seats = searchSeats(search.found, search.names, selfNames);
+    const fresh = this.searchPanel.classList.contains("hidden");
+    if (fresh) {
+      this.searchBotsNow.disabled = false;
+      this.searchBotsNow.textContent = "Play with bots now";
+      this.searchCancel.disabled = false;
+      this.searchTitle.textContent = "Finding players";
+      this.searchPanel.classList.remove("found");
+    }
+    const previous = new Set(
+      [...this.searchSeatList.querySelectorAll<HTMLElement>("[data-name]")].map((seat) => seat.dataset.name)
+    );
+    this.searchSeatList.replaceChildren(
+      ...seats.map((seat) => {
+        const item = document.createElement("li");
+        item.className = `seat-view-${seat.view}`;
+        if (seat.name === null) {
+          item.classList.add("empty-seat");
+          const ring = document.createElement("span");
+          ring.className = "empty-ring";
+          item.append(ring, "searching…");
+          return item;
+        }
+        const identity = document.createElement("span");
+        identity.className = "search-identity";
+        const avatar = document.createElement("span");
+        avatar.className = "player-avatar";
+        avatar.setAttribute("aria-hidden", "true");
+        avatar.textContent = seat.name.trim().slice(0, 1).toUpperCase() || "?";
+        const name = document.createElement("span");
+        name.className = "player-display-name";
+        name.textContent = seat.name;
+        identity.append(avatar, name);
+        item.dataset.name = seat.name;
+        // a newcomer sits down; anyone already here stays still on a redraw
+        if (!seat.self && !previous.has(seat.name)) identity.classList.add("just-seated");
+        item.append(identity);
+        if (seat.self) {
+          const label = document.createElement("span");
+          label.className = "seat-label";
+          label.textContent = "you";
+          item.append(label);
+        }
+        return item;
+      })
+    );
+    const humans = Math.max(1, Math.min(4, search.found));
+    this.searchFoundLine.textContent =
+      humans === 1 ? "Looking for players online" : `${humans} of 4 players found`;
+    this.searchClock =
+      search.secondsLeft === null ? null : { secondsLeft: search.secondsLeft, at: performance.now() };
+    this.tickSearch();
+    if (this.searchTimer === null) {
+      this.searchTimer = window.setInterval(() => this.tickSearch(), 250);
+    }
+    this.show(this.searchPanel);
+  }
+
+  private tickSearch() {
+    if (this.searchPanel.classList.contains("found")) return;
+    if (this.searchClock === null) {
+      this.searchSeconds.textContent = "";
+      this.searchNote.textContent = "asking the server…";
+      return;
+    }
+    const left = secondsShown(this.searchClock.secondsLeft, performance.now() - this.searchClock.at);
+    this.searchSeconds.textContent = left > 0 ? String(left) : "";
+    this.searchNote.textContent =
+      left > 0 ? `second${left === 1 ? "" : "s"} until bots fill in` : "bringing in bots…";
+  }
+
+  // The group is made and the server is dealing: nothing left to press.
+  searchFound() {
+    if (this.searchPanel.classList.contains("hidden")) return;
+    this.searchPanel.classList.add("found");
+    this.searchTitle.textContent = "Table ready";
+    this.searchSeconds.textContent = "";
+    this.searchNote.textContent = "dealing…";
+    this.searchBotsNow.disabled = true;
+    this.searchCancel.disabled = true;
+  }
+
+  hideSearch() {
+    if (this.searchTimer !== null) {
+      window.clearInterval(this.searchTimer);
+      this.searchTimer = null;
+    }
+    this.searchClock = null;
+    this.hide(this.searchPanel);
+    this.searchPanel.classList.remove("found");
+    this.searchSeatList.replaceChildren();
   }
 
   // Desktop fallback where no native share sheet exists: clipboard, with the
@@ -499,7 +611,8 @@ export class UiOverlay {
   showStartScreen() {
     this.hide(this.lobbyPanel);
     this.hide(this.reconnectPanel);
-    this.setPlayBotsBusy(false);
+    this.hideSearch();
+    this.showFriendsSetup(false, false);
     this.refreshHomeAvatar();
     this.show(this.startScreen);
   }
@@ -510,48 +623,12 @@ export class UiOverlay {
   showReconnecting() {
     this.hide(this.startScreen);
     this.hide(this.lobbyPanel);
+    this.hideSearch();
     this.show(this.reconnectPanel);
   }
 
   hideReconnecting() {
     this.hide(this.reconnectPanel);
-  }
-
-  showRooms(rooms: readonly RoomInfo[]) {
-    this.fillRoomList(rooms);
-    // Only the first answer scrolls: the list is pushed live, and may be mid-swipe.
-    if (this.bringRoomsIntoView) {
-      this.bringRoomsIntoView = false;
-      this.roomBrowser.scrollIntoView({ block: "nearest" });
-    }
-  }
-
-  private fillRoomList(rooms: readonly RoomInfo[]) {
-    this.roomList.innerHTML = "";
-    const open = rooms.filter((room) => room.members.length < 4);
-    if (open.length === 0) {
-      this.roomList.innerHTML = `<div id="room-empty">no open tables — create one</div>`;
-      return;
-    }
-    for (const room of open) {
-      const row = document.createElement("div");
-      row.className = "room-row";
-      const name = document.createElement("span");
-      name.className = "room-name";
-      name.textContent = room.name;
-      const count = document.createElement("span");
-      count.className = "room-count";
-      count.textContent = `${room.members.length} of 4 · to ${room.target}`;
-      const joinButton = document.createElement("button");
-      joinButton.type = "button";
-      joinButton.textContent = "Join";
-      joinButton.addEventListener("click", () => {
-        this.hide(this.startScreen);
-        this.callbacks.onJoin(room.name);
-      });
-      row.append(name, count, joinButton);
-      this.roomList.append(row);
-    }
   }
 
   updateLobby(model: GameModel, selfEmail: string) {
@@ -1011,13 +1088,6 @@ export class UiOverlay {
       this.resultWait.textContent = "waiting for the host to deal…";
       this.show(this.resultWait);
     }
-  }
-
-  // A dead session can't refresh the list: clear it so the next browse
-  // starts fresh instead of showing stale tables.
-  resetRoomBrowser() {
-    this.hide(this.roomBrowser);
-    this.roomList.innerHTML = "";
   }
 
   // Completed-match standings, best first.

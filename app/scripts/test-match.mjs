@@ -39,7 +39,7 @@ const newPlayer = async (label) => {
   });
   page.on("pageerror", (error) => errors.push(`[${label}] ${error}`));
   await page.goto(URL);
-  await page.waitForSelector("#create-button", { state: "visible", timeout: 15000 });
+  await page.waitForSelector("#play-online", { state: "visible", timeout: 15000 });
   return page;
 };
 
@@ -94,10 +94,20 @@ const playUntil = async (label, page, targetPhase) => {
 const host = await newPlayer("host");
 const guest = await newPlayer("guest");
 
+// Friends come in by the table's invite link: the start screen no longer lists open tables.
+const joinByInvite = async (page, link, name) => {
+  await page.goto(link);
+  await page.waitForSelector("#join-link:not(.hidden)", { timeout: 15000 });
+  await page.fill("#player-name", name);
+  await page.click("#join-link");
+  await page.waitForSelector("#lobby-panel:not(.hidden)", { timeout: 15000 });
+};
+
 check("leave button hidden on the start screen", !(await visible(host, "leave-match")));
 
 // --- lobby: host creates, guest joins, two bots fill the table ---
 await host.fill("#player-name", "Host");
+await host.click("#friends-button");
 await host.click('.mode-card[data-target="6"]');
 await host.click("#create-button");
 await host.waitForSelector("#lobby-panel:not(.hidden)", { timeout: 15000 });
@@ -105,11 +115,7 @@ check("leave button hidden in the lobby", !(await visible(host, "leave-match")))
 const roomName = await host.evaluate(() => window.__game.roomName());
 console.log(`host created "${roomName}"`);
 
-await guest.fill("#player-name", "Guest");
-await guest.click("#browse-button");
-await guest.waitForSelector(".room-row button", { timeout: 15000 });
-await guest.locator(".room-row", { hasText: roomName }).locator("button").click();
-await guest.waitForSelector("#lobby-panel:not(.hidden)", { timeout: 15000 });
+await joinByInvite(guest, await host.evaluate(() => window.__game.inviteLink()), "Guest");
 
 await host.click("#add-bot");
 await host.click("#add-bot");
@@ -259,6 +265,7 @@ await host.waitForFunction(() => window.__game.state().phase === "idle", undefin
 check("the last human lands back on the start screen", await visible(host, "start-screen"));
 
 // --- the leaver's page is still alive: a fresh table without a reload ---
+await guest.click("#friends-button");
 await guest.click('.mode-card[data-target="6"]');
 await guest.click("#create-button");
 await guest.waitForSelector("#lobby-panel:not(.hidden)", { timeout: 15000 });

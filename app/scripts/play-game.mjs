@@ -1,4 +1,5 @@
-// Drives a full game of 28 against the server bots through the browser UI.
+// Drives a full game of 28 against the server bots through the browser UI:
+// Play online, then Play with bots now.
 // Exercises real pointer gestures (drag + click-to-play) for the first two
 // plays, then the debug bridge. Usage: node scripts/play-game.mjs [url]
 // Screenshots land in /tmp/game-shots.
@@ -63,58 +64,47 @@ const getState = () =>
 
 console.log(`navigating to ${URL}`);
 await page.goto(URL);
-await page.waitForSelector("#create-button", { state: "visible", timeout: 15000 });
+await page.waitForSelector("#play-online", { state: "visible", timeout: 15000 });
 await shot("01-start");
 
-// --- lobby flow: create a table, seat 3 bots, then explicitly start ---
+// --- Play online: search, then stop waiting and fill the table with bots ---
 await page.fill("#player-name", "Tester");
-await page.click('.mode-card[data-target="6"]');
-await page.click("#create-button");
-await page.waitForSelector("#lobby-panel:not(.hidden)", { timeout: 15000 });
-await shot("01b-lobby-empty");
-
-const seatCount = () =>
-  page.evaluate(() => window.__game.state().members.length);
-const startDisabled = () =>
-  page.evaluate(() => document.getElementById("start-game").disabled);
-
-if (!(await startDisabled())) throw new Error("start button enabled with 1 player");
-// the explicit-start gate: starting must do nothing before the table is full
-await page.evaluate(() => window.__game.startGame());
-await page.waitForTimeout(500);
-if ((await page.evaluate(() => window.__game.state().phase)) !== "lobby") {
-  throw new Error("game left the lobby before 4 players were seated");
-}
-
-for (let bots = 1; bots <= 3; bots++) {
-  await page.click("#add-bot");
-  await page.waitForFunction(
-    (expected) => window.__game.state().members.length === expected,
-    bots + 1,
-    { timeout: 10000 }
-  );
-  console.log(`bots seated: ${bots}`);
-}
-await shot("01c-lobby-full");
-
-const lobbyBots = await page.locator("#seat-list .bot-player").evaluateAll((players) =>
-  players.map((player) => ({
-    name: player.querySelector(".player-display-name")?.textContent ?? "",
-    avatar: player.querySelector(".player-avatar")?.textContent ?? "",
-  }))
+await page.click("#play-online");
+await page.waitForSelector("#search-panel:not(.hidden)", { timeout: 15000 });
+// the server's first status puts a clock on the table
+await page.waitForFunction(
+  () => document.getElementById("search-seconds").textContent !== "" ||
+    window.__game.state().phase !== "searching",
+  undefined,
+  { timeout: 15000 }
 );
-if (
-  lobbyBots.length !== 3 ||
-  new Set(lobbyBots.map((bot) => bot.name)).size !== 3 ||
-  new Set(lobbyBots.map((bot) => bot.avatar)).size !== 3 ||
-  lobbyBots.some((bot) => /^Bot \d+$/.test(bot.name))
-) {
-  throw new Error(`bot personas are not distinct: ${JSON.stringify(lobbyBots)}`);
+await shot("01b-search");
+if ((await page.evaluate(() => window.__game.state().phase)) === "searching") {
+  await page.click("#search-bots-now");
+}
+await page.waitForFunction(() => window.__game.state().seatNames !== null, undefined, { timeout: 15000 });
+if (!(await page.evaluate(() => document.getElementById("lobby-panel").classList.contains("hidden")))) {
+  throw new Error("an online match showed the lobby");
+}
+if (!(await page.evaluate(() => document.getElementById("search-panel").classList.contains("hidden")))) {
+  throw new Error("the search screen stayed up after the deal");
 }
 
-if (await startDisabled()) throw new Error("start button still disabled with 4 players");
-console.log(`seats full (${await seatCount()}), starting game`);
-await page.click("#start-game");
+// three bots, three different faces and names
+const tableBots = await page.evaluate(() => {
+  const state = window.__game.state();
+  return state.seatMembers
+    .map((member, seat) => ({ member, name: state.seatNames[seat] }))
+    .filter((seat) => /^bot-\d+$/.test(seat.member));
+});
+if (
+  tableBots.length !== 3 ||
+  new Set(tableBots.map((bot) => bot.name)).size !== 3 ||
+  tableBots.some((bot) => /^Bot \d+$/.test(bot.name))
+) {
+  throw new Error(`bot personas are not distinct: ${JSON.stringify(tableBots)}`);
+}
+console.log(`online match with ${tableBots.map((bot) => bot.name).join(", ")}`);
 
 let didBid = false;
 let shotFullHand = false;
@@ -227,7 +217,9 @@ while (Date.now() < deadline) {
 
   if (state.pending?.kind === "bid") {
     if (!didBid) await shot("02-bid-panel");
-    if (!didBid && state.pending.currentBid < 20) {
+    // whoever opens the auction must bid: there is no Pass to press
+    const mustBid = await page.evaluate(() => document.getElementById("bid-pass").classList.contains("hidden"));
+    if (mustBid || (!didBid && state.pending.currentBid < 20)) {
       console.log(`raising to ${state.pending.currentBid + 1}`);
       await page.click("#bid-raise");
       didBid = true;

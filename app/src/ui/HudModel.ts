@@ -133,3 +133,39 @@ export function lobbySeats(
     next: view === nextView,
   }));
 }
+
+// The search screen's four seats: us at the bottom, then whoever the server
+// has found, across the table first. Its names may or may not include ours, so
+// one name that is ours is taken out; selfNames are the spellings we might go
+// by (what we typed first, then the name the server makes from our id).
+export interface SearchSeat {
+  readonly view: ViewSeat;
+  readonly name: string | null; // null: nobody yet
+  readonly self: boolean;
+}
+
+const FOUND_VIEWS: readonly ViewSeat[] = [2, 1, 3];
+
+export function searchSeats(
+  found: number,
+  names: readonly string[],
+  selfNames: readonly string[]
+): readonly SearchSeat[] {
+  const others = [...names];
+  const mine = selfNames.map((name) => name.trim().toLowerCase());
+  const ours = others.findIndex((name) => mine.includes(name.trim().toLowerCase()));
+  if (ours >= 0 && others.length >= found) others.splice(ours, 1);
+  const count = Math.max(0, Math.min(3, found - 1));
+  const seated = Array.from({ length: count }, (_, index) => others[index] ?? "Player");
+  const seats: SearchSeat[] = [{ view: 0, name: selfNames[0] || "You", self: true }];
+  FOUND_VIEWS.forEach((view, index) => {
+    seats.push({ view, name: seated[index] ?? null, self: false });
+  });
+  return seats;
+}
+
+// Whole seconds left, counted down from the server's last word: never below
+// zero, and never above what it said.
+export function secondsShown(secondsLeft: number, elapsedMs: number): number {
+  return Math.max(0, Math.min(secondsLeft, Math.ceil(secondsLeft - elapsedMs / 1000)));
+}

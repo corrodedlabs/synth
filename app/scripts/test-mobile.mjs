@@ -117,7 +117,7 @@ const checkFits = async (selector, label) => {
 
 console.log(`navigating to ${URL} at ${VIEW.width}×${VIEW.height}`);
 await page.goto(URL);
-await page.waitForSelector("#create-button", { state: "visible", timeout: 15000 });
+await page.waitForSelector("#play-online", { state: "visible", timeout: 15000 });
 await shot("01-start");
 await checkFits("#start-actions", "start actions");
 
@@ -129,6 +129,7 @@ await tapControl("#help-close");
 
 // lobby
 await page.fill("#player-name", "Phone");
+await tapControl("#friends-button");
 await tapControl('.mode-card[data-target="6"]');
 await tapControl("#create-button");
 await page.waitForSelector("#lobby-panel:not(.hidden)", { timeout: 15000 });

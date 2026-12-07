@@ -118,12 +118,14 @@ async function sweep(prompt) {
 }
 
 await page.goto(URL);
-await page.waitForSelector("#create-button", { state: "visible", timeout: 20000 });
+await page.waitForSelector("#play-online", { state: "visible", timeout: 20000 });
 await page.fill("#player-name", "Clearance");
 await page.evaluate(() => {
   document.activeElement?.blur();
-  document.getElementById("play-bots").click();
+  document.getElementById("play-online").click();
 });
+await page.waitForSelector("#search-panel:not(.hidden)", { timeout: 20000 });
+await page.click("#search-bots-now");
 
 // The tallest panel a player can be asked with: a bid to beat, 14 chips and a Pass. Whoever speaks first here
 // may get fewer, so the rest are added to measure the worst of it.

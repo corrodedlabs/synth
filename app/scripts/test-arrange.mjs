@@ -27,8 +27,9 @@ const arrangement = () => page.evaluate(() => window.__game.arrangement());
 const modelHand = () => page.evaluate(() => window.__game.state().hand.map((card) => card.id));
 
 await page.goto(URL);
-await page.waitForSelector("#create-button", { state: "visible", timeout: 15_000 });
+await page.waitForSelector("#play-online", { state: "visible", timeout: 15_000 });
 await page.fill("#player-name", "Arranger");
+await page.click("#friends-button");
 await page.click('.mode-card[data-target="6"]');
 await page.click("#create-button");
 await page.waitForSelector("#lobby-panel:not(.hidden)", { timeout: 15_000 });

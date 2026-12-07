@@ -1,6 +1,7 @@
 // Proves multiple tables can exist at once: two hosts each create a table,
-// a guest sees both in the room browser and joins one without disturbing the
-// other. Usage: node scripts/test-multi-tables.mjs [url]
+// and a guest joins one by its invite link without disturbing the other.
+// (The start screen's open-tables list is gone: Play online replaced it.)
+// Usage: node scripts/test-multi-tables.mjs [url]
 import { chromium } from "playwright";
 import { existsSync, mkdirSync } from "node:fs";
 
@@ -30,12 +31,13 @@ const newPlayer = async (label, name) => {
   });
   page.on("pageerror", (error) => errors.push(`[${label}] ${error}`));
   await page.goto(URL);
-  await page.waitForSelector("#create-button", { state: "visible", timeout: 15000 });
+  await page.waitForSelector("#play-online", { state: "visible", timeout: 15000 });
   await page.fill("#player-name", name);
   return page;
 };
 
 const createTable = async (page) => {
+  await page.click("#friends-button");
   await page.click('.mode-card[data-target="6"]');
   await page.click("#create-button");
   await page.waitForSelector("#lobby-panel:not(.hidden)", { timeout: 15000 });
@@ -49,20 +51,17 @@ const tableA = await createTable(hostA);
 const tableB = await createTable(hostB);
 console.log(`tables: "${tableA}" and "${tableB}"`);
 
-// --- guest sees both ---
-const guest = await newPlayer("guest", "Guest");
-await guest.click("#browse-button");
-await guest.waitForSelector(".room-row button", { timeout: 15000 });
-const listed = await guest.$$eval(".room-row .room-name", (els) =>
-  els.map((el) => el.textContent)
-);
-console.log(`guest sees: ${listed.join(" | ")}`);
-check("both tables listed", listed.includes(tableA) && listed.includes(tableB));
-await guest.screenshot({ path: `${SHOTS}/01-two-tables-listed.png` });
+check("the two tables have their own names", tableA !== tableB);
 
-// --- guest joins table B; table A is untouched ---
-await guest.locator(".room-row", { hasText: tableB }).locator("button").click();
+// --- guest joins table B by its invite link; table A is untouched ---
+const guest = await newPlayer("guest", "Guest");
+const linkB = await hostB.evaluate(() => window.__game.inviteLink());
+await guest.goto(linkB);
+await guest.waitForSelector("#join-link:not(.hidden)", { timeout: 15000 });
+await guest.fill("#player-name", "Guest");
+await guest.click("#join-link");
 await guest.waitForSelector("#lobby-panel:not(.hidden)", { timeout: 15000 });
+await guest.screenshot({ path: `${SHOTS}/01-guest-at-table-b.png` });
 await hostB.waitForFunction(() => window.__game.state().members.length === 2, undefined, {
   timeout: 10000,
 });

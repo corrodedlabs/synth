@@ -73,7 +73,10 @@ document.addEventListener('visibilitychange', () => {
   nextHand: () => gameState.getSession()?.nextHand(),
   // lobby controls
   createTable: (name: string, target?: number) => gameState.createTable(name ?? 'tester', target ?? 6),
-  browseTables: (name: string) => gameState.browseTables(name ?? 'tester'),
+  // Play online: search, stop waiting and fill with bots, or give up
+  playOnline: (name: string) => gameState.playOnline(name ?? 'tester'),
+  playBotsNow: () => gameState.getSession()?.playBotsNow(),
+  cancelSearch: () => gameState.getSession()?.cancelSearch(),
   joinTable: (roomName: string) => gameState.getSession()?.join(roomName),
   addBot: () => gameState.getSession()?.addBot(),
   startGame: () => gameState.getSession()?.startGame(),

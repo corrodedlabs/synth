@@ -178,6 +178,14 @@ export type ServerEvent =
         readonly won: number;
       }>;
     }
+  | {
+      // Play online: the forming group, pushed whenever it changes
+      readonly _tag: "SearchStatus";
+      readonly found: number; // humans in the group, including us
+      readonly names: readonly string[]; // their display names
+      readonly secondsLeft: number; // until bots fill the empty seats
+    }
+  | { readonly _tag: "SearchCancelled" }
   | { readonly _tag: "ServerError"; readonly message: string }
   | { readonly _tag: "Disconnected" }
   | { readonly _tag: "Ignored"; readonly raw: string };
@@ -207,6 +215,7 @@ export function decodeServerExpr(expr: SExpr, trimmed = writeSExpr(expr)): Serve
   if (isSym(expr, "room-created")) return { _tag: "RoomCreated" };
   if (isSym(expr, "room-joined")) return { _tag: "RoomJoined" };
   if (isSym(expr, "room-left")) return { _tag: "RoomLeft" };
+  if (isSym(expr, "search-cancelled")) return { _tag: "SearchCancelled" };
   if (!Array.isArray(expr) || expr.length === 0 || !(expr[0] instanceof Sym)) {
     return { _tag: "Ignored", raw: trimmed };
   }
@@ -455,6 +464,27 @@ export function decodeServerExpr(expr: SExpr, trimmed = writeSExpr(expr)): Serve
       return { _tag: "MatchOver", winner: (winner as Sym).name as "evens" | "odds", evens, odds, hands };
     }
 
+    case "search-status": {
+      const body = rest[0];
+      const found = assocValue(body ?? false, "found");
+      const names = assocValue(body ?? false, "names");
+      const secondsLeft = assocValue(body ?? false, "seconds-left");
+      if (typeof found !== "number" || typeof secondsLeft !== "number") {
+        return { _tag: "Ignored", raw: trimmed };
+      }
+      return {
+        _tag: "SearchStatus",
+        found,
+        names: Array.isArray(names)
+          ? names.flatMap((name) => (typeof name === "string" || name instanceof Sym ? [memberName(name)] : []))
+          : [],
+        secondsLeft: Math.max(0, secondsLeft),
+      };
+    }
+
+    case "search-cancelled":
+      return { _tag: "SearchCancelled" };
+
     case "error":
       return { _tag: "ServerError", message: writeSExpr(rest[0] ?? sym("unknown")) };
 
@@ -598,7 +628,11 @@ export type ClientCommand =
   | { readonly _tag: "SendEmote"; readonly email: string; readonly emote: string }
   | { readonly _tag: "ReplaceWithBot"; readonly email: string }
   | { readonly _tag: "CloseGame"; readonly email: string }
-  | { readonly _tag: "GetLeaderboard" };
+  | { readonly _tag: "GetLeaderboard" }
+  // Play online: search, give up, or stop waiting and fill the group with bots
+  | { readonly _tag: "FindMatch"; readonly email: string }
+  | { readonly _tag: "CancelSearch"; readonly email: string }
+  | { readonly _tag: "PlayBotsNow"; readonly email: string };
 
 export function encodeCommand(command: ClientCommand): string {
   switch (command._tag) {
@@ -657,5 +691,11 @@ export function encodeCommand(command: ClientCommand): string {
       return writeSExpr([sym("close-game"), command.email]);
     case "GetLeaderboard":
       return writeSExpr([sym("get-leaderboard")]);
+    case "FindMatch":
+      return writeSExpr([sym("find-match"), command.email]);
+    case "CancelSearch":
+      return writeSExpr([sym("cancel-search"), command.email]);
+    case "PlayBotsNow":
+      return writeSExpr([sym("play-bots-now"), command.email]);
   }
 }
