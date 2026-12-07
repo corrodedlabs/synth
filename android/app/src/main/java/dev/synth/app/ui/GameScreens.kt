@@ -538,7 +538,7 @@ private fun SearchScreen(controller: GameController, typedName: String, found: B
                 Txt("Quick match · first to 2", size = if (tight) 14 else 15, opacity = 0.55f)
                 Spacer(Modifier.size(if (tight) 4.dp else 10.dp))
                 BigSealButton(
-                    if (botsAsked && !found) "Starting…" else "Play with bots now",
+                    if (botsAsked && !found) "Starting…" else "Start now",
                     Modifier.testTag("search-bots-now").padding(horizontal = 44.dp).widthIn(max = 330.dp).fillMaxWidth()
                         .height(if (tight) 46.dp else 58.dp)
                         .alpha(if (found || botsAsked) 0.55f else 1f),
@@ -568,8 +568,8 @@ private fun SearchClock(found: Boolean, left: Int?, modifier: Modifier = Modifie
             when {
                 found -> "dealing…"
                 left == null -> "asking the server…"
-                left > 0 -> "second${if (left == 1) "" else "s"} until bots fill in"
-                else -> "bringing in bots…"
+                left > 0 -> "second${if (left == 1) "" else "s"} until your table is full"
+                else -> "taking seats…"
             },
             size = 15,
             opacity = 0.65f,

@@ -94,10 +94,12 @@ export function createPlayerIdentity(
   name.textContent = profile.displayName;
   copy.append(name);
 
-  if (profile.isBot) {
+  // Only the private-table lobby says which seats are bots, so the host can
+  // add or remove them; at the table every player goes by name alone.
+  if (profile.isBot && context === "lobby") {
     const botTag = document.createElement("span");
     botTag.className = "bot-tag";
-    botTag.textContent = context === "table" ? "bot" : "BOT";
+    botTag.textContent = "BOT";
     copy.append(botTag);
   }
 
@@ -466,7 +468,7 @@ export class UiOverlay {
     const fresh = this.searchPanel.classList.contains("hidden");
     if (fresh) {
       this.searchBotsNow.disabled = false;
-      this.searchBotsNow.textContent = "Play with bots now";
+      this.searchBotsNow.textContent = "Start now";
       this.searchCancel.disabled = false;
       this.searchTitle.textContent = "Finding players";
       this.searchPanel.classList.remove("found");
@@ -533,7 +535,7 @@ export class UiOverlay {
     const left = secondsShown(this.searchClock.secondsLeft, performance.now() - this.searchClock.at);
     this.searchSeconds.textContent = left > 0 ? String(left) : "";
     this.searchNote.textContent =
-      left > 0 ? `second${left === 1 ? "" : "s"} until bots fill in` : "bringing in bots…";
+      left > 0 ? `second${left === 1 ? "" : "s"} until your table is full` : "taking seats…";
   }
 
   // The group is made and the server is dealing: nothing left to press.
