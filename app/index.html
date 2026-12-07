@@ -118,57 +118,6 @@
       .panel button:hover {
         background: rgba(59, 47, 42, 0.07);
       }
-      /* asked right after "Create a table": what will this table play to? */
-      #room-browser {
-        margin-top: 30px;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        gap: 10px;
-        max-height: 280px;
-      }
-      #room-browser .browser-title {
-        font-size: 20px;
-        opacity: 0.7;
-        letter-spacing: 0.6px;
-      }
-      #room-list {
-        display: flex;
-        flex-direction: column;
-        gap: 8px;
-        overflow-y: auto;
-        max-height: 190px;
-        min-width: 360px;
-      }
-      .room-row {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 18px;
-        background: rgba(253, 250, 243, 0.92);
-        border: 1px solid rgba(59, 47, 42, 0.2);
-        border-radius: 4px;
-        padding: 8px 14px;
-        font-size: 20px;
-      }
-      .room-row .room-name {
-        letter-spacing: 0.4px;
-      }
-      .room-row .room-count {
-        opacity: 0.6;
-        font-size: 18px;
-      }
-      .room-row button,
-      #room-browser button {
-        font-size: 18px !important;
-        padding: 5px 18px !important;
-        letter-spacing: 0.6px !important;
-      }
-      #room-empty {
-        font-size: 19px;
-        opacity: 0.6;
-        font-style: italic;
-      }
       .player-identity {
         --avatar-accent: #6f625b;
         display: inline-flex;
@@ -1035,6 +984,25 @@
         </div>
       </div>
 
+      <div id="search-panel" class="hidden" role="dialog" aria-labelledby="search-title">
+        <div id="search-head">
+          <div id="search-title">Finding players</div>
+          <div id="search-found" aria-live="polite"></div>
+        </div>
+        <div id="search-table">
+          <ul id="search-seats"></ul>
+          <div id="search-clock">
+            <span id="search-seconds"></span>
+            <span id="search-note"></span>
+          </div>
+        </div>
+        <div id="search-controls">
+          <div id="search-kind">Quick match · first to 2</div>
+          <button id="search-bots-now" type="button">Play with bots now</button>
+          <button id="search-cancel" type="button">Cancel</button>
+        </div>
+      </div>
+
       <div id="start-screen">
         <div id="home-table-side">
           <h1>28 <span id="home-tagline">Card game, free online</span></h1>
@@ -1051,14 +1019,20 @@
         </div>
         <div id="home-actions">
           <button id="join-link" type="button" class="hidden"></button>
-          <div id="mode-cards" role="group" aria-label="Match length">
-            <button type="button" class="mode-card" data-target="2" aria-pressed="false">Quick<span>first to 2</span></button>
-            <button type="button" class="mode-card" data-target="6" aria-pressed="false">Classic<span>first to 6</span></button>
+          <div id="home-choices">
+            <button id="play-online" type="button">Play online</button>
+            <button id="friends-button" type="button">Play with friends</button>
           </div>
-          <button id="create-button" type="button">Play with friends</button>
-          <button id="play-bots" type="button">Play with bots</button>
+          <div id="friends-setup" class="hidden" role="group" aria-labelledby="friends-title">
+            <div id="friends-title">Play with friends</div>
+            <div id="mode-cards" role="group" aria-label="Match length">
+              <button type="button" class="mode-card" data-target="2" aria-pressed="false">Quick<span>first to 2</span></button>
+              <button type="button" class="mode-card" data-target="6" aria-pressed="false">Classic<span>first to 6</span></button>
+            </div>
+            <button id="create-button" type="button">Open a table</button>
+            <button id="friends-back" type="button">Back</button>
+          </div>
           <div id="start-actions">
-            <button id="browse-button" type="button">Join a table</button>
             <button id="standings-button" type="button">Standings</button>
           </div>
           <a id="get-app" href="https://play.google.com/store/apps/details?id=com.respawnfi.twentyeight&amp;referrer=utm_source%3Drespawnfi%26utm_medium%3Dstart_screen" target="_blank" rel="noopener">
@@ -1069,11 +1043,6 @@
             <a href="/rules/">How to play 28</a>
             <a href="/strategy/">Bidding tips</a>
           </nav>
-          <div id="room-browser" class="hidden">
-            <div class="browser-title">Open tables</div>
-            <div id="room-list"></div>
-            <button id="refresh-rooms" type="button">Refresh</button>
-          </div>
           <section id="home-about" aria-labelledby="home-about-title">
             <h2 id="home-about-title">Play the 28 card game online, free</h2>
             <p>

@@ -319,3 +319,71 @@ describe("gameReducer", () => {
     expect(model.matchThem).toBe(-2);
   });
 });
+
+describe("Play online search", () => {
+  const searching = gameReducer(initialGameModel, { _tag: "SearchStarted" });
+
+  it("starts with just us and no clock yet", () => {
+    expect(searching.phase).toBe("searching");
+    expect(searching.search).toEqual({ found: 1, names: [], secondsLeft: null });
+  });
+
+  it("takes the server's word on the group", () => {
+    const next = gameReducer(searching, {
+      _tag: "SearchUpdated",
+      found: 2,
+      names: ["Asha", "Birju"],
+      secondsLeft: 15,
+    });
+    expect(next.search).toEqual({ found: 2, names: ["Asha", "Birju"], secondsLeft: 15 });
+  });
+
+  it("ignores a status once the search is over", () => {
+    const lobby = gameReducer(initialGameModel, {
+      _tag: "RoomEntered",
+      roomName: "r",
+      members: ["a"],
+      isHost: true,
+    });
+    const next = gameReducer(lobby, { _tag: "SearchUpdated", found: 2, names: [], secondsLeft: 3 });
+    expect(next).toBe(lobby);
+  });
+
+  it("goes back to the start when the search ends", () => {
+    expect(gameReducer(searching, { _tag: "SearchEnded" })).toEqual(initialGameModel);
+  });
+
+  it("leaves a match alone when a late end arrives", () => {
+    const match = playing({});
+    expect(gameReducer(match, { _tag: "SearchEnded" })).toBe(match);
+  });
+
+  it("marks an online match when the server seats us, and drops the search", () => {
+    const seated = gameReducer(searching, {
+      _tag: "RoomEntered",
+      roomName: "Online match",
+      members: ["bot-1", "b", "bot-2", "a"],
+      isHost: false,
+      target: 2,
+      online: true,
+    });
+    expect(seated.phase).toBe("lobby");
+    expect(seated.online).toBe(true);
+    expect(seated.search).toBeNull();
+    expect(seated.matchTarget).toBe(2);
+    // and the first deal moves it on, as at any table
+    const dealt = gameReducer(seated, { _tag: "HandDealt", cards: [h8] });
+    expect(dealt.phase).toBe("bidding");
+    expect(dealt.online).toBe(true);
+  });
+
+  it("a table we chose is not online", () => {
+    const lobby = gameReducer(initialGameModel, {
+      _tag: "RoomEntered",
+      roomName: "r",
+      members: ["a"],
+      isHost: true,
+    });
+    expect(lobby.online).toBe(false);
+  });
+});

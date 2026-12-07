@@ -1,5 +1,5 @@
 {
-  "about": "Server frames and what they decode to, shared by app/src/net/protocol.shared.test.ts and android/core/src/test/kotlin/dev/synth/core/SharedProtocolCasesTest.kt. 'wire' is the text frame. 'expected' is the decoded ServerEvent as plain JSON: '_tag' plus the event's fields under their TypeScript names; suits and ranks as their TS strings; seat maps as objects keyed by the seat as a string; absent optional fields left out; null for a frame that decodes to nothing. 'webExpected', when present, replaces 'expected' for the web client only: it covers messages the Android client knows and the web client deliberately does not. Disconnected is the one event with no wire form (the socket raises it), so it has no case.",
+  "about": "Server frames and what they decode to, shared by app/src/net/protocol.shared.test.ts and android/core/src/test/kotlin/dev/synth/core/SharedProtocolCasesTest.kt. 'wire' is the text frame. 'expected' is the decoded ServerEvent as plain JSON: '_tag' plus the event's fields under their TypeScript names; suits and ranks as their TS strings; seat maps as objects keyed by the seat as a string; absent optional fields left out; null for a frame that decodes to nothing. 'webExpected', when present, replaces 'expected' for the web client only: it covers messages the Android client knows and the web client deliberately does not, and Play online's search messages, which only the web client knows so far. Disconnected is the one event with no wire form (the socket raises it), so it has no case.",
   "cases": [
     { "wire": "#<void>", "expected": null },
     { "wire": "   ", "expected": null },
@@ -204,6 +204,16 @@
       "webExpected": { "_tag": "Ignored", "raw": "(update-required 2)" }
     },
 
+    {
+      "wire": "(search-status ((found . 2) (names . (\"Asha\" \"Birju\")) (seconds-left . 12)))",
+      "expected": { "_tag": "Ignored", "raw": "(search-status ((found . 2) (names . (\"Asha\" \"Birju\")) (seconds-left . 12)))" },
+      "webExpected": { "_tag": "SearchStatus", "found": 2, "names": ["Asha", "Birju"], "secondsLeft": 12 }
+    },
+    {
+      "wire": "search-cancelled",
+      "expected": { "_tag": "Ignored", "raw": "search-cancelled" },
+      "webExpected": { "_tag": "SearchCancelled" }
+    },
     { "wire": "(done)", "expected": { "_tag": "Ignored", "raw": "(done)" } },
     { "wire": "invalid-request", "expected": { "_tag": "Ignored", "raw": "invalid-request" } },
     { "wire": "pong", "expected": { "_tag": "Ignored", "raw": "pong" } },

@@ -1052,7 +1052,7 @@ body {
   text-align: center;
 }
 /* Below the start screen, reached by scrolling: what 28 is, for anyone (and any search engine) that reads on. */
-/* It hangs below the buttons column, so it moves down when that column grows (the open tables list). */
+/* It hangs below the buttons column, so it moves down when that column grows. */
 #home-about {
   position: absolute;
   top: 100%;
@@ -1201,8 +1201,9 @@ body {
   line-height: 1.15;
   overflow-wrap: anywhere;
 }
+#play-online,
+#friends-button,
 #create-button,
-#play-bots,
 #start-game {
   position: relative;
   width: 100%;
@@ -1219,35 +1220,67 @@ body {
   transform: rotate(-1.4deg);
   cursor: pointer;
 }
-#create-button:active,
-#play-bots:active {
+#play-online:active,
+#create-button:active {
   transform: rotate(-1.4deg) translateY(4px);
   box-shadow: 0 1px 0 var(--red-dark);
 }
-/* Friends is the headline; bots is just as easy to reach, in ink rather than red. */
-#play-bots {
+/* Online is the headline; friends is just as easy to reach, in ink rather than red. */
+#friends-button {
   background: var(--ink);
   box-shadow: 0 5px 0 #241c18;
   transform: rotate(1.1deg);
 }
-#play-bots:active {
+#friends-button:active {
   transform: rotate(1.1deg) translateY(4px);
   box-shadow: 0 1px 0 #241c18;
 }
-#create-button,
-#play-bots {
+#play-online,
+#friends-button,
+#create-button {
   height: 62px;
   font-size: 28px;
   margin: 0;
 }
 /* The drop shadow and the opposite tilts eat most of the column's gap, so give this pair its own. */
-#create-button + #play-bots {
+#play-online + #friends-button {
   margin-top: 10px;
 }
-#play-bots:disabled {
-  font-size: 26px;
-  opacity: 0.75;
-  cursor: progress;
+/* The start screen's two ways in; Play with friends swaps them for the match length and its table. */
+#home-choices,
+#friends-setup {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+}
+#home-choices.hidden,
+#friends-setup.hidden {
+  display: none;
+}
+#friends-title {
+  font-size: 22px;
+  font-weight: 600;
+}
+#friends-setup #create-button {
+  margin-top: 4px;
+}
+#friends-back {
+  min-height: 44px;
+  padding: 0 8px;
+  font: inherit;
+  font-size: 19px;
+  color: var(--ink);
+  background: none;
+  border: none;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+  cursor: pointer;
+}
+#friends-back:hover {
+  color: var(--red);
 }
 #mode-cards {
   display: flex;
@@ -1333,55 +1366,6 @@ body {
   border-color: var(--red);
   box-shadow: 0 2px 0 var(--red);
 }
-#room-browser {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-}
-#room-browser.hidden {
-  display: none;
-}
-#room-list {
-  width: 100%;
-  min-width: 0;
-  max-height: 190px;
-  box-sizing: border-box;
-  touch-action: pan-y;
-}
-.room-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 0 10px;
-  font-size: 18px;
-  flex: none;
-}
-.room-row .room-name {
-  min-width: 0;
-  line-height: 1.15;
-  overflow-wrap: anywhere;
-}
-.room-row .room-count {
-  grid-column: 1;
-  font-size: 16px;
-}
-.room-row button {
-  grid-column: 2;
-  grid-row: 1 / span 2;
-}
-.room-row button,
-#room-browser button {
-  flex: none;
-  font: inherit;
-  color: var(--ink);
-  background: transparent;
-  border: 1px solid rgba(59, 47, 42, 0.45);
-  border-radius: 4px;
-  min-height: 44px;
-  cursor: pointer;
-}
-
 /* --------------------------------------------------- the lobby's table */
 
 #lobby-panel {
@@ -1682,6 +1666,327 @@ body {
   width: 18px;
   height: 18px;
   color: #1f8a4c;
+}
+
+/* ------------------------------------------------ Play online's search */
+
+/* The lobby's table, with nothing to press but "now" and "never mind": the
+   seats fill as the server finds people, and the clock in the middle runs out. */
+#search-panel {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 16px calc(16px + env(safe-area-inset-bottom));
+  overflow-x: hidden;
+  overflow-y: auto;
+  background:
+    radial-gradient(120% 75% at 50% 30%, var(--paper) 0, var(--paper-mid) 60%, var(--paper-dark) 100%);
+  pointer-events: auto;
+  touch-action: pan-y;
+}
+#search-panel.hidden {
+  display: none;
+}
+#search-head {
+  flex: none;
+  max-width: calc(100% - 120px);
+  text-align: center;
+}
+#search-title {
+  font-size: 30px;
+  line-height: 1.1;
+}
+#search-found {
+  min-height: 21px;
+  font-size: 17px;
+  color: var(--ink-soft);
+}
+#search-table {
+  position: relative;
+  flex: 1 1 auto;
+  width: min(420px, 100%);
+  min-height: 320px;
+  max-height: 460px;
+}
+#search-table::before {
+  content: "";
+  position: absolute;
+  inset: 9% 7%;
+  border: 1.5px dashed rgba(59, 47, 42, 0.2);
+  border-radius: 50%;
+}
+#search-seats {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+#search-seats li {
+  position: absolute;
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  width: 112px;
+  transform: translate(-50%, -50%);
+  text-align: center;
+  font-size: 18px;
+  line-height: 1.15;
+}
+#search-seats li.seat-view-0,
+#search-seats li.seat-view-2 {
+  width: 168px;
+}
+#search-seats li.seat-view-0 { left: 50%; top: 82%; }
+#search-seats li.seat-view-1 { left: calc(100% - 56px); top: 50%; }
+#search-seats li.seat-view-2 { left: 50%; top: 18%; }
+#search-seats li.seat-view-3 { left: 56px; top: 50%; }
+#search-seats .search-identity {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  max-width: 100%;
+}
+#search-seats .player-avatar {
+  width: 70px;
+  height: 70px;
+  font-size: 26px;
+  color: var(--red);
+  background: url("/textures/enso.webp") center / contain no-repeat;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+#search-seats .just-seated .player-avatar {
+  animation: sit-down 340ms ease-out both;
+}
+#search-seats .player-display-name {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+#search-seats .seat-label {
+  font-size: 14px;
+  color: var(--ink-soft);
+}
+#search-seats li.empty-seat {
+  font-size: 15px;
+  font-style: italic;
+  color: var(--ink-soft);
+}
+#search-seats li.empty-seat .empty-ring {
+  display: block;
+  width: 70px;
+  height: 70px;
+  margin-bottom: 2px;
+  background: url("/textures/enso.webp") center / contain no-repeat;
+  opacity: 0.28;
+  animation: search-breathe 1.8s ease-in-out infinite;
+}
+@keyframes search-breathe {
+  50% { opacity: 0.5; transform: scale(0.94); }
+}
+#search-panel.found li.empty-seat .empty-ring {
+  animation: none;
+}
+/* The clock sits in the middle of the table, clear of every seat. */
+#search-clock {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  display: grid;
+  justify-items: center;
+  width: 150px;
+  transform: translate(-50%, -50%);
+  text-align: center;
+}
+#search-seconds {
+  font-size: 56px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--red);
+  font-variant-numeric: tabular-nums;
+}
+#search-seconds:empty {
+  display: none;
+}
+#search-note {
+  font-size: 15px;
+  line-height: 1.2;
+  color: var(--ink-soft);
+}
+#search-controls {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex: none;
+  gap: 6px;
+  width: min(340px, 100%);
+}
+#search-kind {
+  font-size: 15px;
+  color: var(--ink-soft);
+}
+#search-bots-now {
+  position: relative;
+  width: 100%;
+  height: 60px;
+  margin: 0;
+  font: inherit;
+  font-size: 27px;
+  font-weight: 600;
+  color: var(--paper);
+  background: var(--ink);
+  border: none;
+  border-radius: 12px 17px 11px 15px;
+  box-shadow: 0 5px 0 #241c18;
+  filter: url(#rough);
+  transform: rotate(-0.8deg);
+  cursor: pointer;
+}
+#search-bots-now:active:not(:disabled) {
+  transform: rotate(-0.8deg) translateY(4px);
+  box-shadow: 0 1px 0 #241c18;
+}
+#search-bots-now:disabled {
+  opacity: 0.7;
+  cursor: progress;
+}
+#search-cancel {
+  min-height: 44px;
+  padding: 0 8px;
+  font: inherit;
+  font-size: 19px;
+  color: var(--ink);
+  background: none;
+  border: none;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+  cursor: pointer;
+}
+#search-cancel:hover:not(:disabled) {
+  color: var(--red);
+}
+#search-cancel:disabled {
+  visibility: hidden;
+}
+
+/* A short window, or a phone on its side: the table on the left, the rest beside it. */
+@media (max-height: 740px) and (min-width: 600px), (max-height: 550px) and (orientation: landscape) {
+  #search-panel {
+    display: grid;
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    column-gap: 24px;
+    align-items: center;
+    justify-items: center;
+    padding: 6px 60px 8px 12px;
+  }
+  #search-head {
+    grid-column: 2;
+    grid-row: 1;
+    align-self: end;
+    max-width: 100%;
+  }
+  #search-table {
+    grid-column: 1;
+    grid-row: 1 / span 2;
+    width: min(440px, 100%);
+    height: 100%;
+    min-height: 0;
+    max-height: none;
+  }
+  #search-controls {
+    grid-column: 2;
+    grid-row: 2;
+    align-self: start;
+  }
+  #search-seats li {
+    font-size: 16px;
+  }
+  #search-seats li.seat-view-0 { top: 79%; }
+  #search-seats li.seat-view-2 { top: 21%; }
+  #search-seats .player-avatar,
+  #search-seats li.empty-seat .empty-ring {
+    width: 54px;
+    height: 54px;
+    font-size: 22px;
+  }
+  #search-seconds {
+    font-size: 44px;
+  }
+}
+@media (max-height: 400px) and (orientation: landscape) {
+  #search-title {
+    font-size: 24px;
+  }
+  #search-bots-now {
+    height: 50px;
+    font-size: 23px;
+  }
+  #search-seats li.seat-view-0 { top: 81%; }
+  #search-seats li.seat-view-2 { top: 19%; }
+  #search-seats .player-avatar,
+  #search-seats li.empty-seat .empty-ring {
+    width: 44px;
+    height: 44px;
+    font-size: 19px;
+  }
+  #search-seats li.empty-seat {
+    font-size: 13px;
+  }
+  #search-seconds {
+    font-size: 36px;
+  }
+  #search-note {
+    font-size: 13px;
+  }
+}
+/* A short phone held upright: the seats come in closer. */
+@media (orientation: portrait) and (max-width: 599px) and (max-height: 739px) {
+  #search-panel {
+    padding-top: 6px;
+  }
+  #search-head {
+    max-width: calc(100% - 88px);
+  }
+  #search-title {
+    font-size: 26px;
+  }
+  #search-table {
+    min-height: 270px;
+  }
+  #search-seats li.seat-view-0 { top: 80%; }
+  #search-seats li.seat-view-2 { top: 20%; }
+  #search-seats .player-avatar,
+  #search-seats li.empty-seat .empty-ring {
+    width: 54px;
+    height: 54px;
+    font-size: 22px;
+  }
+  #search-seconds {
+    font-size: 46px;
+  }
+}
+/* Narrow tables: the side seats tuck in so the clock keeps the middle to itself. */
+@media (max-width: 360px), (max-width: 760px) and (max-height: 400px) and (orientation: landscape) {
+  #search-seats li.seat-view-1,
+  #search-seats li.seat-view-3 {
+    width: 80px;
+  }
+  #search-seats li.seat-view-1 { left: calc(100% - 40px); }
+  #search-seats li.seat-view-3 { left: 40px; }
+  #search-clock {
+    width: 104px;
+  }
+  #search-note {
+    font-size: 13px;
+  }
 }
 
 /* -------------------------------------------------------------- phones */
@@ -2114,8 +2419,9 @@ body {
     width: min(320px, 41vw);
     gap: 8px;
   }
-  #create-button,
-  #play-bots {
+  #play-online,
+  #friends-button,
+  #create-button {
     height: 60px;
     font-size: 30px;
   }
@@ -2208,8 +2514,9 @@ body {
   .mode-card {
     min-height: 52px;
   }
-  #create-button,
-  #play-bots {
+  #play-online,
+  #friends-button,
+  #create-button {
     height: 50px;
     font-size: 24px;
   }
@@ -2251,7 +2558,7 @@ body {
   #home-actions {
     gap: 8px;
   }
-  #create-button + #play-bots {
+  #play-online + #friends-button {
     margin-top: 6px;
   }
   #lobby-panel {
@@ -2360,8 +2667,9 @@ body {
   .mode-card {
     min-height: 56px;
   }
-  #create-button,
-  #play-bots {
+  #play-online,
+  #friends-button,
+  #create-button {
     height: 52px;
     font-size: 24px;
   }
@@ -2475,13 +2783,15 @@ html.reduce-motion #table-moment.visible,
 html.reduce-motion #bid-panel,
 html.reduce-motion #trump-panel .suit-card,
 html.reduce-motion #seat-list .just-seated .player-avatar,
+html.reduce-motion #search-seats .just-seated .player-avatar,
 html.reduce-motion .emote-bubble {
   animation-duration: 1ms;
 }
 html.reduce-motion .seat-name-label.active .seat-marker::before,
 html.reduce-motion .seat-name-label.active .seat-marker::after,
 html.reduce-motion .seat-name-label.speaking .player-avatar,
-html.reduce-motion #start-game:not(:disabled)::after {
+html.reduce-motion #start-game:not(:disabled)::after,
+html.reduce-motion #search-seats li.empty-seat .empty-ring {
   animation: none;
 }
 html.reduce-motion #start-game:not(:disabled)::after {

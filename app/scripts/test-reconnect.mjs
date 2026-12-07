@@ -68,10 +68,11 @@ const act = async (snapshot) => {
 
 console.log(`navigating to ${URL}`);
 await page.goto(URL);
-await page.waitForSelector("#create-button", { state: "visible", timeout: 15000 });
+await page.waitForSelector("#play-online", { state: "visible", timeout: 15000 });
 
 // --- lobby: solo human + three bots ---
 await page.fill("#player-name", "Returner");
+await page.click("#friends-button");
 await page.click('.mode-card[data-target="6"]');
 await page.click("#create-button");
 await page.waitForSelector("#lobby-panel:not(.hidden)", { timeout: 15000 });
@@ -209,7 +210,7 @@ await page.waitForFunction(() => window.__game.state().phase === "idle", undefin
 const remembered = await page.evaluate(() => localStorage.getItem("game28-active-match"));
 check("leaving forgets the active match", remembered === null);
 await page.reload();
-await page.waitForSelector("#create-button", { state: "visible", timeout: 15000 });
+await page.waitForSelector("#play-online", { state: "visible", timeout: 15000 });
 check(
   "next load lands on the start screen with the name prefilled",
   (await page.evaluate(() => document.getElementById("player-name").value)) === "Returner"

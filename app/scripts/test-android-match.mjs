@@ -203,11 +203,32 @@ try {
   shot("1-lobby");
 
   await page.goto(URL);
-  await page.waitForSelector("#create-button", { state: "visible", timeout: 20000 });
+  await page.waitForSelector("#play-online", { state: "visible", timeout: 20000 });
+  // The start screen lists no tables now: ask the server for the phone's, then follow its invite link.
+  const phoneTable = await page.evaluate((server) => new Promise((resolve, reject) => {
+    const socket = new WebSocket(server);
+    const timer = setTimeout(() => reject(new Error("no open tables reported")), 10000);
+    socket.onopen = () => {
+      socket.send(`(connect-user "lister-${Date.now()}@game.local" "none")`);
+      setTimeout(() => socket.send("(get-active-rooms)"), 300);
+    };
+    socket.onmessage = ({ data }) => {
+      const name = String(data).match(/\(name \. "((?:[^"\\]|\\.)*)"\)/);
+      if (!String(data).startsWith("(active-rooms") || !name) return;
+      clearTimeout(timer);
+      socket.close();
+      resolve(JSON.parse(`"${name[1]}"`));
+    };
+  }), (() => {
+    const params = new globalThis.URL(URL).searchParams;
+    return params.get("server") ?? `ws://localhost:${params.get("port") ?? 8081}/test`;
+  })());
+  const joinUrl = new globalThis.URL(URL);
+  joinUrl.searchParams.set("join", phoneTable);
+  await page.goto(joinUrl.toString());
+  await page.waitForSelector("#join-link:not(.hidden)", { timeout: 20000 });
   await page.fill("#player-name", "Browser");
-  await page.click("#browse-button");
-  await page.waitForSelector(".room-row button", { timeout: 20000 });
-  await page.click(".room-row button");
+  await page.click("#join-link");
   await page.waitForFunction(() => window.__game.state().phase === "lobby", null, { timeout: 15000 });
   console.log("ok: the browser joined the phone's table");
 
