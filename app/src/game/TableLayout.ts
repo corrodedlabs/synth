@@ -16,6 +16,9 @@ export interface ResponsiveTableLayout {
   readonly handWidthScale: number;
   readonly handCardScale: number;
   readonly tableCardScale: number;
+  // The width of a seat's ring. The partner's name sits beside theirs, so their
+  // card can lie just under it.
+  readonly markerSize: number;
 }
 
 const clamp = (value: number, minimum: number, maximum: number) =>
@@ -52,6 +55,7 @@ export function responsiveTableLayout(width: number, height: number): Responsive
       handWidthScale: clamp(width / 1100, 0.58, 0.78),
       handCardScale: 0.68,
       tableCardScale: 0.62,
+      markerSize,
     };
   }
 
@@ -85,6 +89,7 @@ export function responsiveTableLayout(width: number, height: number): Responsive
       handWidthScale: clamp(width / 500, 0.7, 0.84) * squaring,
       handCardScale: (width <= 375 ? 1.08 : 1.12) * squaring,
       tableCardScale: 1.08 * squaring,
+      markerSize,
     };
   }
 
@@ -119,6 +124,7 @@ export function responsiveTableLayout(width: number, height: number): Responsive
     handWidthScale: clamp(width / 1024, 0.8, 1),
     handCardScale: short ? 0.86 : 1,
     tableCardScale: short ? 0.76 : 0.95,
+    markerSize,
   };
 }
 

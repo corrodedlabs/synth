@@ -224,17 +224,52 @@ export class GameState {
     this.hand.setScreenCenter(this.tableLayout.handCenter, this.tableLayout.viewport);
     this.fitHandAboveStatus();
     this.playArea.setCardScale(this.tableLayout.tableCardScale);
-    this.playArea.setViewportLayout(this.tableLayout);
-    this.dealerDeck.setLayout(this.tableLayout);
-    this.positionSeatAnchors();
-    // The middle of the trick's cross, where a message covers the least.
-    const { playedCards } = this.tableLayout;
-    document.documentElement.style.setProperty(
-      "--table-middle",
-      `${(playedCards[0].y + playedCards[2].y) / 2}px`
-    );
+    this.layTrick();
     // re-laying out the fan flattens a raised card — it must not stay armed
     this.dragControls.clearSelection();
+  }
+
+  // The trick is a cross between the partner and our hand, laid out from what
+  // is on screen: the partner's card just under their ring, ours just above the fan, and the side seats
+  // with their cards level with the middle of the two. So each card lies in front
+  // of whoever threw it, and the partner's never sits down by ours.
+  private layTrick() {
+    const canvas = this.sceneManager.domElement;
+    const base = this.tableLayout;
+    const fanTop = this.hand.fanScreenExtent(canvas, 8).top;
+    let layout = base;
+    // A card's size on screen depends on where it lies, so settle it twice.
+    for (let pass = 0; pass < 2; pass++) {
+      this.playArea.setViewportLayout(layout);
+      const slots = this.playArea.slotScreenBounds(canvas, base.tableCardScale);
+      const half = (seat: number) => (slots[seat].bottom - slots[seat].top) / 2;
+      const topY = base.opponentSeats[2].y + base.markerSize / 2 + Math.max(8, half(2) * 0.3) + half(2);
+      const bottomY = Math.min(base.playedCards[0].y, fanTop - Math.max(12, half(0) * 0.3) - half(0));
+      const middle = (topY + bottomY) / 2;
+      layout = {
+        ...base,
+        opponentSeats: {
+          1: { ...base.opponentSeats[1], y: middle },
+          2: base.opponentSeats[2],
+          3: { ...base.opponentSeats[3], y: middle },
+        },
+        playedCards: {
+          0: { ...base.playedCards[0], y: bottomY },
+          1: { ...base.playedCards[1], y: middle },
+          2: { ...base.playedCards[2], y: topY },
+          3: { ...base.playedCards[3], y: middle },
+        },
+      };
+    }
+    this.tableLayout = layout;
+    this.playArea.setViewportLayout(layout);
+    this.dealerDeck.setLayout(layout);
+    this.positionSeatAnchors();
+    // The middle of the trick's cross, where a message covers the least.
+    document.documentElement.style.setProperty(
+      "--table-middle",
+      `${(layout.playedCards[0].y + layout.playedCards[2].y) / 2}px`
+    );
   }
 
   // The light that throws the cards' shadows, as a direction, and the plane
@@ -1158,6 +1193,7 @@ export class GameState {
         this.ui.clearStatus("Dealing…", "Starting…");
         // the status line is laid out for the table only now
         this.fitHandAboveStatus();
+        this.layTrick();
         // a live table always offers a way out (not in ?mock=1 — no server)
         this.ui.setLeaveMatchVisible(this.session !== null);
         // our packet has landed: the face-down flight gives way to the cards

@@ -2251,6 +2251,56 @@ body {
   }
 }
 
+/* ------------------------------------------- the partner, on a wide table */
+
+/* The partner's name goes right of the ring and their call and turn word left of
+   it, so their card can lie just under the ring and read as theirs, rather than
+   down in the middle of the trick under their name. (Phones held sideways set
+   their own offsets below.) */
+@media (min-width: 701px) {
+  #seat-label-2 .player-copy {
+    top: calc(50% - 22px);
+    left: calc(50% + 54px);
+    max-width: min(260px, calc(50vw - 64px));
+    transform: none;
+  }
+  #seat-label-2 .partner-tag {
+    top: calc(50% + 4px);
+    left: calc(50% + 54px);
+    transform: none;
+  }
+  #seat-label-2 .seat-action {
+    left: auto;
+    right: calc(50% + 52px);
+  }
+  #seat-label-2[data-turn]::after {
+    left: auto;
+    right: calc(50% + 52px);
+  }
+}
+
+@media (max-width: 700px) {
+  #seat-label-2 .player-copy {
+    top: calc(50% - 20px);
+    left: calc(50% + 41px);
+    max-width: calc(50vw - 52px);
+    transform: none;
+  }
+  #seat-label-2 .partner-tag {
+    top: calc(50% + 3px);
+    left: calc(50% + 41px);
+    transform: none;
+  }
+  #seat-label-2 .seat-action {
+    left: auto;
+    right: calc(50% + 38px);
+  }
+  #seat-label-2[data-turn]::after {
+    left: auto;
+    right: calc(50% + 38px);
+  }
+}
+
 /* -------------------------------------- short windows, phones held sideways */
 
 @media (max-height: 550px) and (orientation: landscape) {
