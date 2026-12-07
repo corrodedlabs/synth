@@ -1017,8 +1017,12 @@ export class UiOverlay {
       const partner = document.getElementById("seat-label-2");
       const tag = partner?.querySelector<HTMLElement>(".partner-tag");
       const marker = partner?.querySelector<HTMLElement>(".seat-marker");
+      // The partner's name and tag sit beside the ring, so whichever reaches lower is their bottom.
+      const partnerTop = partner ? partner.offsetTop - partner.offsetHeight / 2 : 0;
       const partnerBottom =
-        partner && tag ? partner.offsetTop - partner.offsetHeight / 2 + tag.offsetTop + tag.offsetHeight : scoreBottom;
+        partner && tag && marker
+          ? partnerTop + Math.max(tag.offsetTop + tag.offsetHeight, marker.offsetTop + marker.offsetHeight)
+          : scoreBottom;
       if (fanTop !== null) {
         const onCards = prompt.offsetTop + prompt.offsetHeight + FAN_CLEARANCE - fanTop;
         const underPartner = prompt.offsetTop - partnerBottom - PROMPT_CLEARANCE;
@@ -1049,6 +1053,14 @@ export class UiOverlay {
     this.uiLayer.style.setProperty("--prompt-rise", `${promptRise}px`);
     // the opening-hand cue goes above the prompt, however many rows its bids take
     if (prompt) this.uiLayer.style.setProperty("--prompt-height", `${prompt.offsetHeight}px`);
+    // Where the seats have to move out of the way, the prompt waits for them before it comes in,
+    // rather than landing on their names while they slide.
+    const lifting =
+      prompt !== undefined &&
+      (`${Math.max(0, sideLift)}px` !== this.uiLayer.style.getPropertyValue("--seat-lift") ||
+        `${partnerLift}px` !== this.uiLayer.style.getPropertyValue("--partner-lift")) &&
+      (sideLift > 0 || partnerLift > 0);
+    this.uiLayer.classList.toggle("seats-making-room", lifting);
     this.uiLayer.style.setProperty("--seat-lift", `${Math.max(0, sideLift)}px`);
     this.uiLayer.style.setProperty("--partner-lift", `${partnerLift}px`);
   }

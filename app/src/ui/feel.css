@@ -693,6 +693,8 @@ body {
 /* Our own call would land on the prompt, which already says where the bid stands. */
 #ui-layer:has(#bid-panel:not(.hidden)) #seat-action-0 {
   opacity: 0;
+  /* at once: a fade would leave it on the prompt as that comes in */
+  transition: none;
 }
 
 /* ------------------------------------------------------ table moments */
@@ -764,6 +766,11 @@ body {
   padding: 8px 10px 10px;
   background: rgba(253, 250, 243, 0.95);
   animation: prompt-in 200ms ease-out both;
+}
+/* The seats slide out of its way in 200ms first (see makeRoomForPrompt). */
+#ui-layer.seats-making-room #bid-panel,
+#ui-layer.seats-making-room #trump-panel {
+  animation-delay: 200ms;
 }
 @keyframes prompt-in {
   from { opacity: 0; transform: translate(-50%, 10px); }
