@@ -76,6 +76,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.synth.app.GameController
+import dev.synth.app.TableBridge
 import dev.synth.app.TrumpReveal
 import dev.synth.core.AbandonChoice
 import dev.synth.core.ArrangementPreset
@@ -123,36 +124,18 @@ private val Suit.glyph: String
     }
 private val Suit.ink: Color get() = if (this == Suit.HEARTS || this == Suit.DIAMONDS) Red else Ink
 
-/** Where the table draws each seat, in dp. A port of table_layout's seat points in native/src/table.c. */
+/** Where the table draws each seat, in dp. */
 private data class Spot(val x: Float, val y: Float)
 
+/**
+ * The table's own seat points (table_fitted_layout in native/src/table.c), so the rings line up with the cards: the
+ * side seats sit level with the middle of the trick, which the table fits to the cards' size on screen. Seat 0 is
+ * our card, except on a phone on its side, where our call shows a little above it.
+ */
 private fun seatSpots(width: Float, height: Float): List<Spot> {
-    val shortLandscape = height <= 550 && width > height
-    val compact = width <= 700
-    return when {
-        shortLandscape -> {
-            val marker = if (compact) 60f else 64f
-            val sideX = marker / 2 + 18
-            val topY = (height * 0.2f).coerceIn(72f, 88f)
-            val sideY = height * 0.52f
-            listOf(Spot(width / 2, height * 0.56f), Spot(width - sideX, sideY), Spot(width / 2, topY), Spot(sideX, sideY))
-        }
-        compact -> {
-            val sideX = 66f / 2 + 19
-            val topY = (height * 0.16f).coerceIn(118f, 150f)
-            val sideY = (height * 0.43f).coerceIn(topY + 155, maxOf(topY + 155, height * 0.48f))
-            val bottomY = sideY + (height * 0.11f).coerceIn(75f, 102f)
-            listOf(Spot(width / 2, bottomY), Spot(width - sideX, sideY), Spot(width / 2, topY), Spot(sideX, sideY))
-        }
-        else -> {
-            val sideX = (width * 0.12f).coerceIn(100f, 220f)
-            val topY = (height * 0.14f).coerceIn(112f, 138f)
-            val topCardY = topY + 168
-            val sideY = if (height < 700) topCardY + 58 else maxOf(height * 0.46f, topCardY + 70)
-            val bottomY = if (height < 700) sideY + 36 else sideY + (height * 0.11f).coerceIn(68f, 105f)
-            listOf(Spot(width / 2, bottomY), Spot(width - sideX, sideY), Spot(width / 2, topY), Spot(sideX, sideY))
-        }
-    }
+    val l = TableBridge.layout(width, height)
+    val ours = if (height <= 550 && width > height) height * 0.56f else l[7]
+    return listOf(Spot(l[6], ours), Spot(l[0], l[1]), Spot(l[2], l[3]), Spot(l[4], l[5]))
 }
 
 /**
@@ -163,7 +146,7 @@ private fun seatSpots(width: Float, height: Float): List<Spot> {
 private fun fanTopFromBottom(width: Dp, height: Dp): Float =
     if (width > 700.dp) 0.31f else 0.3f + 0.06f * maxOf(0f, width / height - 0.55f)
 
-/** On a phone on its side, the prompts start below the partner's name. The height is seatSpots' top seat. */
+/** On a phone on its side, the prompts start below the partner's ring. The height is table_layout's top seat. */
 private fun sidewaysPromptTop(height: Dp): Dp = (height * 0.2f).coerceIn(72.dp, 88.dp) + 50.dp
 
 private enum class Popover { NONE, MENU, SORT, EMOTE }
@@ -182,7 +165,7 @@ internal fun PlayOverlay(controller: GameController) {
         val landscape = width > height
         val model = controller.uiModel
         val pending = model.pendingRequest
-        val spots = seatSpots(width.value, height.value)
+        val spots = remember(width, height) { seatSpots(width.value, height.value) }
         val showingResult = model.phase == GamePhase.HAND_FINISHED || model.phase == GamePhase.FINISHED
         var popover by remember { mutableStateOf(Popover.NONE) }
         val toggle = { which: Popover -> popover = if (popover == which) Popover.NONE else which }
@@ -219,7 +202,7 @@ internal fun PlayOverlay(controller: GameController) {
 
         // In portrait the prompts sit just above the fan, where the player is already looking. A landscape
         // fan leaves no room there. A phone on its side has none between the seats either, so they hang from
-        // the top, below the partner's name. A tablet's taller table has its middle free: they sit there,
+        // the top, below the partner's ring. A tablet's taller table has its middle free: they sit there,
         // level with the side seats, as they do on the web.
         val roomy = landscape && height > SHORT_LANDSCAPE
         val promptTop = when {
@@ -596,41 +579,50 @@ private fun SeatMarker(controller: GameController, seat: Int, spot: Spot, landsc
         BrushedEnso(active)
         SeatFace(profile, controller.bidNotes.firstOrNull { it.seat == seat }?.text, controller.trickWin?.takeIf { it.seat == seat }?.key, landscape)
     }
-    // A landscape table has no line to spare between the partner and the prompts.
-    val partnerInline = landscape && seat == 2
-    val nameWidth = if (partnerInline) 150.dp else if (landscape) 72.dp else 96.dp
-    val nameX = cx.coerceIn(insetLeft + nameWidth / 2, screenWidth - insetRight - nameWidth / 2) - nameWidth / 2
+    // The partner's name and "partner" sit right of their ring, and their turn word left of it, so their card can
+    // lie just under the ring and read as theirs. The side seats keep their names below the ring.
+    val partner = seat == 2
+    val centreY = spot.y.dp
+    val beside = cx + ring / 2 + 8.dp
+    val nameWidth = if (partner) (screenWidth - insetRight - 8.dp - beside).coerceAtMost(180.dp) else if (landscape) 72.dp else 96.dp
+    val nameX = if (partner) beside else cx.coerceIn(insetLeft + nameWidth / 2, screenWidth - insetRight - nameWidth / 2) - nameWidth / 2
     Txt(
-        if (partnerInline) "${profile.displayName} · partner" else profile.displayName,
-        Modifier.absoluteOffset(nameX, top + ring + 4.dp).width(nameWidth),
+        profile.displayName,
+        Modifier.absoluteOffset(nameX, if (partner) centreY - 20.dp else top + ring + 4.dp).width(nameWidth),
         size = 15,
         weight = if (active) FontWeight.W600 else FontWeight.W400,
         color = if (active) Red else Ink,
         opacity = if (active) 1f else 0.78f,
+        align = if (partner) TextAlign.Start else TextAlign.Center,
         maxLines = 1,
     )
-    // Once their card is down the turn has moved on, though the next request may not have come yet: the
-    // card flies out under this line, and the partner's lands just below it.
-    val playedThisTrick = model.playedCards.any { it.playerIndex == seat }
-    if (active && !playedThisTrick && model.phase != GamePhase.HAND_FINISHED && controller.bidNotes.none { it.seat == seat }) {
-        // A call takes over from this when it lands, beside the ring.
-        val below = if (landscape) 21.dp else if (seat == 2) 40.dp else 23.dp
-        val x = if (landscape && seat == 2) cx + ring / 2 + 4.dp else nameX
+    if (partner) {
         Txt(
-            turnWord(model.phase) + "…",
-            Modifier.absoluteOffset(x, if (landscape && seat == 2) top + 6.dp else top + ring + below).width(nameWidth),
-            size = 15,
-            weight = FontWeight.W600,
-            color = Red,
+            "partner",
+            Modifier.absoluteOffset(nameX, centreY + 2.dp).width(nameWidth),
+            size = 12,
+            opacity = 0.55f,
+            align = TextAlign.Start,
             maxLines = 1,
         )
     }
-    if (seat == 2 && !landscape) {
+    // Once their card is down the turn has moved on, though the next request may not have come yet: the
+    // card flies out under this line.
+    val playedThisTrick = model.playedCards.any { it.playerIndex == seat }
+    if (active && !playedThisTrick && model.phase != GamePhase.HAND_FINISHED && controller.bidNotes.none { it.seat == seat }) {
+        // A call takes over from this when it lands, beside the ring.
+        val turnWidth = 110.dp
         Txt(
-            "partner",
-            Modifier.absoluteOffset(nameX, top + ring + 23.dp).width(nameWidth),
-            size = 12,
-            opacity = 0.55f,
+            turnWord(model.phase) + "…",
+            if (partner) {
+                Modifier.absoluteOffset(cx - ring / 2 - 8.dp - turnWidth, centreY - 10.dp).width(turnWidth)
+            } else {
+                Modifier.absoluteOffset(nameX, top + ring + if (landscape) 21.dp else 23.dp).width(nameWidth)
+            },
+            size = 15,
+            weight = FontWeight.W600,
+            color = Red,
+            align = if (partner) TextAlign.End else TextAlign.Center,
             maxLines = 1,
         )
     }
@@ -1319,14 +1311,15 @@ private fun BidNoteAt(text: String, spot: Spot, seat: Int, landscape: Boolean, s
         seat == 0 && landscape -> spot.x.dp - NOTE_WIDTH / 2 to spot.y.dp - 4.dp
         // Just above the fan, where our own bid panel was.
         seat == 0 -> spot.x.dp - NOTE_WIDTH / 2 to screenHeight * (1 - fanTopFromBottom(screenWidth, screenHeight)) - NOTE_HEIGHT + 4.dp
-        seat == 1 -> centre - ring / 2 - NOTE_GAP - NOTE_WIDTH to spot.y.dp - NOTE_HEIGHT / 2
+        // The right seat's call faces the table. The partner's sits left of their ring, their name being right of it.
+        seat == 1 || seat == 2 -> centre - ring / 2 - NOTE_GAP - NOTE_WIDTH to spot.y.dp - NOTE_HEIGHT / 2
         else -> centre + ring / 2 + NOTE_GAP to spot.y.dp - NOTE_HEIGHT / 2
     }
     Box(
         Modifier.absoluteOffset(x, y).size(NOTE_WIDTH, NOTE_HEIGHT).testTag("bid-note-$seat"),
         contentAlignment = when (seat) {
             0 -> Alignment.Center
-            1 -> Alignment.CenterEnd
+            1, 2 -> Alignment.CenterEnd
             else -> Alignment.CenterStart
         },
     ) {
