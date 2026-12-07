@@ -47,6 +47,7 @@ These read production. Reading is fine. Don't change anything on the fly.io mach
 |---|---|
 | Diagnostics reports from the Android app, newest first: id, time (UTC), JSON | `fly ssh console -a twenty-eight-game -C "racket /app/reports.rkt 20"` |
 | The same, as JSON only, for `jq` | add `\| cut -d' ' -f3- \| jq .` |
+| Play online searches, per day for the last 7 days: searches, share that found another human, median wait, share that pressed bots-now, late finds | `fly ssh console -a twenty-eight-game -C "racket /app/searches.rkt 7"` |
 | Game server logs, live | `fly logs -a twenty-eight-game` |
 | Game server logs, recent only, without following | `fly logs -a twenty-eight-game --no-tail` |
 | Android crashes and ANRs, across players | Play Console → Monitor and improve → Android vitals → Crashes and ANRs |
