@@ -18,9 +18,12 @@ Server events drive a pure reducer; rendering reacts to dispatched actions
   start screen — until the snapshot restores or the match is gone),
   `GameState.ts` (dispatch → Three.js/DOM rendering), `Card.ts`/`Hand.ts`/
   `PlayArea.ts` (scene objects), `MockGameProgram.ts` (`?mock=1` offline mode)
-- `app/src/ui/UiOverlay.ts` — DOM overlay: start screen (incl. the `?join=`
-  invite-link entry and the standings panel), room browser (list is pushed
-  live by the server), lobby (share-invite button), bid/trump panels, the
+- `app/src/ui/UiOverlay.ts` — DOM overlay: start screen (Play online and
+  Play with friends; the friends step holds the Quick/Classic choice; incl.
+  the `?join=` invite-link entry and the standings panel), the Play online
+  search screen (`#search-panel`, driven only by the server's
+  `search-status` pushes: seats found, seconds left, play-bots-now, cancel),
+  lobby (share-invite button), bid/trump panels, the
   abandon (replace-with-bot) panel, the reconnecting holding screen (with
   an abandon-the-match escape), emote strip + bubbles, help overlay
 - `app/src/utils/Sound.ts` — synthesized Web Audio effects (card swishes,

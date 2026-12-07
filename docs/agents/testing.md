@@ -31,6 +31,7 @@ suites, headless — on each push.
    HEADED=1 node scripts/test-reconnect.mjs      "http://localhost:5179/?port=8082"
    HEADED=1 node scripts/test-lobby-controls.mjs "http://localhost:5179/?port=8082"
    HEADED=1 node scripts/test-multi-tables.mjs   "http://localhost:5179/?port=8082"
+   HEADED=1 node scripts/test-play-online.mjs    "http://localhost:5179/?port=8082"  # server with SEARCH-WAIT-ALONE=20
    HEADED=1 node scripts/test-mobile.mjs         "http://localhost:5179/?port=8082"
    HEADED=1 node scripts/test-prompt-clearance.mjs "http://localhost:5179/?port=8082"  # CI: a few sizes
    HEADED=1 node scripts/test-restart.mjs        "http://localhost:5179/?port=8082"  # local only
@@ -55,7 +56,13 @@ suites, headless — on each push.
    - `test-lobby-controls.mjs` — standings panel, invite links (incl. a
      stale invite recovering to the start screen), kick bot/human, leave,
      close table, disconnect cleanup.
-   - `test-multi-tables.mjs` — several concurrent tables, room browser, join.
+   - `test-multi-tables.mjs` — two concurrent tables; the guest joins table B
+     by its invite link (there is no room browser any more).
+   - `test-play-online.mjs` — two pages search together and become partners
+     (seats 0 and 2) with two bots; when one leaves, a bot takes the seat with
+     no vote; a lone phone-sized page cancels, searches again and presses
+     Play with bots now. Start the server with `SEARCH-WAIT-ALONE=20` so the
+     two pages meet.
    - `test-mobile.mjs` — phone viewport (390×844, touch emulation): panels and
      hand must fit the screen, full hand played with real taps.
    - `test-prompt-clearance.mjs` — holds a real match on the bid and trump
@@ -86,7 +93,8 @@ is an independent user (own websocket, own identity):
 const page = await browser.newPage();
 await page.goto(url);
 await page.fill("#player-name", "Asha");
-await page.click("#create-button");        // or #browse-button + .room-row button
+await page.click("#friends-button");       // or #play-online for the search
+await page.click("#create-button");        // guests open the host's invite link
 ```
 
 Drive decisions through the `window.__game` debug bridge instead of 3D

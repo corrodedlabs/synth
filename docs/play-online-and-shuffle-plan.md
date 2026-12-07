@@ -92,6 +92,20 @@ then the deal. From there the protocol is unchanged.
 
 A searcher whose socket closes is dropped from the group (logged as `disconnected`).
 
+As built, a few details differ from the table above:
+
+- `find-match` replies with a bare `searching` ack; the first `search-status` is a separate push
+  (so a fourth searcher's reply can't land after `room-members`).
+- `names` lists every human in the group, the receiver included, in search order.
+- `play-bots-now` answers `match-starting` (or `not-searching` if the group already started);
+  `cancel-search` always answers `search-cancelled`; `find-match` before `connect-user` gets
+  `(error user-not-connected)`.
+- In an online match a leaver's seat produces only `seat-replaced`, never `seat-abandoned`.
+- The search log has one more column, `found_ms_left`: the least time left on the clock when
+  another human joined. It is what tells us whether a longer wait would have found more people.
+- The wait constants can be overridden with env vars: `SEARCH-WAIT-ALONE`, `SEARCH-WAIT-RECENT`,
+  `SEARCH-RECENT-WINDOW`, `SEARCH-WAIT-JOINED`, `SEARCH-WAIT-CAP`.
+
 ### How the server decides the wait
 
 One forming group at a time (Quick only, so there is one pool). Constants live together in
