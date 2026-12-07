@@ -343,6 +343,305 @@ static void start_collect(Table *t, int winner)
     t->trick_count = 0;
 }
 
+/* ---- The dealer's shuffle and deal, as the web's DealerDeck.ts shows them ---- */
+
+#define BACK_THICK 0.006f
+#define DECK_SCALE 0.82f
+#define KEEP_CLEAR 6.0f
+#define HUD_BAND 64.0f     /* the score along the top */
+
+int table_dealer_seat(int first_bidder)
+{
+    return ((first_bidder % 4) + 3) % 4;
+}
+
+static float deck_scale(const Table *t)
+{
+    return t->layout.table_card_scale * DECK_SCALE;
+}
+
+static float jitter(void)
+{
+    return ((float)rand() / (float)RAND_MAX - 0.5f) * 0.08f;
+}
+
+/* In front of the dealer: their trick lane, drawn `inward` towards the middle of the table, then nudged along
+ * the dealer's edge (-1 one side, +1 the other) for the shuffle's two piles. */
+static vec3 deck_anchor(const Table *t, int seat, int side, float inward)
+{
+    TablePoint centre = {0, 0};
+    for (int i = 0; i < 4; i++) {
+        centre.x += t->layout.played[i].x / 4;
+        centre.y += t->layout.played[i].y / 4;
+    }
+    TablePoint lane = t->layout.played[seat];
+    TablePoint spot = {lane.x + (centre.x - lane.x) * inward, lane.y + (centre.y - lane.y) * inward};
+    vec3 w = screen_on_plane(t, spot, PLANE_Y);
+    float off = (float)side * 0.36f * deck_scale(t);
+    if (seat % 2 == 0)
+        w.x += off;
+    else
+        w.z += off;
+    return w;
+}
+
+/* What the cards keep off, in CSS pixels: the screen's edges, the score's band and each seat's ring and
+ * name (the web's seat label is at most 120 wide). */
+static bool rect_clear(const Table *t, float l, float top, float r, float b)
+{
+    if (l < 0 || top < HUD_BAND || r > t->css_w || b > t->css_h)
+        return false;
+    for (int seat = 1; seat < 4; seat++) {
+        TablePoint s = t->layout.seats[seat];
+        if (l < s.x + 62 && r > s.x - 62 && top < s.y + 48 && b > s.y - 48)
+            return false;
+    }
+    return true;
+}
+
+static bool footprint_clear(const Table *t, const vec3 *points, int n, float half_x, float half_z)
+{
+    float density = t->view_w / t->css_w;
+    float l = 1e9f, top = 1e9f, r = -1e9f, b = -1e9f;
+    for (int i = 0; i < n; i++) {
+        for (int sx = -1; sx <= 1; sx += 2) {
+            for (int sz = -1; sz <= 1; sz += 2) {
+                TablePoint q = table_project(t, v3_add(points[i], v3((float)sx * half_x, 0, (float)sz * half_z)));
+                q.x /= density;
+                q.y /= density;
+                l = q.x < l ? q.x : l;
+                r = q.x > r ? q.x : r;
+                top = q.y < top ? q.y : top;
+                b = q.y > b ? q.y : b;
+            }
+        }
+    }
+    return rect_clear(t, l - KEEP_CLEAR, top - KEEP_CLEAR, r + KEEP_CLEAR, b + KEEP_CLEAR);
+}
+
+/* The least step in from the lane that keeps the whole shuffle off every seat and the score. */
+static float choose_inward(const Table *t, int seat)
+{
+    static const float steps[] = {0.12f, 0.25f, 0.4f, 0.55f, 0.7f};
+    float half = deck_scale(t) * 0.5f * 1.15f;
+    for (size_t i = 0; i < sizeof steps / sizeof *steps; i++) {
+        vec3 p[4] = {deck_anchor(t, seat, -1, steps[i]), deck_anchor(t, seat, 0, steps[i]), deck_anchor(t, seat, 1, steps[i])};
+        p[3] = v3_add(p[0], v3(0, 0.35f, 0));
+        if (footprint_clear(t, p, 4, half * CARD_W, half * CARD_H))
+            return steps[i];
+    }
+    return steps[sizeof steps / sizeof *steps - 1];
+}
+
+/* Where a packet lands: ours at the hand, an opponent's towards their seat, short of their name. */
+static vec3 packet_target(const Table *t, int seat)
+{
+    static const float ours[] = {0, 0.25f, 0.5f, 0.75f, 1};
+    static const float theirs[] = {0.5f, 0.35f, 0.2f, 0, -0.15f, -0.3f};
+    TablePoint from = seat == 0 ? t->layout.hand_center : t->layout.played[seat];
+    TablePoint to = seat == 0 ? t->layout.played[0] : t->layout.seats[seat];
+    const float *reach = seat == 0 ? ours : theirs;
+    int count = seat == 0 ? 5 : 6;
+    float plane = seat == 0 ? HAND_Y : PLANE_Y;
+    float size = deck_scale(t) * (seat == 0 ? 1.1f : 0.45f) * 1.15f;
+    /* packets to the side seats turn a quarter on the way */
+    float half_x = (seat % 2 ? CARD_H : CARD_W) * 0.5f * size, half_z = (seat % 2 ? CARD_W : CARD_H) * 0.5f * size;
+    vec3 w = v3(0, 0, 0);
+    for (int i = 0; i < count; i++) {
+        TablePoint p = {from.x + (to.x - from.x) * reach[i], from.y + (to.y - from.y) * reach[i]};
+        w = screen_on_plane(t, p, plane);
+        /* the end of the flight still carries some of its arc */
+        vec3 pts[2] = {w, v3_add(w, v3(0, 0.3f, 0))};
+        if (footprint_clear(t, pts, 2, half_x, half_z))
+            break;
+    }
+    return w;
+}
+
+static vec3 level(vec3 base, int height)
+{
+    return v3_add(base, v3(0, (float)(height + 1) * BACK_THICK, 0));
+}
+
+static void back_move(Table *t, int i, vec3 to, float start, float end, float arc, float yaw, float scale, bool vanish)
+{
+    TableBack *b = &t->backs[i];
+    if (b->move_count == TABLE_BACK_MOVES)
+        return;
+    const TableBackMove *last = b->move_count ? &b->moves[b->move_count - 1] : NULL;
+    b->moves[b->move_count++] = (TableBackMove){
+        .start = start, .end = end,
+        .from = last ? last->to : b->rest, .to = to, .arc = arc,
+        .from_yaw = last ? last->to_yaw : b->yaw, .to_yaw = yaw,
+        .from_scale = last ? last->to_scale : b->scale, .to_scale = scale,
+        .vanish = vanish,
+    };
+}
+
+/* The top four of the deck to each seat in turn, from the first bidder. */
+static void plan_round(Table *t, int first, float start, float seconds)
+{
+    float stretch = seconds / (0.110f * 3 + 0.320f);
+    for (int k = 0; k < 4 && t->back_stack_count >= 4; k++) {
+        int seat = (first + k) % 4;
+        float begin = start + (float)k * 0.110f * stretch, end = begin + 0.320f * stretch;
+        vec3 target = packet_target(t, seat);
+        for (int h = 0; h < 4; h++) {
+            int i = t->back_stack[t->back_stack_count - 4 + h];
+            const TableBack *b = &t->backs[i];
+            const TableBackMove *last = b->move_count ? &b->moves[b->move_count - 1] : NULL;
+            float yaw = (last ? last->to_yaw : b->yaw) + (seat % 2 ? NM_PI / 2 : 0);
+            float scale = deck_scale(t) * (seat == 0 ? 1.1f : 0.45f);
+            back_move(t, i, level(target, h), begin, end, 0.45f, yaw, scale, true);
+        }
+        t->back_stack_count -= 4;
+    }
+}
+
+static void clear_moves(Table *t)
+{
+    for (int i = 0; i < TABLE_DECK; i++)
+        t->backs[i].move_count = 0;
+}
+
+static void cmd_shuffle(Table *t, int first, float shuffle_s, float round_s)
+{
+    clear_moves(t);
+    t->back_stack_count = 0;
+    t->backs_until = 0;
+    if (shuffle_s + round_s <= 0)
+        return;
+    t->dealer = table_dealer_seat(first);
+    t->deck_inward = choose_inward(t, t->dealer);
+    float scale = deck_scale(t);
+    vec3 left = deck_anchor(t, t->dealer, -1, t->deck_inward);
+    vec3 middle = deck_anchor(t, t->dealer, 0, t->deck_inward);
+    vec3 right = deck_anchor(t, t->dealer, 1, t->deck_inward);
+    vec3 hand = v3_add(left, v3(0, 0.35f, 0));
+    float clock = 0;
+
+    /* The last hand's tricks, one pile per team, drop onto the table and one goes on the other. */
+    for (int i = 0; i < TABLE_DECK; i++) {
+        TableBack *b = &t->backs[i];
+        vec3 base = i < 16 ? left : right;
+        b->rest = v3_add(level(base, i % 16), v3(0, 0.3f, 0));
+        b->yaw = jitter();
+        b->scale = scale;
+        back_move(t, i, level(base, i % 16), 0, 0.130f, 0, b->yaw, scale, false);
+    }
+    clock += 0.130f;
+    for (int i = 16; i < TABLE_DECK; i++)
+        back_move(t, i, level(left, i), clock, clock + 0.170f, 0.25f, jitter(), scale, false);
+    clock += 0.170f;
+    int stack[TABLE_DECK], n = TABLE_DECK;
+    for (int i = 0; i < TABLE_DECK; i++)
+        stack[i] = i;
+
+    /* Two overhand shuffles: up into the dealer's hand, then small packets off the top onto the other side. */
+    for (int pass = 0; pass < 2; pass++) {
+        for (int h = 0; h < n; h++)
+            back_move(t, stack[h], level(hand, h), clock, clock + 0.120f, 0, jitter(), scale, false);
+        clock += 0.120f;
+        int pile[TABLE_DECK], m = 0;
+        while (n > 0) {
+            int size = 3 + rand() % 4;
+            if (size > n)
+                size = n;
+            for (int k = 0; k < size; k++) {
+                int card = stack[n - size + k];
+                back_move(t, card, level(right, m), clock, clock + 0.090f, 0.12f, jitter(), scale, false);
+                pile[m++] = card;
+            }
+            n -= size;
+            clock += 0.072f;
+        }
+        clock += 0.090f - 0.072f + 0.060f;
+        memcpy(stack, pile, sizeof pile);
+        n = m;
+    }
+
+    /* The cut: the top half slides off, the rest goes on top of it. */
+    int half = n / 2;
+    for (int h = 0; h < n - half; h++)
+        back_move(t, stack[half + h], level(middle, h), clock, clock + 0.150f, 0, jitter(), scale, false);
+    clock += 0.150f;
+    for (int h = 0; h < half; h++)
+        back_move(t, stack[h], level(middle, n - half + h), clock, clock + 0.170f, 0.3f, jitter(), scale, false);
+    clock += 0.170f;
+    t->back_stack_count = 0;
+    for (int h = half; h < n; h++)
+        t->back_stack[t->back_stack_count++] = stack[h];
+    for (int h = 0; h < half; h++)
+        t->back_stack[t->back_stack_count++] = stack[h];
+
+    /* Fit the nominal shuffle into the time asked for. */
+    float stretch = shuffle_s / clock;
+    for (int i = 0; i < TABLE_DECK; i++) {
+        for (int k = 0; k < t->backs[i].move_count; k++) {
+            t->backs[i].moves[k].start *= stretch;
+            t->backs[i].moves[k].end *= stretch;
+        }
+    }
+    plan_round(t, first, shuffle_s, round_s);
+    t->backs_at = t->now;
+    t->backs_until = t->now + shuffle_s + round_s;
+}
+
+static void cmd_deal_round(Table *t, int first, float round_s)
+{
+    clear_moves(t);
+    t->backs_until = 0;
+    if (round_s <= 0 || t->back_stack_count < 16) {
+        nm_log("table: no deck to deal from");
+        t->back_stack_count = 0;
+        return;
+    }
+    t->dealer = table_dealer_seat(first);
+    t->deck_inward = choose_inward(t, t->dealer);
+    vec3 base = deck_anchor(t, t->dealer, 0, t->deck_inward);
+    float drop = round_s * 0.18f, scale = deck_scale(t);
+    /* The set-aside deck drops back in front of the dealer, then goes round. */
+    for (int h = 0; h < t->back_stack_count; h++) {
+        TableBack *b = &t->backs[t->back_stack[h]];
+        b->rest = v3_add(level(base, h), v3(0, 0.3f, 0));
+        b->yaw = jitter();
+        b->scale = scale;
+        back_move(t, t->back_stack[h], level(base, h), 0, drop, 0, b->yaw, scale, false);
+    }
+    plan_round(t, first, drop, round_s - drop);
+    t->backs_at = t->now;
+    t->backs_until = t->now + round_s;
+}
+
+bool table_back_pose(const Table *t, int i, TablePose *pose)
+{
+    if (i < 0 || i >= TABLE_DECK || t->now < t->backs_at || t->now > t->backs_until)
+        return false;
+    const TableBack *b = &t->backs[i];
+    if (b->move_count == 0)
+        return false;
+    float time = (float)(t->now - t->backs_at);
+    vec3 p = b->rest;
+    float yaw = b->yaw, scale = b->scale;
+    for (int k = 0; k < b->move_count; k++) {
+        const TableBackMove *m = &b->moves[k];
+        if (time < m->start)
+            break;
+        float u = m->end > m->start ? (time - m->start) / (m->end - m->start) : 1;
+        if (u > 1)
+            u = 1;
+        if (m->vanish && u >= 1)
+            return false;
+        float e = u < 0.5f ? 2 * u * u : 1 - (-2 * u + 2) * (-2 * u + 2) / 2;
+        p = v3_add(m->from, v3_scale(v3_sub(m->to, m->from), e));
+        p.y += m->arc * sinf(NM_PI * u);
+        yaw = m->from_yaw + (m->to_yaw - m->from_yaw) * e;
+        scale = m->from_scale + (m->to_scale - m->from_scale) * e;
+    }
+    *pose = (TablePose){.position = p, .rx = -NM_PI / 2, .rz = yaw, .scale = scale, .glow = 0};
+    return true;
+}
+
 static void log_line(Table *t, const char *line)
 {
     if (t->on_log)
@@ -381,6 +680,18 @@ void table_command(Table *t, const char *text)
 
     if (!strcmp(word, "reset")) {
         reset_table(t);
+        /* the show stops; a set-aside deck is kept for its second round */
+        t->backs_until = 0;
+    } else if (!strcmp(word, "shuffle") || !strcmp(word, "dealround")) {
+        bool shuffle = word[0] == 's';
+        char *a = strtok_r(NULL, " ", &save), *b = strtok_r(NULL, " ", &save), *c = strtok_r(NULL, " ", &save);
+        int first = a ? atoi(a) : -1;
+        if (first < 0 || first > 3 || !b || (shuffle && !c))
+            nm_log("table: bad command: %s", text);
+        else if (shuffle)
+            cmd_shuffle(t, first, atoi(b) / 1000.0f, atoi(c) / 1000.0f);
+        else
+            cmd_deal_round(t, first, atoi(b) / 1000.0f);
     } else if (!strcmp(word, "seats")) {
         const char *rest = text + 6;
         for (int i = 0; i < 4; i++) {
@@ -399,7 +710,12 @@ void table_command(Table *t, const char *text)
         }
     } else if (!strcmp(word, "deal") || !strcmp(word, "hand")) {
         bool staged = word[0] == 'd';
+        /* our packet has landed: whatever is still in the air gives way to the cards */
+        if (t->backs_until > t->now)
+            t->backs_until = t->now;
         if (!staged) {
+            /* a snapshot: no deal is in progress */
+            t->back_stack_count = 0;
             int keep[TABLE_MAX_TRICK];
             memcpy(keep, t->trick, sizeof keep);
             int trick_count = t->trick_count;
@@ -529,6 +845,8 @@ void table_update(Table *t, double now)
 bool table_busy(const Table *t, double now)
 {
     if (t->pending_winner >= 0)
+        return true;
+    if (now >= t->backs_at && now <= t->backs_until)
         return true;
     for (int i = 0; i < TABLE_DECK; i++) {
         const TableCard *c = &t->cards[i];

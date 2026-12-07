@@ -7,6 +7,10 @@
  * Commands, one per line:
  *   reset                                  clear the table
  *   seats <us>|<right>|<top>|<left>        names by view seat, '|'-separated
+ *   shuffle <first> <shuffle ms> <round ms>  the dealer (on the first bidder's left) gathers, gives two
+ *                                          overhand shuffles and a cut, then deals a packet of four face down
+ *                                          to each seat from <first>. The 16 left are set aside.
+ *   dealround <first> <round ms>           the set-aside 16 go round as the second packets
  *   deal <card> <card> ...                 cards arrive in the fan, staggered
  *   hand <card> ...                        the fan is exactly these, in place (a reconnect's snapshot)
  *   order <card> ...                       rearrange the fan
@@ -48,6 +52,24 @@ typedef struct {
     float x, y;
 } TablePoint;
 
+/* One step of a face-down card in the dealer's shuffle and deal. Times are seconds from the show's start. */
+typedef struct {
+    float start, end;
+    vec3 from, to;
+    float arc, from_yaw, to_yaw, from_scale, to_scale;
+    bool vanish;           /* dealt: it leaves the table when it lands */
+} TableBackMove;
+
+#define TABLE_BACK_MOVES 12
+
+/* The dealer's cards carry no identity: they're all backs, and the server alone knows the order. */
+typedef struct {
+    vec3 rest;             /* where it lies before its first move */
+    float yaw, scale;
+    int move_count;
+    TableBackMove moves[TABLE_BACK_MOVES];
+} TableBack;
+
 /* The web client's responsive layout, in CSS pixels (TableLayout.ts). */
 typedef struct {
     TablePoint seats[4];   /* seats[0] is unused: our identity is the hand */
@@ -84,6 +106,13 @@ typedef struct {
     int pending_winner;    /* of the trick being shown; collected when reveal_at passes */
     double reveal_at;
     int deal_count;        /* of the current packet, for the stagger */
+
+    TableBack backs[TABLE_DECK];
+    int back_stack[TABLE_DECK];  /* the dealer's deck, bottom first; 16 set aside between the rounds */
+    int back_stack_count;
+    int dealer;
+    float deck_inward;     /* how far in from the dealer's lane the deck lies, chosen per deal */
+    double backs_at, backs_until;  /* the show runs between these; nothing is drawn outside them */
 
     float css_w, css_h;    /* the view in CSS pixels */
     float view_w, view_h;  /* in real ones */
@@ -123,6 +152,11 @@ typedef struct {
     float rx, rz, scale, glow;
 } TablePose;
 bool table_pose(const Table *t, int card, TablePose *pose);
+/* One of the dealer's face-down cards, i in 0..TABLE_DECK-1. false when it isn't on the table. */
+bool table_back_pose(const Table *t, int i, TablePose *pose);
+/* The dealer's seat for a first bidder: play runs counter-clockwise and the player on the dealer's right
+ * speaks first. */
+int table_dealer_seat(int first_bidder);
 mat4 table_card_matrix(const Table *t, const TablePose *pose, float width, float height);
 
 /* A card's shadow on the table, for simple_shadow. */

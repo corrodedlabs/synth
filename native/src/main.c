@@ -249,6 +249,38 @@ static void draw_names(App *app)
     }
 }
 
+/* The dealer's face-down cards, lowest first: there's no depth buffer, so a pile is drawn from the table up. */
+static void draw_dealer_deck(App *app)
+{
+    Table *t = &app->table;
+    TablePose poses[TABLE_DECK];
+    int n = 0;
+    for (int i = 0; i < TABLE_DECK; i++)
+        if (table_back_pose(t, i, &poses[n]))
+            n++;
+    for (int i = 1; i < n; i++) {
+        TablePose p = poses[i];
+        int j = i - 1;
+        while (j >= 0 && poses[j].position.y > p.position.y) {
+            poses[j + 1] = poses[j];
+            j--;
+        }
+        poses[j + 1] = p;
+    }
+    /* A pile casts one shadow, not one per card: only a card with nothing lying on it casts. */
+    for (int i = 0; i < n; i++) {
+        bool covered = false;
+        for (int j = i + 1; j < n && !covered; j++) {
+            float dx = poses[j].position.x - poses[i].position.x, dz = poses[j].position.z - poses[i].position.z;
+            covered = dx * dx + dz * dz < 0.15f * 0.15f;
+        }
+        if (!covered)
+            draw_shadow(app, &poses[i], NULL, false);
+    }
+    for (int i = 0; i < n; i++)
+        draw_card(app, TABLE_BACK, &poses[i], false);
+}
+
 static void draw_table(App *app)
 {
     Table *t = &app->table;
@@ -273,6 +305,7 @@ static void draw_table(App *app)
         draw_shadow(app, &pose, covered ? &next : NULL, in_fan);
     }
     draw_names(app);
+    draw_dealer_deck(app);
     bool any_legal = false;
     for (int i = 0; i < t->hand_count; i++)
         any_legal = any_legal || t->legal[t->hand[i]];
@@ -291,22 +324,24 @@ static const struct {
     const char *command;
 } DEMO[] = {
     {0.2, "seats You|Asha|Ravi|Meera"},
-    {0.3, "deal hearts-J spades-9 clubs-A diamonds-10"},
-    {0.31, "sound deal"},
-    {1.2, "deal spades-K hearts-Q clubs-8 diamonds-7"},
-    {1.21, "sound deal"},
-    {2.2, "active 1"},
-    {2.3, "play 1 hearts-9"},
-    {2.31, "sound card"},
-    {3.0, "active 2"},
-    {3.1, "play 2 hearts-A"},
-    {3.11, "sound card"},
-    {3.8, "active 3"},
-    {3.9, "play 3 hearts-7"},
-    {3.91, "sound card"},
-    {4.6, "active 0"},
-    {4.61, "sound turn"},
-    {4.7, "legal hearts-J hearts-Q"},
+    {0.3, "shuffle 0 1450 650"},
+    {2.4, "deal hearts-J spades-9 clubs-A diamonds-10"},
+    {2.41, "sound deal"},
+    {3.2, "dealround 0 650"},
+    {3.85, "deal spades-K hearts-Q clubs-8 diamonds-7"},
+    {3.86, "sound deal"},
+    {4.8, "active 1"},
+    {4.9, "play 1 hearts-9"},
+    {4.91, "sound card"},
+    {5.6, "active 2"},
+    {5.7, "play 2 hearts-A"},
+    {5.71, "sound card"},
+    {6.4, "active 3"},
+    {6.5, "play 3 hearts-7"},
+    {6.51, "sound card"},
+    {7.2, "active 0"},
+    {7.21, "sound turn"},
+    {7.3, "legal hearts-J hearts-Q"},
 };
 
 int main(int argc, char **argv)

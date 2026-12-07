@@ -13,6 +13,7 @@ import { ScoreHud } from "../ui/ScoreHud";
 import type { HudTrump } from "../ui/ScoreHud";
 import { createPlayerIdentity, SEAT_NAMES, trumpRevealCaption, UiOverlay } from "../ui/UiOverlay";
 import { Card } from "./Card";
+import { DealerDeck } from "./DealerDeck";
 import { arrangedCardIds } from "./CardArrangement";
 import type { ArrangementMode, ArrangementPreset } from "./CardArrangement";
 import {
@@ -43,6 +44,7 @@ export class GameState {
   private table: Table;
   private hand: Hand;
   private playArea: PlayArea;
+  private dealerDeck: DealerDeck;
   private pacing = new GamePacing();
   private zenTextures: ZenCardTextures;
   private dragControls: DragControls;
@@ -90,6 +92,12 @@ export class GameState {
     this.playArea.setPacing(this.pacing.profile());
     this.playArea.setOnCardLand(() => this.sound.cardLand());
     this.zenTextures = new ZenCardTextures();
+    this.dealerDeck = new DealerDeck(
+      this.sceneManager.scene,
+      this.sceneManager.camera,
+      this.zenTextures.getBackTexture()
+    );
+    this.dealerDeck.setKeepOut(() => this.textKeepOut());
     this.feel = new GameFeel(this.sound, () => this.pacing.profile());
 
     this.dragControls = new DragControls(
@@ -214,6 +222,7 @@ export class GameState {
     this.hand.setScreenCenter(this.tableLayout.handCenter, this.tableLayout.viewport);
     this.playArea.setCardScale(this.tableLayout.tableCardScale);
     this.playArea.setViewportLayout(this.tableLayout);
+    this.dealerDeck.setLayout(this.tableLayout);
     this.positionSeatAnchors();
     // The middle of the trick's cross, where a message covers the least.
     const { playedCards } = this.tableLayout;
@@ -415,6 +424,7 @@ export class GameState {
         getModel: () => this.model,
         getPacing: () => this.pacing.profile(),
         status: (text) => this.ui.status(text),
+        presentDeal: (firstBidder, firstPacket) => this.presentDeal(firstBidder, firstPacket),
         emote: (seat, emote) => this.showEmote(seat, emote),
         leaderboard: (rows) => {
           this.ui.clearStatus("Connecting…");
@@ -677,6 +687,7 @@ export class GameState {
   // overlay; the model reset (RoomLeft / idle) happens in the reducer.
   private clearTableScene(clearArrangementStorage = true) {
     this.feel.cancelAll();
+    this.dealerDeck.clear();
     this.hand.cancelPendingDeals();
     this.resetArrangement(clearArrangementStorage);
     for (const card of [...this.hand.getCards()]) {
@@ -793,6 +804,32 @@ export class GameState {
 
   public playedCardScreenBounds() {
     return this.playArea.playedCardScreenBounds(this.sceneManager.domElement);
+  }
+
+  // Everything the dealer's cards must keep off: seat names, the score, the
+  // status line, the corner buttons and any prompt that is up.
+  private textKeepOut() {
+    const ids = [
+      "score-display", "contract", "status-line", "menu-button", "emote-button",
+      "table-moment", "bid-panel", "trump-panel", "trick-outcome",
+    ];
+    const elements = [
+      ...document.querySelectorAll<HTMLElement>("[id^=seat-label-]"),
+      ...ids.map((id) => document.getElementById(id)),
+    ];
+    return elements
+      .filter((element): element is HTMLElement => {
+        if (!element || element.closest(".hidden")) return false;
+        if (element.id === "status-line" && element.textContent?.trim() === "") return false;
+        const style = getComputedStyle(element);
+        return style.display !== "none" && style.visibility !== "hidden";
+      })
+      .map((element) => element.getBoundingClientRect())
+      .filter((rect) => rect.width > 0 && rect.height > 0);
+  }
+
+  public dealerDeckScreenBounds() {
+    return this.dealerDeck.screenBounds(this.sceneManager.domElement);
   }
 
   public handCardScreenBounds() {
@@ -926,6 +963,8 @@ export class GameState {
         this.ui.clearStatus("Dealing…", "Starting…");
         // a live table always offers a way out (not in ?mock=1 — no server)
         this.ui.setLeaveMatchVisible(this.session !== null);
+        // our packet has landed: the face-down flight gives way to the cards
+        this.dealerDeck.finishRound();
         // The server deals exactly two packets of four. The model already
         // owns all received cards; this only stages their arrival in the fan.
         const firstPacket = this.model.hand.length === action.cards.length;
@@ -1151,6 +1190,7 @@ export class GameState {
         // their name labels, and the match HUD
         this.feel.cancelAll();
         this.hand.cancelPendingDeals();
+        this.dealerDeck.clear();
         this.trumpRevealAnnounced = false;
         this.resetArrangement();
         for (const card of [...this.hand.getCards()]) {
@@ -1209,6 +1249,7 @@ export class GameState {
         this.ui.setInMatch(true);
         this.hand.setLifted([], true);
         this.hand.cancelPendingDeals();
+        this.dealerDeck.clear();
         this.trumpRevealAnnounced = this.model.trumpExposed;
         this.resetArrangement(false);
         for (const card of [...this.hand.getCards()]) {
@@ -1245,6 +1286,28 @@ export class GameState {
         break;
       }
     }
+  }
+
+  // The dealer's shuffle, cut and packets, before our cards are shown. Only
+  // live deals come here, so a rejoin never replays it. Returns how long the
+  // session holds the cards back; nothing waits on a hidden page.
+  private presentDeal(firstBidder: PlayerIndex, firstPacket: boolean): number {
+    const pacing = this.pacing.profile();
+    if (pacing.reducedMotion || document.hidden) {
+      this.dealerDeck.clear();
+      return 0;
+    }
+    if (!firstPacket) {
+      return this.dealerDeck.dealRound(firstBidder, pacing.dealRoundMs) ? pacing.dealRoundMs : 0;
+    }
+    // the table comes up for the shuffle, not after it
+    this.ui.hideLobby();
+    this.ui.hideSearch();
+    this.ui.setInMatch(true);
+    this.ui.setLeaveMatchVisible(this.session !== null);
+    this.sound.shuffle(pacing.shuffleMs / 1000);
+    this.dealerDeck.shuffleAndDeal(firstBidder, pacing.shuffleMs, pacing.dealRoundMs);
+    return pacing.shuffleMs + pacing.dealRoundMs;
   }
 
   private createCard(cardModel: CardModel) {

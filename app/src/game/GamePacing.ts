@@ -9,6 +9,11 @@ export interface GamePacingProfile {
   readonly cardPauseMs: number;
   readonly dealCardStaggerMs: number;
   readonly dealCompleteMs: number;
+  // The dealer gathers, shuffles and cuts before a hand's first packets go
+  // out, then each round of four packets flies to the seats. Our own cards
+  // are revealed only once their packet has landed.
+  readonly shuffleMs: number;
+  readonly dealRoundMs: number;
   readonly trickReadMs: number;
   readonly trickResolveMs: number;
   // Individual presentation milestones.
@@ -48,6 +53,9 @@ export function gamePacing(speed: GameSpeed = "standard", reducedMotion = false)
       cardPauseMs: 160,
       dealCardStaggerMs: 0,
       dealCompleteMs: 0,
+      // No shuffle or flying packets: the cards simply arrive.
+      shuffleMs: 0,
+      dealRoundMs: 0,
       trickReadMs: 900,
       trickResolveMs: 920,
       cardTravelMs: 0,
@@ -76,6 +84,10 @@ export function gamePacing(speed: GameSpeed = "standard", reducedMotion = false)
     // next auction or trump event is presented.
     dealCardStaggerMs,
     dealCompleteMs: dealCardStaggerMs * 3 + round(430 * scale),
+    // Gather, two overhand shuffles and a cut, then four packets of four:
+    // about two seconds in all at standard speed.
+    shuffleMs: round(1_450 * scale),
+    dealRoundMs: round(650 * scale),
     // All four cards remain readable before the winner is announced.
     trickReadMs: round(1_200 * scale),
     // Winner reveal plus collection must finish before the next lead.

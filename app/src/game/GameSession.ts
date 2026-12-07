@@ -20,6 +20,9 @@ export interface SessionCallbacks {
   readonly getModel: () => GameModel;
   readonly getPacing: () => GamePacingProfile;
   readonly status: (text: string) => void;
+  // A live deal is landing: show the dealer's shuffle (first packet only)
+  // and the packets going round. Returns how long to hold our cards back.
+  readonly presentDeal: (firstBidder: PlayerIndex, firstPacket: boolean) => number;
   // a table-mate's emote, already translated to a view seat
   readonly emote: (seat: PlayerIndex, emote: string) => void;
   // someone abandoned (display name) — show the replace-or-end choice
@@ -594,6 +597,14 @@ export class GameSession {
           if (model.seatNames === null && model.members.length === 4) {
             dispatch({ _tag: "SeatNamesSet", ...this.seatPresentation(model.members) });
           }
+          // Hand N's first bidder sits at server seat (N-1) mod 4; the
+          // dealer shuffles and deals from their left. Our cards are shown
+          // once our packet has landed. A rejoin's snapshot never comes here.
+          const hold = this.callbacks.presentDeal(
+            this.toView((this.callbacks.getModel().handNumber - 1) % 4),
+            this.callbacks.getModel().hand.length === 0
+          );
+          if (hold > 0) yield* Effect.sleep(`${hold} millis`);
           dispatch({ _tag: "HandDealt", cards: event.cards });
           yield* Effect.sleep(`${this.callbacks.getPacing().dealCompleteMs} millis`);
           return false;
