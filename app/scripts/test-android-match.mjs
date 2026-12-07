@@ -203,18 +203,20 @@ try {
   await sleep(500);
   if (ONLINE) {
     shot("0-start");
-    await tapTag("play-online");
-    for (let i = 0; i < 20 && (await phoneState()).phase !== "SEARCHING"; i++) await sleep(500);
-    check((await phoneState()).phase === "SEARCHING", "the phone is searching");
-    await sleep(2500);
-    check(hasTag("search-seconds") && hasTag("search-bots-now") && hasTag("search-cancel"),
-      "the search screen shows the seconds, Play with bots now and Cancel");
-    check(uiNodes().filter((n) => n.id === "search-seat-empty").length === 3, "alone: three empty seats");
-    shot("1-search-alone");
-
+    // The browser is ready first: the phone's lone wait is short, and a phone is slow to read.
     await page.goto(URL);
     await page.waitForSelector("#play-online", { state: "visible", timeout: 20000 });
     await page.fill("#player-name", "Browser");
+    await tapTag("play-online");
+    for (let i = 0; i < 20 && (await phoneState()).phase !== "SEARCHING"; i++) await sleep(300);
+    check((await phoneState()).phase === "SEARCHING", "the phone is searching");
+    await sleep(1200);
+    shot("1-search-alone");
+    const alone = uiNodes();
+    check(["search-seconds", "search-bots-now", "search-cancel"].every((tag) => alone.some((n) => n.id === tag)),
+      "the search screen shows the seconds, Play with bots now and Cancel");
+    check(alone.filter((n) => n.id === "search-seat-empty").length === 3, "alone: three empty seats");
+
     await page.click("#play-online");
     await page.waitForFunction(() => window.__game.state().phase === "searching", null, { timeout: 15000 });
     for (let i = 0; i < 30 && (await phoneState()).found !== "2"; i++) await sleep(300);
