@@ -61,9 +61,16 @@
       html, body {
         height: 100%;
       }
+      /* The table shakes as a seal or a card lands, a few px each way: that must not
+         make the page wider for a frame (a phone would let it pan). The body clips what it holds. */
+      html {
+        overflow: hidden;
+      }
       body {
+        position: relative;
         margin: 0;
         overflow: hidden;
+        overflow: clip;
         background-color: #f7f1e7;
         background-image:
           radial-gradient(1200px 800px at 50% 30%, #fdfaf3 0%, #f7f1e7 60%, #efe5d8 100%),

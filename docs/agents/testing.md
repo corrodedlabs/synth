@@ -34,6 +34,7 @@ suites, headless — on each push.
    HEADED=1 node scripts/test-play-online.mjs    "http://localhost:5179/?port=8082"  # server with SEARCH-WAIT-ALONE=20
    HEADED=1 node scripts/test-mobile.mjs         "http://localhost:5179/?port=8082"
    HEADED=1 node scripts/test-prompt-clearance.mjs "http://localhost:5179/?port=8082"  # CI: a few sizes
+   HEADED=1 node scripts/test-text-clearance.mjs "http://localhost:5179/?port=8082"  # local only
    HEADED=1 node scripts/test-restart.mjs        "http://localhost:5179/?port=8082"  # local only
    HEADED=1 node scripts/test-layout-matrix.mjs  "http://localhost:5179/?port=8082" "http://localhost:5179/?port=8083"  # local only
    ```
@@ -70,6 +71,15 @@ suites, headless — on each push.
      and media-query edges included: a prompt may not touch the hand, a seat or
      the HUD. The full grid takes about 6 minutes, so CI passes `SIZES=` for a
      few of them.
+   - `test-text-clearance.mjs` — LOCAL ONLY (about 6 minutes): plays real bot
+     hands at phone sizes (real mobile emulation) and a few desktop ones, and
+     every 80 ms checks that no text lies on a card (still, in flight, being
+     collected, or the hand's shadow) or on other text, and that the page never
+     scrolls sideways. The start, friends, search and lobby screens, the menu
+     and the result are checked too. One screenshot per distinct case goes to
+     `OUT=` (default under `/tmp`). `SIZES=`, `HANDS=`, `PARALLEL=` narrow or
+     widen the run; `MOMENTS=1` also shoots each kind of moment once per size.
+     The bid panel's overlaps are listed apart unless `STRICT=1`.
    - `test-restart.mjs` — LOCAL ONLY (not in CI: it kills and respawns the
      dev game server): proves a match survives a restart — the page
      auto-rejoins the restored match with its score carried.

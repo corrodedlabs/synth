@@ -604,7 +604,10 @@ private fun SeatMarker(controller: GameController, seat: Int, spot: Spot, landsc
         opacity = if (active) 1f else 0.78f,
         maxLines = 1,
     )
-    if (active && model.phase != GamePhase.HAND_FINISHED && controller.bidNotes.none { it.seat == seat }) {
+    // Once their card is down the turn has moved on, though the next request may not have come yet: the
+    // card flies out under this line, and the partner's lands just below it.
+    val playedThisTrick = model.playedCards.any { it.playerIndex == seat }
+    if (active && !playedThisTrick && model.phase != GamePhase.HAND_FINISHED && controller.bidNotes.none { it.seat == seat }) {
         // A call takes over from this when it lands, beside the ring.
         val below = if (landscape) 21.dp else if (seat == 2) 40.dp else 23.dp
         val x = if (landscape && seat == 2) cx + ring / 2 + 4.dp else nameX

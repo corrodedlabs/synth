@@ -7,6 +7,8 @@ import type { ResponsiveTableLayout } from './TableLayout';
 
 // How far a thrown card rises off the table at the top of its flight.
 const ARC_HEIGHT = 0.7;
+// Each seat's card lies a little askew, like cards tossed onto a table.
+const TILTS = [0.05, -0.07, 0.04, 0.08];
 
 export class PlayArea {
   private scene: THREE.Scene;
@@ -76,11 +78,41 @@ export class PlayArea {
     });
   }
 
+  // Every card on the table, including a trick on its way to the winner.
+  public tableCards(): Array<{ card: Card; player: number; collecting: boolean }> {
+    return [
+      ...this.playedCards.map((card) => ({ card, collecting: false })),
+      ...this.resolvingCards.map((card) => ({ card, collecting: true })),
+    ].map(({ card, collecting }) => ({
+      card,
+      player: card.mesh.userData.playerIndex as number,
+      collecting,
+    }));
+  }
+
   public setPacing(pacing: GamePacingProfile) {
     this.pacing = pacing;
   }
 
-  public playCard(card: Card, playerIndex: number) {
+  // Where each seat's card lies on screen once it has landed: the lanes that
+  // text on the table keeps out of.
+  public slotScreenBounds(canvas: HTMLElement, scale: number) {
+    const outline = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.9, 0.005));
+    const bounds = this.positions.map((position, playerIndex) => {
+      const slot = new THREE.Group();
+      slot.position.copy(position);
+      slot.rotation.set(this.faceCameraRotX(position), 0, TILTS[playerIndex] ?? 0);
+      slot.scale.setScalar(scale);
+      slot.add(outline.clone());
+      return objectScreenBounds(slot, this.camera, canvas);
+    });
+    outline.geometry.dispose();
+    return bounds;
+  }
+
+  // `arc` is how high the throw rises: a card that starts close to its lane
+  // barely needs to leave the table.
+  public playCard(card: Card, playerIndex: number, arc = ARC_HEIGHT) {
     this.playedCards.push(card);
     card.mesh.userData.playerIndex = playerIndex;
 
@@ -95,7 +127,8 @@ export class PlayArea {
       playerIndex,
       immediate,
       this.pacing.cardTravelMs,
-      this.playedCards.length - 1
+      this.playedCards.length - 1,
+      arc
     );
   }
 
@@ -104,7 +137,8 @@ export class PlayArea {
     playerIndex: number,
     immediate: boolean,
     duration: number,
-    stackIndex: number
+    stackIndex: number,
+    arc = ARC_HEIGHT
   ) {
     const pos = this.positions[playerIndex];
     const y = pos.y + ((stackIndex + 1) * 0.005);
@@ -112,7 +146,7 @@ export class PlayArea {
       card.stopBounce();
       card.setPosition(pos.x, y, pos.z, true);
     } else {
-      card.arcTo(pos.x, y, pos.z, duration, ARC_HEIGHT, () => {
+      card.arcTo(pos.x, y, pos.z, duration, arc, () => {
         card.landingBounce(this.pacing.cardLandMs);
         this.onCardLand?.();
       });
@@ -120,10 +154,12 @@ export class PlayArea {
 
     // Face the camera head-on so ranks stay readable, with a slight
     // per-seat tilt so the trick reads like cards tossed onto a table.
-    const toCamera = this.camera.position.clone().sub(pos);
-    const rotX = -Math.atan2(toCamera.y, toCamera.z);
-    const tilts = [0.05, -0.07, 0.04, 0.08];
-    card.setRotation(rotX, 0, tilts[playerIndex] ?? 0, immediate, duration);
+    card.setRotation(this.faceCameraRotX(pos), 0, TILTS[playerIndex] ?? 0, immediate, duration);
+  }
+
+  private faceCameraRotX(position: THREE.Vector3): number {
+    const toCamera = this.camera.position.clone().sub(position);
+    return -Math.atan2(toCamera.y, toCamera.z);
   }
 
   // Resolves one completed trick as a presentation sequence: identify the
@@ -178,28 +214,31 @@ export class PlayArea {
     resolution: number,
     onComplete: () => void
   ) {
-    const sweepTargets = [
-      new THREE.Vector3(0, 0.4, 4.0),    // toward us
-      new THREE.Vector3(4.5, 0.4, -0.5), // right
-      new THREE.Vector3(0, 0.4, -4.0),   // top
-      new THREE.Vector3(-4.5, 0.4, -0.5) // left
-    ];
-    const target = sweepTargets[winnerIndex];
+    // The winner gathers the trick onto their own card and it sinks into the
+    // table there. Sweeping it off towards the winner's seat ran the cards
+    // over the seats' names and the trick's outcome on the way.
+    const target = this.positions[winnerIndex];
     let remaining = cards.length;
     cards.forEach((card) => {
-      card.setTrickWinner(false, 120);
+      card.setTrickWinner(false, 0);
+      const baseScale = card.mesh.scale.x;
       card.setPosition(
         target.x,
-        target.y,
+        target.y + 0.02,
         target.z,
         this.pacing.cardCollectMs === 0,
-        this.pacing.cardCollectMs
+        this.pacing.cardCollectMs * 0.6
       );
       // The position tween belongs to Card so incoming resets can cancel it.
-      // A small companion tween gives all cards one collection completion.
+      // A small companion tween shrinks the gathered packet away and gives all
+      // cards one collection completion.
       new TWEEN.Tween({ progress: 0 })
         .to({ progress: 1 }, this.pacing.cardCollectMs)
         .easing(TWEEN.Easing.Quadratic.In)
+        .onUpdate(({ progress }) => {
+          if (resolution !== this.resolutionId) return;
+          card.mesh.scale.setScalar(baseScale * (1 - 0.9 * progress));
+        })
         .onComplete(() => {
           if (resolution !== this.resolutionId) return;
           card.cancelPresentation();

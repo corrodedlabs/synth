@@ -308,9 +308,14 @@ static void cmd_play(Table *t, int seat, int card, bool immediate)
         remove_from_hand(t, card);
         c->armed = false;
     } else {
-        /* Someone else's card appears at their seat and flies in. */
+        /* Someone else's card comes in from their side. It appears most of the way from their ring to
+           its place, so it never crosses their name or the partner's "partner" under it. */
         *c = (TableCard){0};
-        vec3 start = seat == 0 ? t->hand_center : screen_on_plane(t, t->layout.seats[seat], PLANE_Y);
+        vec3 start = t->hand_center;
+        if (seat != 0) {
+            vec3 ring = screen_on_plane(t, t->layout.seats[seat], PLANE_Y);
+            start = v3_add(ring, v3_scale(v3_sub(t->played[seat], ring), 0.8f));
+        }
         anim_set(&c->x, start.x);
         anim_set(&c->y, start.y);
         anim_set(&c->z, start.z);
@@ -327,18 +332,22 @@ static void cmd_play(Table *t, int seat, int card, bool immediate)
         arrange_hand(t, 0.4f);
 }
 
+/* The winner gathers the trick onto their own card, and it sinks there. Swept off toward their seat,
+   it ran over the names and the outcome on its way. */
 static void start_collect(Table *t, int winner)
 {
-    static const vec3 targets[4] = {{0, 0.4f, 4}, {4.5f, 0.4f, -0.5f}, {0, 0.4f, -4}, {-4.5f, 0.4f, -0.5f}};
+    vec3 target = t->played[winner];
+    target.y += 0.02f;
     for (int i = 0; i < t->trick_count; i++) {
         TableCard *c = &t->cards[t->trick[i]];
         c->state = CARD_COLLECT;
         c->gone_at = t->now + t->collect_ms / 1000.0;
         anim_to(&c->glow, 0, t->now, 0, 0.12f, ANIM_QUAD_OUT);
         float seconds = t->collect_ms / 1000.0f;
-        anim_to(&c->x, targets[winner].x, t->now, 0, seconds, ANIM_QUAD_OUT);
-        anim_to(&c->y, targets[winner].y, t->now, 0, seconds, ANIM_QUAD_OUT);
-        anim_to(&c->z, targets[winner].z, t->now, 0, seconds, ANIM_QUAD_OUT);
+        anim_to(&c->x, target.x, t->now, 0, seconds * 0.6f, ANIM_QUAD_OUT);
+        anim_to(&c->y, target.y, t->now, 0, seconds * 0.6f, ANIM_QUAD_OUT);
+        anim_to(&c->z, target.z, t->now, 0, seconds * 0.6f, ANIM_QUAD_OUT);
+        anim_to(&c->scale, t->layout.table_card_scale * 0.1f, t->now, 0, seconds, ANIM_QUAD_OUT);
     }
     t->trick_count = 0;
 }
