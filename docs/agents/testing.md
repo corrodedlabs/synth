@@ -35,6 +35,7 @@ suites, headless — on each push.
    HEADED=1 node scripts/test-mobile.mjs         "http://localhost:5179/?port=8082"
    HEADED=1 node scripts/test-prompt-clearance.mjs "http://localhost:5179/?port=8082"  # CI: a few sizes
    HEADED=1 node scripts/test-text-clearance.mjs "http://localhost:5179/?port=8082"  # local only
+   HEADED=1 node scripts/test-domain-move.mjs    http://localhost:4173  # after npm run build && npx vite preview --port 4173
    HEADED=1 node scripts/test-restart.mjs        "http://localhost:5179/?port=8082"  # local only
    HEADED=1 node scripts/test-layout-matrix.mjs  "http://localhost:5179/?port=8082" "http://localhost:5179/?port=8083"  # local only
    ```
@@ -73,6 +74,10 @@ suites, headless — on each push.
      and media-query edges included: a prompt may not touch the hand, a seat or
      the HUD. The full grid takes about 6 minutes, so CI passes `SIZES=` for a
      few of them.
+   - `test-domain-move.mjs` — serves both names, respawnfi.com and
+     28.corrodedlabs.com, from a local build: an old visitor's saved settings
+     reach the new name on the way in, and don't overwrite settings already
+     there. No game server needed.
    - `test-text-clearance.mjs` — LOCAL ONLY (about 6 minutes): plays real bot
      hands at phone sizes (real mobile emulation) and a few desktop ones, and
      every 80 ms checks that no text lies on a card (still, in flight, being

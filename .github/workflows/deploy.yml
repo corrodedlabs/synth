@@ -81,9 +81,27 @@ jobs:
           cache-dependency-path: app/package-lock.json
       - run: npm ci
         working-directory: app
-      # From the repo root: netlify.toml's paths break if run from app/.
-      - name: Deploy
-        run: npx --yes netlify-cli@21.2.1 deploy --build --prod --message "$DEPLOY_SHA"
+      # From the repo root: netlify.toml's paths break if run from app/. The build packages the edge
+      # functions under app/.netlify (the base), but the deploy uploads them from ./.netlify, so they're
+      # moved there first. Without that every deploy went out with no edge functions at all.
+      - name: Build
+        run: npx --yes netlify-cli@21.2.1 build --context production
         env:
           NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
           NETLIFY_SITE_ID: a1b2ecd4-8af3-437f-8fd2-49ef182d5033
+      - name: Deploy
+        run: |
+          test -f app/.netlify/edge-functions-dist/manifest.json || { echo "no edge functions were packaged"; exit 1; }
+          mkdir -p .netlify
+          rm -rf .netlify/edge-functions-dist
+          cp -R app/.netlify/edge-functions-dist .netlify/
+          npx --yes netlify-cli@21.2.1 deploy --prod --dir app/dist --message "$DEPLOY_SHA"
+        env:
+          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+          NETLIFY_SITE_ID: a1b2ecd4-8af3-437f-8fd2-49ef182d5033
+      # The invite preview is an edge function: an invite link must come back naming its table.
+      - name: Check the edge functions are live
+        run: |
+          sleep 10
+          curl -fsS -A "WhatsApp/2.24" "https://twenty-eight-game.netlify.app/?join=deploy-check" -L \
+            | grep -q 'Join my table “deploy-check”' || { echo "invite preview missing: edge functions didn't deploy"; exit 1; }

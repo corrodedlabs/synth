@@ -1,5 +1,5 @@
 /**
- * Cookieless, zero-PII client error & WebGL context-loss beacon for respawnfi.com (Twenty-Eight Web).
+ * Cookieless, zero-PII client error & WebGL context-loss beacon for 28.corrodedlabs.com (Twenty-Eight Web).
  * Sends no player ID, display name, or cookies — honors app/public/privacy/index.html.
  */
 const BEACON_URL = (import.meta.env.VITE_OPS_BEACON_URL as string | undefined)?.trim() || '';

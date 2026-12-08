@@ -24,7 +24,7 @@ const VARIANTS = [
   {
     file: "og.jpg",
     line: "The card game, online. Free, no signup.",
-    pill: "respawnfi.com",
+    pill: "28.corrodedlabs.com",
   },
   {
     file: "og-invite.jpg",

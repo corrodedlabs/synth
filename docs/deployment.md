@@ -1,9 +1,9 @@
 # Deployment — Netlify (frontend) + fly.io (backend)
 
-Last updated: 2026-11-03
+Last updated: 2026-12-08
 
-**Live now:** https://respawnfi.com (frontend, Netlify site
-`twenty-eight-game`, also at https://twenty-eight-game.netlify.app) ·
+**Live now:** https://28.corrodedlabs.com (frontend, Netlify site
+`twenty-eight-game`; respawnfi.com, its old name, and https://twenty-eight-game.netlify.app redirect to it) ·
 `wss://twenty-eight-game.fly.dev/test` (backend, fly app `twenty-eight-game`,
 region sin).
 
@@ -98,7 +98,7 @@ you remove it from the toml; prefer keeping one source).
   run `node scripts/bake-og.mjs http://localhost:5179/ public` from `app/`.
   Keep them well under 300 KB, or WhatsApp drops them.
 - **Invite text:** the edge function `app/netlify/edge-functions/invite-preview.ts`
-  runs on `/` only. With a `join` param it rewrites the page's og: and twitter:
+  runs on `/`. With a `join` param it rewrites the page's og: and twitter:
   tags to name the table and use `og-invite.jpg`. Every other request passes
   through untouched, and on any error the page goes out as it was. The rewrite
   itself is `app/netlify/lib/invite-preview.ts`, tested by vitest.
@@ -107,6 +107,32 @@ you remove it from the toml; prefer keeping one source).
   `app/.netlify/edge-functions-dist`.
 - **WhatsApp caches previews** per URL, so a link that was already shared keeps
   its old preview. Test with a fresh room name.
+
+### Domains
+
+- **28.corrodedlabs.com** is the game's name. Its DNS is in Cloudflare (zone `corrodedlabs.com`): a CNAME
+  `28` → `twenty-eight-game.netlify.app`, **DNS only** (grey cloud), so Netlify issues and renews the
+  certificate. Proxying it through Cloudflare would break that. Other games get their own subdomain the
+  same way; `corrodedlabs.com` itself is meant to become the studio's hub, linking to them.
+- **respawnfi.com**, the old name, stays on the same Netlify site as a domain alias. Its DNS is at GoDaddy.
+  Keep it registered, and pointing here, for at least two years: old invite links, link previews and the
+  0.1 Android app all use it.
+- **What the old name does** is the edge function `app/netlify/edge-functions/domain-move.ts` (rules in
+  `app/netlify/lib/domain-move.ts`, tested by vitest):
+  - every page, and every crawler or link-preview bot even on `/`, gets a 301 to the same path and query
+    on the new name;
+  - a person on `/` gets the page itself. The first script in `index.html` hands their `game28-` settings
+    (name, seat id, an unfinished match) to the new name after `#`, which never reaches a server, and goes
+    there. The new name takes each one only when it has none of its own.
+    `app/scripts/test-domain-move.mjs` checks that against a local build;
+  - `/.well-known/` keeps answering on the old name, because Android checks `assetlinks.json` there without
+    following redirects. While the old name serves it, 0.1 phones keep opening old invite links in the app;
+  - the page's own files (`/assets/`, `/fonts/`, …) keep answering too, so an old page that's still loading
+    keeps working until its script moves it on.
+- **Retiring the hand-over:** once few people still arrive on the old name's home page, give `/` the same
+  301 as everything else (drop the `/` case in `domain-move.ts`) and remove the script from `index.html`.
+- **Search Console:** the new name has its own property and sitemap; respawnfi.com's property has had a
+  Change of Address to it.
 
 ## Server URL resolution (client)
 
