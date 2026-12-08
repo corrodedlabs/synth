@@ -3,7 +3,7 @@ import * as Sentry from '@sentry/browser';
 let initialized = false;
 
 /**
- * Privacy-first, cookieless Sentry setup for Twenty-Eight Web (respawnfi.com).
+ * Privacy-first, cookieless Sentry setup for Twenty-Eight Web (28.corrodedlabs.com).
  * Uses VITE_SENTRY_DSN when set (falls back to twenty-eight-web project DSN in production),
  * disables default PII collection, and samples 5% of traces in production.
  */

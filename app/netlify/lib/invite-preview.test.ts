@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { MAX_ROOM_CHARS, displayRoom, invitePreview } from "./invite-preview.ts";
 
-const ORIGIN = "https://respawnfi.com";
+const ORIGIN = "https://28.corrodedlabs.com";
 const page = readFileSync(new URL("../../index.html", import.meta.url), "utf8");
 
 const meta = (html: string, attribute: string, key: string): string[] =>
@@ -17,8 +17,8 @@ describe("invitePreview", () => {
     expect(meta(html, "property", "og:description")).toEqual([
       "Tap to take your seat at a game of 28. Free, no signup.",
     ]);
-    expect(meta(html, "property", "og:url")).toEqual(["https://respawnfi.com/?join=Diwali%20night"]);
-    expect(meta(html, "property", "og:image")).toEqual(["https://respawnfi.com/og-invite.jpg"]);
+    expect(meta(html, "property", "og:url")).toEqual(["https://28.corrodedlabs.com/?join=Diwali%20night"]);
+    expect(meta(html, "property", "og:image")).toEqual(["https://28.corrodedlabs.com/og-invite.jpg"]);
     expect(meta(html, "property", "og:image:width")).toEqual(["1200"]);
     expect(meta(html, "property", "og:image:alt")).toHaveLength(1);
   });
@@ -26,7 +26,7 @@ describe("invitePreview", () => {
   it("adds the twitter tags once, inside <head>", () => {
     const html = invitePreview(page, "abc", ORIGIN);
     expect(meta(html, "name", "twitter:title")).toEqual(["Join my table “abc” · Twenty-Eight"]);
-    expect(meta(html, "name", "twitter:image")).toEqual(["https://respawnfi.com/og-invite.jpg"]);
+    expect(meta(html, "name", "twitter:image")).toEqual(["https://28.corrodedlabs.com/og-invite.jpg"]);
     expect(meta(html, "name", "twitter:card")).toEqual(["summary_large_image"]);
     expect(html.indexOf("twitter:title")).toBeLessThan(html.indexOf("</head>"));
   });
@@ -47,7 +47,7 @@ describe("invitePreview", () => {
       "Join my table “&quot;&gt;&lt;script&gt;alert(&#39;x&#39;)&lt;/script&gt;&amp;” · Twenty-Eight",
     ]);
     expect(meta(html, "property", "og:url")).toEqual([
-      "https://respawnfi.com/?join=%22%3E%3Cscript%3Ealert(&#39;x&#39;)%3C%2Fscript%3E%26",
+      "https://28.corrodedlabs.com/?join=%22%3E%3Cscript%3Ealert(&#39;x&#39;)%3C%2Fscript%3E%26",
     ]);
   });
 

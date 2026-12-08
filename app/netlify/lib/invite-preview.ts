@@ -24,7 +24,7 @@ export function escapeHtml(text: string): string {
 }
 
 // The page with its og: and twitter: preview tags rewritten for the room, or the page unchanged when
-// the room is blank. `origin` is the site's, like https://respawnfi.com.
+// the room is blank. `origin` is the site's, like https://28.corrodedlabs.com.
 export function invitePreview(html: string, room: string, origin: string): string {
   const shown = displayRoom(room);
   if (!shown) return html;

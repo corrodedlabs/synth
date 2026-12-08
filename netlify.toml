@@ -16,13 +16,13 @@
 # engines don't crawl or index a duplicate copy.
 [[redirects]]
   from = "https://twenty-eight-game.netlify.app/*"
-  to = "https://respawnfi.com/:splat"
+  to = "https://28.corrodedlabs.com/:splat"
   status = 301
   force = true
 
 [[redirects]]
   from = "http://twenty-eight-game.netlify.app/*"
-  to = "https://respawnfi.com/:splat"
+  to = "https://28.corrodedlabs.com/:splat"
   status = 301
   force = true
 
