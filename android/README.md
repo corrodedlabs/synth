@@ -126,7 +126,7 @@ backup and credentials are kept outside this repository. Keep that backup: futur
 the same upload key unless it is reset in Play Console. Never put the key in a build sandbox.
 
 The app is `com.respawnfi.twentyeight` (its Kotlin package stays `dev.synth.app`), targets Android 16 (API 36), and builds for arm64 phones by default.
-Version `0.1` starts at version code `1`; every later upload needs a higher version code.
+The version name is `0.2` (`0.1` ran from version code 1 to 6). Version codes keep counting: every upload needs a higher one than the last, so 0.2 starts at 7.
 
 To release through GitHub Actions:
 

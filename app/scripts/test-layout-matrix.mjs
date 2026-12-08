@@ -44,7 +44,8 @@ const wanted = (group) => GROUPS === null || GROUPS.includes(group);
 const sizeName = ({ width, height }) => `${width}x${height}`;
 
 const LONG_PLAYER = "Venkatasubramanian S"; // the input's limit is 20 characters
-const LONG_ROOM = "Bhagyalakshmi Reddy's table #a1b";
+const LONG_HOST = "Bhagyalakshmi Reddy";
+const LONG_ROOM = `${LONG_HOST}'s table #a1b`;
 const OPPONENTS = ["bhagyalakshmi reddy", "venkatasubramanian", "padmanabhan iyer"];
 
 // WEBKIT=<path to pw_run.sh> walks the same screens in WebKit, Safari's engine.
@@ -326,7 +327,10 @@ function measureScreen() {
     if (rect.width === 0 || scrolledOut(parent, rect)) continue;
     // a bubble drifts over the table on purpose, and leaves on its own
     if (parent.closest(".emote-bubble")) continue;
-    texts.push({ parent, rect, text: node.nodeValue.trim().slice(0, 28) });
+    // One box per line: two links that wrap in one paragraph have crossing outer boxes but no letters
+    // in common.
+    const lines = [...range.getClientRects()].filter((line) => line.width > 0);
+    texts.push({ parent, rect, lines, text: node.nodeValue.trim().slice(0, 28) });
     if (rect.left < -1 || rect.right > W + 1 || rect.top < -1 || rect.bottom > H + 1) {
       const scroller = parent.closest("#start-screen, #lobby-panel, #help-panel, #leaderboard-panel, #menu-panel, #arrange-panel, #room-list");
       if (!scroller) fault("text-off-screen", nameOf(parent), { text: node.nodeValue.trim().slice(0, 28), rect: box(rect) });
@@ -352,7 +356,7 @@ function measureScreen() {
       // A popover is opaque, on top, and opened on purpose: it hides what's under it.
       const popover = (el) => el.closest("#menu-panel, #arrange-panel, #emote-strip");
       if (popover(a.parent) !== popover(b.parent)) continue;
-      if (intersects(a.rect, b.rect)) {
+      if (a.lines.some((lineA) => b.lines.some((lineB) => intersects(lineA, lineB)))) {
         fault("text-overlap", `${nameOf(a.parent)} x ${nameOf(b.parent)}`, { a: a.text, b: b.text });
       }
     }
@@ -379,8 +383,14 @@ function measureScreen() {
     if (el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX !== "hidden") {
       fault("container-scroll-x", `#${el.id}`, { scrollWidth: el.scrollWidth, clientWidth: el.clientWidth });
     }
-    if (el.scrollHeight > el.clientHeight + 1) {
-      fault("needs-scroll", `#${el.id}`, { scrollHeight: el.scrollHeight, clientHeight: el.clientHeight });
+    // The start screen is a page that goes on below its buttons, on purpose: the store link, the guides and
+    // what 28 is, for whoever reads on. Only the game's own controls, down to Standings, have to fit.
+    const buttons = el.id === "start-screen" ? $("#start-actions") : null;
+    const needed = buttons
+      ? buttons.getBoundingClientRect().bottom - el.getBoundingClientRect().top + el.scrollTop
+      : el.scrollHeight;
+    if (needed > el.clientHeight + 1) {
+      fault("needs-scroll", `#${el.id}`, { scrollHeight: Math.round(needed), clientHeight: el.clientHeight });
     }
     const rect = el.getBoundingClientRect();
     if (rect.top < -1 || rect.bottom > H + 1 || rect.left < -1 || rect.right > W + 1) {
@@ -586,13 +596,17 @@ const deferred = () => {
 const waitPending = (page, kind, timeout = 90_000) =>
   page.waitForFunction((want) => window.__game.state().pendingRequest?.kind === want, kind, { timeout });
 
-// The auction can come back round to us after a pass, so pass until the first card is asked for.
+// The auction can come back round to us after a pass, so pass until the first card is asked for. Whoever
+// opens the bidding can't pass, so then we bid the least and, having won it, name a trump.
 const passUntilPlay = (page) =>
   page.waitForFunction(
     () => {
       const game = window.__game;
-      if (game.state().pendingRequest?.kind === "bid") game.pass();
-      return game.state().pendingRequest?.kind === "play";
+      const request = game.state().pendingRequest;
+      const passOffered = !document.getElementById("bid-pass")?.classList.contains("hidden");
+      if (request?.kind === "bid") passOffered ? game.pass() : game.bid(request.minBid);
+      if (request?.kind === "trump") game.trump("spades");
+      return request?.kind === "play";
     },
     null,
     { timeout: 90_000, polling: 300 }
@@ -629,8 +643,13 @@ const settledCards = (page) =>
 
 // Forces a table message on, as the game does for a moment at a time, so it can
 // be measured at every size. Nothing here changes what the game thinks.
+// As the game shows one, placed for what's on the table at this size.
 const showMoment = (page, title, detail, hint = "tap anywhere to continue") =>
   page.evaluate(([title, detail, hint]) => {
+    if (window.__game.tableMessage) {
+      window.__game.tableMessage(title, detail);
+      return;
+    }
     const moment = document.getElementById("table-moment");
     document.getElementById("table-moment-title").textContent = title;
     document.getElementById("table-moment-detail").textContent = detail;
@@ -665,14 +684,30 @@ async function walkStart() {
   });
   await context.close();
 
-  // the invite: a table whose name is as long as names get
+  // The invite: a real table, under a host's name as long as names get, since a link is checked with the
+  // server before it offers a seat. Then the same link once the table is gone, which says so instead.
+  const host = await newTouchPage();
+  await host.page.goto(PAGE_URL);
+  await host.page.waitForSelector("#play-online", { state: "visible", timeout: 20_000 });
+  await host.page.fill("#player-name", LONG_HOST);
+  await host.page.click("#friends-button");
+  await host.page.click('#mode-cards [data-target="2"]');
+  await host.page.click("#create-button");
+  await host.page.waitForSelector("#lobby-panel:not(.hidden)", { timeout: 20_000 });
+  const link = await host.page.evaluate(() => window.__game.inviteLink());
   const invite = await newTouchPage();
-  const url = new globalThis.URL(PAGE_URL);
-  url.searchParams.set("join", LONG_ROOM);
-  await invite.page.goto(url.toString());
-  await invite.page.waitForSelector("#join-link:not(.hidden)", { timeout: 20_000 });
+  await invite.page.goto(link);
+  await invite.page.waitForSelector("#join-link:not(.hidden):not(:disabled)", { timeout: 20_000 });
   await sweep(invite.page, "start-invite");
   await invite.context.close();
+  await host.context.close();
+  const gone = await newTouchPage();
+  const url = new globalThis.URL(PAGE_URL);
+  url.searchParams.set("join", LONG_ROOM);
+  await gone.page.goto(url.toString());
+  await gone.page.waitForSelector("#join-note.unavailable:not(.hidden)", { timeout: 20_000 });
+  await sweep(gone.page, "start-invite-gone");
+  await gone.context.close();
 }
 
 // The start screen's other faces: Play with friends' match length, and Play

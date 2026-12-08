@@ -225,6 +225,8 @@ export class GameState {
     this.fitHandAboveStatus();
     this.playArea.setCardScale(this.tableLayout.tableCardScale);
     this.layTrick();
+    // a message up when the window changes finds its place again, among the cards' new places
+    this.placeTableMessage(document.querySelector<HTMLElement>("#table-moment.visible"));
     // re-laying out the fan flattens a raised card — it must not stay armed
     this.dragControls.clearSelection();
   }
@@ -370,6 +372,12 @@ export class GameState {
       ...(side === 3 ? [leftGap, rightGap] : [rightGap, leftGap]),
     ];
     return candidates.find(fits) ?? null;
+  }
+
+  // A table message as the game shows one, placed for what's on the table now (for the layout tests).
+  showTableMessage(title: string, detail: string) {
+    this.ui.showTableMoment("", title, detail, 60_000, true);
+    this.placeTableMessage(document.getElementById("table-moment"));
   }
 
   // Puts a table message where nothing lies under it, if there is such a place.

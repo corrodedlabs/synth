@@ -141,6 +141,8 @@ export class UiOverlay {
   private leaveTableButton = element("leave-table") as HTMLButtonElement;
   private lobbyHint = element("lobby-hint");
   private statusLine = element("status-line");
+  // The start screen scrolls, so its message goes under its buttons rather than in the bar at the foot.
+  private startStatus = element("start-status");
   private trickOutcome = element("trick-outcome");
   private tableMoment = element("table-moment");
   private tableMomentSymbol = element("table-moment-symbol");
@@ -804,11 +806,13 @@ export class UiOverlay {
       this.statusTimer = null;
     }
     this.statusLine.textContent = text;
+    this.startStatus.textContent = text === YOUR_TURN ? "" : text;
     this.statusLine.classList.toggle("visible", text.length > 0);
     this.statusLine.classList.toggle("your-turn", text === YOUR_TURN);
     if (transient && text.length > 0) {
       this.statusTimer = window.setTimeout(() => {
         this.statusLine.classList.remove("visible");
+        this.startStatus.textContent = "";
       }, 2600);
     }
   }
@@ -1071,11 +1075,15 @@ export class UiOverlay {
       const sides = [1, 3].flatMap((seat) => {
         const label = document.getElementById(`seat-label-${seat}`);
         const name = label?.querySelector<HTMLElement>(".player-copy");
-        return label && name ? [{ label, name }] : [];
+        const ring = label?.querySelector<HTMLElement>(".seat-marker");
+        return label && name ? [{ label, name, ring }] : [];
       });
-      for (const { label, name } of sides) {
-        const across = name.getBoundingClientRect();
-        if (across.right <= span.left || across.left >= span.right) continue;
+      for (const { label, name, ring } of sides) {
+        // The ring reaches further in than the name on some tables, so whichever does counts.
+        const across = [name, ring].flatMap((el) => (el ? [el.getBoundingClientRect()] : []));
+        const left = Math.min(...across.map((box) => box.left)) - PROMPT_CLEARANCE;
+        const right = Math.max(...across.map((box) => box.right)) + PROMPT_CLEARANCE;
+        if (right <= span.left || left >= span.right) continue;
         const nameBottom = label.offsetTop - label.offsetHeight / 2 + name.offsetTop + name.offsetHeight;
         sideLift = Math.max(sideLift, Math.ceil(nameBottom + PROMPT_CLEARANCE - promptTop));
       }
