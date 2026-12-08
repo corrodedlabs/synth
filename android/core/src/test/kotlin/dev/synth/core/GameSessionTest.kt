@@ -106,7 +106,7 @@ private class Harness(scope: CoroutineScope) : SessionCallbacks {
 }
 
 private const val ME = "asha-abc123@game.local"
-private const val HELLO = "(client-hello \"android\" 1)"
+private const val HELLO = "(client-hello \"android\" 2)"
 private const val CONNECT = "(connect-user \"$ME\" \"none\")"
 private const val FIND = "(find-match \"$ME\")"
 private const val MIN_DEAL = "(hand \"$ME\" (#s(card jack 7 club 3) #s(card seven 0 heart 0)))"

@@ -9,7 +9,7 @@ import kotlin.math.floor
 
 // What this client speaks; announced by client-hello. Android only for now:
 // the web client deploys with the server and never sends client-hello.
-const val PROTOCOL_VERSION = 1
+const val PROTOCOL_VERSION = 2
 const val CLIENT_PLATFORM = "android"
 
 // --- card mapping (mirrors deck generation in game.rkt) ---

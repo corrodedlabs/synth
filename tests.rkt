@@ -137,10 +137,15 @@
 ;; last, so (list seat0 seat1 seat2 host). mute maps email -> muted tags.
 (define (seat-scripted-table table-name emails
                              #:mute (mute (hash))
-                             #:target (target 6))
+                             #:target (target 6)
+                             #:protocols (protocols (hash)))
   (match-let (((list host-email join1 join2 join3) emails))
     (define (fresh email)
       (let ((connection (connect-to-ws)))
+        ;; an installed app's version, said before connecting, as the app does
+        (when (hash-ref protocols email #f)
+          (send-msg connection `(client-hello "android" ,(hash-ref protocols email)))
+          (recv-msg connection))
         (connect-user connection email)
         (cons email connection)))
     (let ((host (fresh host-email)))
@@ -785,6 +790,27 @@
          (check-true (andmap (λ (m) (equal? (cadr m) 0)) timeouts)
                      "only the absent seat ran out of time")
          (check-equal? (length timeouts) 8 "one timeout per card played for them"))
+       (for-each close-scripted! players))
+     (putenv "TURN-SECONDS" "")
+     (putenv "MATCH-TARGET" ""))
+
+   ;; an app from before the timer (protocol 1, Android 0.2) can't show a card
+   ;; played for it, so its player isn't timed; a newer app's player is
+   (test-begin
+     (putenv "MATCH-TARGET" "0")
+     (putenv "TURN-SECONDS" "1")
+     (let* ((players (seat-scripted-table 'old-app-room
+                                          '(old-host old-j1 old-j2 old-j3)
+                                          #:protocols (hash 'old-j3 1 'old-j2 2)))
+            (host (last players)))
+       (send-msg (scripted-connection host) '(start-game old-app-room))
+       (await host (λ (events) (findf (tagged 'match-over) events))
+              #:timeout 60 #:label 'old-app-match-over)
+       (let ((timers ((events-tagged 'turn-timer) (unbox (scripted-events host)))))
+         (check-equal? (filter (λ (m) (equal? (cadr m) 0)) timers) '()
+                       "no clock for the 0.2 app's seat")
+         (check-equal? (length (filter (λ (m) (equal? (cadr m) 1)) timers)) 8
+                       "a clock for the newer app's seat, every turn"))
        (for-each close-scripted! players))
      (putenv "TURN-SECONDS" "")
      (putenv "MATCH-TARGET" ""))

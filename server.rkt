@@ -43,6 +43,13 @@
 (define (connection-platform connection)
   (hash-ref *connection-platforms* connection "unknown"))
 
+;; the protocol version a connection's client-hello announced, if any
+(define *connection-protocols* (make-hasheq))
+
+(define (connection-protocol connection)
+  (hash-ref *connection-protocols* connection #f))
+
+
 (define (connection-handler c state)
   (displayln  (format "handler called ~a" c))
   (let loop ()
@@ -87,7 +94,10 @@
            convert-to-bot!
            make-ghost-user
            set-user-platform!
-           user-platform)
+           user-platform
+           set-user-protocol!
+           user-protocol
+           turn-timed?)
 
   (require net/rfc6455)
   (require racket/async-channel)
@@ -112,6 +122,27 @@
 
   (define (user-platform email)
     (hash-ref *user-platforms* (format "~a" email) "unknown"))
+
+  ;; the protocol version the player's installed app announced, or #f for
+  ;; the web client and bots, which always match the server
+  (define *user-protocols* (make-hash))
+
+  (define (set-user-protocol! email version)
+    (if version
+        (hash-set! *user-protocols* (format "~a" email) version)
+        (hash-remove! *user-protocols* (format "~a" email))))
+
+  (define (user-protocol email)
+    (hash-ref *user-protocols* (format "~a" email) #f))
+
+  ;; Apps before protocol 2 (Android 0.2 and older) can't show that the server
+  ;; played a card for them, and would go on offering the turn, so their
+  ;; players aren't timed. Everyone else is.
+  (define TIMER-PROTOCOL 2)
+
+  (define (turn-timed? email)
+    (let ((version (user-protocol email)))
+      (or (not version) (>= version TIMER-PROTOCOL))))
 
   ;; first contact creates the user; the same email connecting again (a
   ;; refreshed page, a dropped link re-established) rebinds the existing
@@ -870,7 +901,8 @@
                                                              (game-state . ,game-state))))
                                      (seconds (turn-seconds))
                                      (asked (current-inexact-milliseconds))
-                                     (deadline (+ asked (* 1000 seconds)))
+                                     (deadline (and (turn-timed? (user-email player))
+                                                    (+ asked (* 1000 seconds))))
                                      (restarted? #f))
                                 ;; a card sent too late for the last turn must not
                                 ;; become this turn's play
@@ -879,7 +911,8 @@
                                  state (cons player-index request))
                                 (set-match-state-turn-deadline! state deadline)
                                 (send-datum-to-all players `(turn ,player-index))
-                                (send-datum-to-all players `(turn-timer ,player-index ,seconds))
+                                (when deadline
+                                  (send-datum-to-all players `(turn-timer ,player-index ,seconds)))
                                 (send-datum player request)
                                 (caddr
                                  (receive-datum
@@ -891,7 +924,7 @@
                                   ;; never past twice the time from the request.
                                   #:on-seen
                                   (λ (current)
-                                    (if restarted?
+                                    (if (or restarted? (not current))
                                         current
                                         (let* ((now (current-inexact-milliseconds))
                                                (restart (min (+ now (* 1000 seconds))
@@ -1348,6 +1381,7 @@
 ;; forgotten.
 (define (handle-disconnect connection)
   (hash-remove! *connection-platforms* connection)
+  (hash-remove! *connection-protocols* connection)
   (define users (users-with-connection connection))
   (for-each
    (λ (u)
@@ -1752,6 +1786,9 @@
       ((client-hello)
        (when (pair? (cdr message))
          (remember-connection-platform! connection (cadr message)))
+       (when (and (pair? (cdr message)) (pair? (cddr message))
+                  (exact-integer? (caddr message)))
+         (hash-set! *connection-protocols* connection (caddr message)))
        (client-hello-reply (caddr message)))
 
       ;; user messages
@@ -1759,6 +1796,7 @@
        (let* ((email (cadr message))
               (plat (connection-platform connection)))
          (set-user-platform! email plat)
+         (set-user-protocol! email (connection-protocol connection))
          (record-session! email (user-platform email))
          (connect-new-user connection email (caddr message))))
 

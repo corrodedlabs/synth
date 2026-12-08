@@ -67,6 +67,7 @@ All communication uses s-expressions over WebSocket text frames:
   from the request (a fresh `turn-timer` goes out). When the time runs out the server plays a random card
   from `legal-plays` (`game.rkt`, which honours the must-trump rule after a call), broadcasts
   `(timed-out <seat>)` and then the usual `card-played`. The live snapshot carries `turn-ends-in` (whole
-  seconds, or `#f`). Older apps ignore all three.
+  seconds, or `#f`). Only players whose app said protocol 2 or later in `client-hello` (Android 0.3+), and
+  the web client and bots, which say nothing, are timed: an older app can't show a card played for it.
 - `(diagnostics "<json>")` from the Android app goes to the `reports` table, kept 30 days, and is never
   logged whole. It needs no user. See `android/README.md`, "Diagnostics".

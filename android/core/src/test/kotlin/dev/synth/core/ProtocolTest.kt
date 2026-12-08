@@ -372,9 +372,9 @@ class ProtocolTest {
 
     @Test
     fun `encodes the client hello`() {
-        assertEquals(1, PROTOCOL_VERSION)
+        assertEquals(2, PROTOCOL_VERSION)
         assertEquals(
-            "(client-hello \"android\" 1)",
+            "(client-hello \"android\" 2)",
             encodeCommand(ClientCommand.ClientHello(CLIENT_PLATFORM, PROTOCOL_VERSION)),
         )
     }
