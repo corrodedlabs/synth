@@ -57,8 +57,7 @@ private fun humanAccent(member: String): String {
 
 /**
  * Resolve every public identity together so bots whose numeric ids map to
- * the same base persona, or to a seated person's name, are moved to the next
- * free one. Sorting by the
+ * the same base persona are moved to the next free one. Sorting by the
  * stable numeric id makes the result independent of each client's seat view.
  */
 fun playerProfiles(members: List<String>): Map<String, PlayerProfile> {
@@ -66,10 +65,7 @@ fun playerProfiles(members: List<String>): Map<String, PlayerProfile> {
     val bots = members.distinct()
         .mapNotNull { member -> botNumber(member)?.let { member to it } }
         .sortedWith(compareBy({ it.second }, { it.first }))
-    // A bot never borrows a name a person at the table goes by: "Asha" the bot
-    // next to Asha the player reads as one person in two seats.
-    val humanNames = members.filter { botNumber(it) == null }.map { humanName(it).lowercase() }.toSet()
-    val usedPersonas = BOT_PERSONAS.indices.filter { BOT_PERSONAS[it].name.lowercase() in humanNames }.toMutableSet()
+    val usedPersonas = mutableSetOf<Int>()
 
     for ((member, number) in bots) {
         val preferred = (max(0.0, number - 1) % BOT_PERSONAS.size).toInt()

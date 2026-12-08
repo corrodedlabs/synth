@@ -55,15 +55,4 @@ class PlayerProfileTest {
         assertEquals("A", profile.avatar)
         assertFalse(profile.isBot)
     }
-
-    @Test
-    fun neverGivesABotTheNameOfAPersonAtTheTable() {
-        // bot-7's own persona is Asha; with Asha seated it moves to the next free one, as on the web
-        val profiles = playerProfiles(listOf("asha-rv5jtt@game.local", "bot-5", "bot-7", "bot-6"))
-        assertEquals("asha", profiles.getValue("asha-rv5jtt@game.local").displayName)
-        assertEquals("Nikhil", profiles.getValue("bot-7").displayName)
-        assertEquals("Leela", profiles.getValue("bot-5").displayName)
-        assertEquals("Dev", profiles.getValue("bot-6").displayName)
-        assertEquals("Asha", playerProfiles(listOf("birju-0k2b0g@game.local", "bot-7")).getValue("bot-7").displayName)
-    }
 }

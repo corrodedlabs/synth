@@ -1,15 +1,8 @@
 package dev.synth.app
 
-import dev.synth.core.TableState
-import dev.synth.core.TableStatus
-import dev.synth.core.checkTable
-import dev.synth.core.unavailableNote
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -29,6 +22,7 @@ import dev.synth.core.LeaderboardRow
 import dev.synth.core.MatchSide
 import dev.synth.core.PendingRequest
 import dev.synth.core.PlayerIndex
+import dev.synth.core.RoomInfo
 import dev.synth.core.SessionCallbacks
 import dev.synth.core.Suit
 import dev.synth.core.actingHostEmail
@@ -72,16 +66,12 @@ class GameController(context: Context) : SessionCallbacks {
         private set
     var statusText by mutableStateOf("")
         private set
-    // When the last search-status arrived, on the uptime clock: the search screen counts down from it.
-    var searchHeardAt by mutableStateOf(0L)
+    var rooms by mutableStateOf<List<RoomInfo>>(emptyList())
+        private set
+    var showingRooms by mutableStateOf(false)
         private set
     var standings by mutableStateOf<List<LeaderboardRow>?>(null)
         private set
-    // A newer version on the Play Store (AppUpdates), offered on the start screen until the player says later.
-    var updateOffer by mutableStateOf(UpdateOffer.NONE)
-    var updateDismissed by mutableStateOf(false)
-    var startUpdate: (() -> Unit)? = null
-    var finishUpdate: (() -> Unit)? = null
     var isReconnecting by mutableStateOf(false)
         private set
     var updateRequiredVersion by mutableStateOf<Int?>(null)
@@ -92,16 +82,7 @@ class GameController(context: Context) : SessionCallbacks {
         private set
     var muted by mutableStateOf(store.muted)
         private set
-    // An invite link's table: offered to join once the server says it has a seat free. While the server is
-    // asked, the button waits; a table that can't be joined shows tableNote in its place.
     var joinTarget by mutableStateOf<String?>(null)
-    var joinStatus by mutableStateOf<TableStatus?>(null)
-        private set
-    var joinChecking by mutableStateOf(false)
-        private set
-    var tableNote by mutableStateOf<String?>(null)
-        private set
-    private var joinCheck: Job? = null
     val bidNotes = mutableStateListOf<BidNote>()
     val emotes = mutableStateListOf<EmoteNote>()
     var arrangement by mutableStateOf<ArrangementPreset?>(null)
@@ -114,11 +95,6 @@ class GameController(context: Context) : SessionCallbacks {
         private set
     var reduceMotion by mutableStateOf(store.reduceMotion)
         private set
-    // The dealer is shuffling a match's first hand: the table shows, though the deal hasn't landed yet.
-    var shuffling by mutableStateOf(false)
-        private set
-    // The native table holds the 16 the dealer set aside for the second packets.
-    private var deckWaiting = false
     var diagnostics by mutableStateOf(store.diagnostics)
         private set
     // Each finished hand, for diagnostics (GameActivity).
@@ -132,6 +108,9 @@ class GameController(context: Context) : SessionCallbacks {
         private set
     private var dealOrder: List<String> = emptyList()
     private var trickKey = 0L
+    // Play with bots: seats the bots and starts by itself once the table exists.
+    private var quickStart = false
+    private var botsAskedAt = -1
     private var emoteKey = 0L
 
     val playerName: String get() = store.playerName ?: ""
@@ -145,7 +124,6 @@ class GameController(context: Context) : SessionCallbacks {
     }
 
     private fun newSession() = GameSession(this, OkHttpSocketFactory(), store, serverUrl, scope)
-    private val tableCheckSockets = OkHttpSocketFactory()
 
     /** The test machine's server, for debug builds. */
     fun useServer(url: String) {
@@ -167,8 +145,6 @@ class GameController(context: Context) : SessionCallbacks {
         command("mute ${if (muted) 1 else 0}")
         sendPacing()
         command("reset")
-        // a new native table has no set-aside deck to deal the second packets from
-        deckWaiting = false
         if (current.hand.isNotEmpty()) command("hand " + current.hand.joinToString(" ", transform = ::token))
         current.playedCards.forEach { command("place ${it.playerIndex} ${token(it.card)}") }
         current.activePlayer?.let { command("active $it") }
@@ -178,56 +154,18 @@ class GameController(context: Context) : SessionCallbacks {
     fun foreground() = session.nudge()
 
     // What the screens can ask for.
-    fun createTable(name: String, target: Int) { click(); tableNote = null; session.createTable(name, target) }
-    fun playOnline(name: String) { click(); tableNote = null; session.findMatch(name) }
-    fun cancelSearch() { click(); session.cancelSearch() }
-    fun playBotsNow() { click(); session.playBotsNow() }
-    fun joinByLink(name: String, room: String) {
+    fun createTable(name: String, target: Int) { click(); quickStart = false; session.createTable(name, target) }
+    fun playWithBots(name: String, target: Int) {
         click()
-        joinTarget = null
-        tableNote = null
-        session.joinByLink(name, room)
+        session.createTable(name, target)
+        quickStart = true
+        botsAskedAt = -1
     }
-
-    /** An invite link opened the app: ask about its table before offering to join it. */
-    fun offerJoin(room: String) {
-        joinTarget = room
-        joinStatus = null
-        tableNote = null
-        joinChecking = true
-        explainTable(room, refused = false)
-    }
-
-    fun dismissJoin() {
-        joinCheck?.cancel()
-        joinChecking = false
-        joinTarget = null
-        tableNote = null
-    }
-
-    // A table with a seat free gets its join button (back); any other says why not. refused: a join was just
-    // turned away, so a server that can't say means the table is gone.
-    private fun explainTable(room: String, refused: Boolean) {
-        joinCheck?.cancel()
-        joinCheck = scope.launch {
-            val status = checkTable(tableCheckSockets, serverUrl, room)
-            joinChecking = false
-            when {
-                status?.state == TableState.OPEN -> { joinTarget = room; joinStatus = status; tableNote = null }
-                status != null -> { joinTarget = null; tableNote = unavailableNote(room, status.state) }
-                refused -> { joinTarget = null; tableNote = unavailableNote(room, TableState.GONE) }
-                else -> joinStatus = null
-            }
-        }
-    }
-
-    override fun joinRefused(roomName: String) {
-        // the note below says it better than the status line
-        statusText = ""
-        joinChecking = true
-        joinTarget = roomName
-        explainTable(roomName, refused = true)
-    }
+    fun browse(name: String) { click(); showingRooms = true; session.browseTables(name) }
+    fun closeRooms() { click(); showingRooms = false; session.goHome() }
+    fun refreshRooms() = session.refreshRooms()
+    fun join(room: String) { click(); showingRooms = false; session.join(room) }
+    fun joinByLink(name: String, room: String) { click(); joinTarget = null; session.joinByLink(name, room) }
     fun showStandings(name: String) { click(); session.showStandings(name) }
     fun closeStandings() { click(); standings = null; session.goHome() }
     fun addBot(seat: Int? = null) { click(); session.addBot(seat) }
@@ -286,29 +224,7 @@ class GameController(context: Context) : SessionCallbacks {
     override fun getModel(): GameModel = current
     override fun getPacing(): GamePacingProfile = gamePacing.profile()
     override fun status(text: String) { statusText = text }
-
-    // The dealer's shuffle, cut and packets, before our cards show. Only live deals come here, so a rejoin never
-    // replays it. Returns how long the session holds the cards back.
-    override fun presentDeal(firstBidder: PlayerIndex, firstPacket: Boolean): Long {
-        val pacing = getPacing()
-        if (pacing.reducedMotion || pacing.shuffleMs + pacing.dealRoundMs == 0L) {
-            deckWaiting = false
-            return 0
-        }
-        if (!firstPacket) {
-            if (!deckWaiting) return 0
-            deckWaiting = false
-            command("dealround $firstBidder ${pacing.dealRoundMs}")
-            return pacing.dealRoundMs
-        }
-        // a new hand: the last one's table goes, and the table comes up for the shuffle
-        command("reset")
-        shuffling = true
-        deckWaiting = true
-        command("sound deal")
-        command("shuffle $firstBidder ${pacing.shuffleMs} ${pacing.dealRoundMs}")
-        return pacing.shuffleMs + pacing.dealRoundMs
-    }
+    override fun rooms(rooms: List<RoomInfo>) { this.rooms = rooms }
     override fun seatAbandoned(name: String) { abandonedName = name }
     override fun seatResolved() { abandonedName = null }
     override fun leaderboard(rows: List<LeaderboardRow>) { standings = rows }
@@ -329,6 +245,19 @@ class GameController(context: Context) : SessionCallbacks {
         current = gameReducer(current, action)
         uiModel = current
         present(action, before)
+        continueQuickStart()
+    }
+
+    private fun continueQuickStart() {
+        if (!quickStart || current.phase != GamePhase.LOBBY || !current.isHost) return
+        val seated = current.members.size
+        if (seated >= 4) {
+            quickStart = false
+            session.startGame()
+        } else if (seated != botsAskedAt) {
+            botsAskedAt = seated
+            session.addBot()
+        }
     }
 
     private fun clearMoments() {
@@ -348,22 +277,21 @@ class GameController(context: Context) : SessionCallbacks {
                     clearMoments()
                     handResult = null
                     matchHands = null
+                    quickStart = false
                 }
             }
             is GameAction.RoomLeft -> {
                 command("reset")
-                shuffling = false
-                deckWaiting = false
                 abandonedName = null
                 bidNotes.clear()
                 arrangement = null
                 clearMoments()
                 handResult = null
                 matchHands = null
+                quickStart = false
             }
-            is GameAction.SearchStarted, is GameAction.SearchUpdated -> searchHeardAt = SystemClock.uptimeMillis()
+            is GameAction.RoomEntered -> showingRooms = false
             is GameAction.HandDealt -> {
-                shuffling = false
                 val first = current.hand.size == action.cards.size
                 if (first) {
                     command("reset")
@@ -482,7 +410,6 @@ class GameController(context: Context) : SessionCallbacks {
         Log.i("synth", "state phase=${m.phase.name} room=${m.roomName} members=${m.members.size} hand=${m.hand.size} " +
             "played=${m.playedCards.size} active=${m.activePlayer} pending=${m.pendingRequest?.javaClass?.simpleName} " +
             "minBid=${(m.pendingRequest as? PendingRequest.Bid)?.minBid} updateRequired=$updateRequiredVersion " +
-            "match=${m.matchUs}-${m.matchThem} winner=${m.matchWinner} online=${m.online} found=${m.search?.found} seats=${m.seatMembers?.joinToString(",")} " +
-            "reconnecting=$isReconnecting status='$statusText'")
+            "match=${m.matchUs}-${m.matchThem} winner=${m.matchWinner} reconnecting=$isReconnecting status='$statusText'")
     }
 }

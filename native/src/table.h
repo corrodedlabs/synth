@@ -7,10 +7,6 @@
  * Commands, one per line:
  *   reset                                  clear the table
  *   seats <us>|<right>|<top>|<left>        names by view seat, '|'-separated
- *   shuffle <first> <shuffle ms> <round ms>  the dealer (on the first bidder's left) gathers, gives two
- *                                          overhand shuffles and a cut, then deals a packet of four face down
- *                                          to each seat from <first>. The 16 left are set aside.
- *   dealround <first> <round ms>           the set-aside 16 go round as the second packets
  *   deal <card> <card> ...                 cards arrive in the fan, staggered
  *   hand <card> ...                        the fan is exactly these, in place (a reconnect's snapshot)
  *   order <card> ...                       rearrange the fan
@@ -52,31 +48,12 @@ typedef struct {
     float x, y;
 } TablePoint;
 
-/* One step of a face-down card in the dealer's shuffle and deal. Times are seconds from the show's start. */
-typedef struct {
-    float start, end;
-    vec3 from, to;
-    float arc, from_yaw, to_yaw, from_scale, to_scale;
-    bool vanish;           /* dealt: it leaves the table when it lands */
-} TableBackMove;
-
-#define TABLE_BACK_MOVES 12
-
-/* The dealer's cards carry no identity: they're all backs, and the server alone knows the order. */
-typedef struct {
-    vec3 rest;             /* where it lies before its first move */
-    float yaw, scale;
-    int move_count;
-    TableBackMove moves[TABLE_BACK_MOVES];
-} TableBack;
-
 /* The web client's responsive layout, in CSS pixels (TableLayout.ts). */
 typedef struct {
     TablePoint seats[4];   /* seats[0] is unused: our identity is the hand */
     TablePoint played[4];
     TablePoint hand_center;
     float hand_width_scale, hand_card_scale, table_card_scale;
-    float marker;          /* the width of a seat's ring; the partner's card lies just under theirs */
 } TableLayout;
 
 typedef void TableEventFn(void *user, const char *line);
@@ -108,14 +85,6 @@ typedef struct {
     double reveal_at;
     int deal_count;        /* of the current packet, for the stagger */
 
-    TableBack backs[TABLE_DECK];
-    int back_stack[TABLE_DECK];  /* the dealer's deck, bottom first; 16 set aside between the rounds */
-    int back_stack_count;
-    int dealer;
-    float deck_inward;     /* how far in from the dealer's lane the deck lies, chosen per deal */
-    float deck_fit;        /* the deck's size, from 1 down, where the full size crowds a seat: chosen per deal */
-    double backs_at, backs_until;  /* the show runs between these; nothing is drawn outside them */
-
     float css_w, css_h;    /* the view in CSS pixels */
     float view_w, view_h;  /* in real ones */
     TableLayout layout;
@@ -134,11 +103,7 @@ typedef struct {
 } Table;
 
 void table_init(Table *t);
-/* The layout from the window's size alone, before the trick is fitted to what's on screen. */
 TableLayout table_layout(float width, float height);
-/* What the table really uses: table_layout with the trick laid out between the partner's ring and the top of
- * a full fan (GameState.ts's layTrick), which moves the side seats too. Kotlin draws the seats from this. */
-TableLayout table_fitted_layout(float width, float height);
 /* Sets the view, in pixels; density is pixels per CSS pixel. Cards go to their new places at once. */
 void table_resize(Table *t, float view_w, float view_h, float density);
 void table_command(Table *t, const char *line);
@@ -158,11 +123,6 @@ typedef struct {
     float rx, rz, scale, glow;
 } TablePose;
 bool table_pose(const Table *t, int card, TablePose *pose);
-/* One of the dealer's face-down cards, i in 0..TABLE_DECK-1. false when it isn't on the table. */
-bool table_back_pose(const Table *t, int i, TablePose *pose);
-/* The dealer's seat for a first bidder: play runs counter-clockwise and the player on the dealer's right
- * speaks first. */
-int table_dealer_seat(int first_bidder);
 mat4 table_card_matrix(const Table *t, const TablePose *pose, float width, float height);
 
 /* A card's shadow on the table, for simple_shadow. */

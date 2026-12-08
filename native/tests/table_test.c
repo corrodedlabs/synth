@@ -58,44 +58,6 @@ static void test_layout(void)
     CHECK(fabsf(square.table_card_scale - 1.08f * 0.7f) < 0.001f);
 }
 
-/* GameState.ts's layTrick: each card of the trick lies in front of whoever threw it. The partner's lies just
- * under their ring, nearer it than ours, and the side seats sit level with the middle of the two. */
-static void test_trick_fit(void)
-{
-    static const float sizes[][2] = {{360, 640}, {390, 844}, {430, 932}, {844, 390}, {1280, 800}, {673, 841}, {700, 700}};
-    for (size_t i = 0; i < sizeof sizes / sizeof *sizes; i++) {
-        float w = sizes[i][0], h = sizes[i][1];
-        TableLayout base = table_layout(w, h), l = table_fitted_layout(w, h);
-        float ring = l.seats[2].y, partner = l.played[2].y, ours = l.played[0].y;
-        CHECK(partner - ring < ours - partner);
-        CHECK(partner > ring + l.marker / 2);
-        CHECK(partner < base.played[2].y);
-        CHECK(ours <= base.played[0].y);
-        float middle = (partner + ours) / 2;
-        for (int seat = 1; seat <= 3; seat += 2) {
-            CHECK(fabsf(l.seats[seat].y - middle) < 0.01f);
-            CHECK(fabsf(l.played[seat].y - middle) < 0.01f);
-            CHECK(l.seats[seat].x == base.seats[seat].x && l.played[seat].x == base.played[seat].x);
-        }
-        CHECK(l.seats[2].x == base.seats[2].x && l.seats[2].y == base.seats[2].y);
-
-        /* The table lays its cards where the fitted layout says, and the partner's card clears their ring. */
-        Table t;
-        table_init(&t);
-        table_resize(&t, w * 2, h * 2, 2);
-        CHECK(fabsf(t.layout.played[2].y - partner) < 0.01f);
-        TablePoint p = table_project(&t, t.played[2]);
-        CHECK(fabsf(p.y / 2 - partner) < 1);
-        table_command(&t, "place 2 hearts-J");
-        TablePose pose;
-        TablePoint q[4];
-        CHECK(table_pose(&t, table_card_index("hearts-J"), &pose));
-        table_card_corners(&t, &pose, q);
-        for (int c = 0; c < 4; c++)
-            CHECK(q[c].y / 2 > ring + l.marker / 2 + 4);
-    }
-}
-
 static void test_names(void)
 {
     CHECK(table_card_index("hearts-J") == 0);
@@ -454,112 +416,13 @@ static void test_busy(void)
     CHECK(!table_busy(&t, 40));
 }
 
-/* The dealer's shuffle: face-down cards only, off every seat's name and the score, set aside between rounds. */
-static int backs_on_table(Table *t, float css_w, float css_h, int *crossing)
-{
-    int n = 0;
-    float density = t->view_w / t->css_w;
-    for (int i = 0; i < TABLE_DECK; i++) {
-        TablePose pose;
-        if (!table_back_pose(t, i, &pose))
-            continue;
-        n++;
-        TablePoint q[4];
-        table_card_corners(t, &pose, q);
-        float l = 1e9f, top = 1e9f, r = -1e9f, b = -1e9f;
-        for (int k = 0; k < 4; k++) {
-            float x = q[k].x / density, y = q[k].y / density;
-            l = x < l ? x : l;
-            r = x > r ? x : r;
-            top = y < top ? y : top;
-            b = y > b ? y : b;
-        }
-        bool off = l < 0 || top < 64 || r > css_w || b > css_h;
-        for (int seat = 1; seat < 4; seat++) {
-            TablePoint s = t->layout.seats[seat];
-            float ring = t->layout.marker / 2;
-            /* the partner's name and call sit either side of their ring, the others' names below theirs */
-            off = off || (seat == 2 ? l < s.x + ring + 140 && r > s.x - ring - 80 && top < s.y + ring + 2 && b > s.y - ring - 2
-                                    : l < s.x + 60 && r > s.x - 60 && top < s.y + 58 && b > s.y - 45);
-        }
-        if (off)
-            (*crossing)++;
-    }
-    return n;
-}
-
-static void test_shuffle(void)
-{
-    CHECK(table_dealer_seat(0) == 3);
-    CHECK(table_dealer_seat(1) == 0);
-    CHECK(table_dealer_seat(2) == 1);
-    static const float sizes[][2] = {{360, 640}, {390, 844}, {412, 915}, {844, 390}, {1280, 800}};
-    for (size_t s = 0; s < sizeof sizes / sizeof *sizes; s++) {
-        for (int first = 0; first < 4; first++) {
-            static Table t;
-            table_init(&t);
-            table_resize(&t, sizes[s][0] * 3, sizes[s][1] * 3, 3);
-            table_update(&t, 1);
-            table_command(&t, "shuffle bad");
-            CHECK(!table_busy(&t, 1));
-            table_command(&t, first == 0 ? "shuffle 0 1450 650" : first == 1 ? "shuffle 1 1450 650"
-                              : first == 2 ? "shuffle 2 1450 650" : "shuffle 3 1450 650");
-            CHECK(table_busy(&t, 1));
-            int crossing = 0, most = 0;
-            for (double at = 1; at <= 3.1; at += 0.02) {
-                table_update(&t, at);
-                int n = backs_on_table(&t, sizes[s][0], sizes[s][1], &crossing);
-                most = n > most ? n : most;
-            }
-            CHECK(most == TABLE_DECK);
-            if (crossing)
-                printf("size %.0fx%.0f first %d: %d card frames cross a name or the score\n", sizes[s][0], sizes[s][1], first, crossing);
-            CHECK(crossing == 0);
-            /* the round is over: 16 set aside, nothing drawn, nothing busy */
-            table_update(&t, 3.2);
-            CHECK(t.back_stack_count == 16);
-            CHECK(backs_on_table(&t, sizes[s][0], sizes[s][1], &crossing) == 0);
-            CHECK(!table_busy(&t, 3.2));
-            table_command(&t, "deal hearts-J spades-9 clubs-A diamonds-10");
-            table_update(&t, 5);
-            table_command(&t, "reset");
-            table_command(&t, first == 0 ? "dealround 0 650" : first == 1 ? "dealround 1 650"
-                              : first == 2 ? "dealround 2 650" : "dealround 3 650");
-            table_update(&t, 5.05);
-            CHECK(backs_on_table(&t, sizes[s][0], sizes[s][1], &crossing) == 16);
-            for (double at = 5.05; at <= 5.7; at += 0.02) {
-                table_update(&t, at);
-                backs_on_table(&t, sizes[s][0], sizes[s][1], &crossing);
-            }
-            CHECK(crossing == 0);
-            CHECK(t.back_stack_count == 0);
-            /* our cards arriving end the show at once */
-            table_command(&t, "deal spades-K hearts-Q clubs-8 diamonds-7");
-            CHECK(backs_on_table(&t, sizes[s][0], sizes[s][1], &crossing) == 0);
-        }
-    }
-    /* A snapshot (or a rejoin) has no deck to deal the second round from. */
-    static Table t;
-    table_init(&t);
-    table_update(&t, 1);
-    table_command(&t, "shuffle 0 1450 650");
-    table_command(&t, "hand hearts-J spades-9 clubs-A diamonds-10");
-    table_command(&t, "dealround 0 650");
-    table_update(&t, 1.2);
-    int crossing = 0;
-    CHECK(backs_on_table(&t, 390, 844, &crossing) == 0);
-    CHECK(!table_busy(&t, 1.2));
-}
-
 int main(void)
 {
-    test_shuffle();
     test_busy();
     test_shadow();
     test_flight();
     test_legal_lift();
     test_layout();
-    test_trick_fit();
     test_names();
     test_projection();
     test_deal_and_trick();

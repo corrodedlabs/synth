@@ -12,7 +12,6 @@ import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 
 // --- the outside world ---
 
@@ -64,10 +63,7 @@ interface SessionCallbacks {
     fun getModel(): GameModel
     fun getPacing(): GamePacingProfile
     fun status(text: String)
-
-    // A live deal is landing: show the dealer's shuffle (first packet only)
-    // and the packets going round. Returns how long to hold our cards back.
-    fun presentDeal(firstBidder: PlayerIndex, firstPacket: Boolean): Long = 0
+    fun rooms(rooms: List<RoomInfo>)
 
     // a table-mate's emote, already translated to a view seat
     fun emote(seat: PlayerIndex, emote: String)
@@ -88,62 +84,10 @@ interface SessionCallbacks {
     // The server refuses this client. Retries have stopped; the stored match
     // is kept so the updated app can still rejoin it.
     fun updateRequired(minVersion: Int)
-
-    // a table we asked to join turned us away (gone or full since the link was opened)
-    fun joinRefused(roomName: String) {}
-}
-
-data class TableStatus(val state: TableState, val seated: Int)
-
-/**
- * Asks the server what an invite link's table is up to, on a connection of its own with no user behind it,
- * before the start screen offers to join. Null when the server can't say in time: the join is then offered
- * as before, and a refused join still lands back on the start screen.
- */
-suspend fun checkTable(factory: GameSocketFactory, url: String, roomName: String, timeoutMs: Long = 4_000): TableStatus? =
-    withTimeoutOrNull(timeoutMs) {
-        val socket = try {
-            factory.connect(url)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            return@withTimeoutOrNull null
-        }
-        try {
-            socket.send(encodeCommand(ClientCommand.RoomStatus(roomName)))
-            for (frame in socket.incoming) {
-                val event = decodeServerEvent(frame)
-                if (event is ServerEvent.RoomStatus && event.roomName == roomName) {
-                    return@withTimeoutOrNull TableStatus(event.state, event.seated)
-                }
-            }
-            null
-        } finally {
-            socket.close()
-        }
-    }
-
-/** Under the join button: how many seats are left. */
-fun seatsNote(seated: Int): String {
-    val free = maxOf(0, 4 - seated)
-    return if (free == 1) "One seat left" else "$free seats free"
-}
-
-/** Why an invite link's table can't be joined, and what to do instead. The web's unavailableNote says the same. */
-fun unavailableNote(roomName: String, state: TableState): String {
-    val table = "“$roomName”"
-    val reason = when (state) {
-        TableState.FULL -> "$table is full."
-        TableState.PLAYING -> "The match at $table has already started."
-        TableState.FINISHED -> "The match at $table has finished."
-        TableState.CLOSED -> "$table was closed by its host."
-        else -> "$table isn't open any more."
-    }
-    return "$reason Play online, or open a table of your own."
 }
 
 // What the session should do once the socket is up.
-enum class SessionIntent { CREATE_ROOM, FIND_MATCH, REJOIN, JOIN, STANDINGS }
+enum class SessionIntent { CREATE_ROOM, BROWSE_ROOMS, REJOIN, JOIN, STANDINGS }
 
 enum class AbandonChoice { REPLACE, CLOSE }
 
@@ -193,8 +137,6 @@ class GameSession(
 
     private var myServerIndex = 0
     private var inRoom = false
-    // Play online: the server has us in its pool, and has not seated us yet
-    private var searching = false
     private var joinedRoomName: String? = null
     private var cardsInTrick = 0
     private var trickPoints = 0
@@ -241,10 +183,7 @@ class GameSession(
     fun createTable(playerName: String, target: Int = 6) =
         startSession(playerName, SessionIntent.CREATE_ROOM, tableTarget = target)
 
-    // Play online: the server looks for people searching right now, and fills
-    // the seats it can't with bots. Everything after the search is a match
-    // like any other.
-    fun findMatch(playerName: String) = startSession(playerName, SessionIntent.FIND_MATCH)
+    fun browseTables(playerName: String) = startSession(playerName, SessionIntent.BROWSE_ROOMS)
 
     // the launch found an interrupted match: reconnect under the exact email
     // that holds the seat and ask for the snapshot
@@ -271,27 +210,15 @@ class GameSession(
             callbacks.updateRequired(it)
             return
         }
-        // The name was fixed when this connection was made: one edited since
-        // then (after the standings, or after leaving a table) needs a
-        // connection of its own.
-        if (
-            live && !inRoom && !searching && !reconnecting &&
-            intent in setOf(SessionIntent.CREATE_ROOM, SessionIntent.JOIN, SessionIntent.FIND_MATCH) &&
-            playerName.trim { isJsSpace(it) }.ifEmpty { "Player" } != displayName
-        ) {
-            teardown()
-        }
         if (live) {
-            // already connected (e.g. after the standings) — just issue the new intent
+            // already connected (e.g. browsing) — just issue the new intent
             if (intent == SessionIntent.CREATE_ROOM) {
                 if (tableTarget != null) this.tableTarget = tableTarget
                 createRoom()
             } else if (intent == SessionIntent.JOIN && joinRoom != null) {
                 join(joinRoom)
-            } else if (intent == SessionIntent.FIND_MATCH) {
-                startSearch()
-            } else if (intent == SessionIntent.STANDINGS) {
-                requestLeaderboard()
+            } else {
+                refreshRooms()
             }
             return
         }
@@ -300,7 +227,6 @@ class GameSession(
         live = true
         myServerIndex = 0
         inRoom = false
-        searching = false
         joinedRoomName = null
         resetHandState()
 
@@ -330,7 +256,6 @@ class GameSession(
 
     private fun teardown() {
         live = false
-        searching = false
         sessionJob?.cancel()
         sessionJob = null
         socket?.close()
@@ -350,30 +275,9 @@ class GameSession(
         send(ClientCommand.MakeRoom(email, roomName, tableTarget))
     }
 
-    // Play online over the live connection: the server forms the group and
-    // says how it is going.
-    private fun startSearch() {
-        if (socket == null || inRoom || searching) return
-        searching = true
-        callbacks.status("")
-        callbacks.dispatch(GameAction.SearchStarted)
-        send(ClientCommand.FindMatch(email))
-    }
-
-    // Back to the start screen at once. Should the group have formed before
-    // the server reads this, the room-members that follows still seats us:
-    // the server's word on where we are wins.
-    fun cancelSearch() {
-        if (socket == null || !searching) return
-        searching = false
-        send(ClientCommand.CancelSearch(email))
-        callbacks.dispatch(GameAction.SearchEnded)
-    }
-
-    // Stop waiting: whoever is in the group plays, with bots in the empty seats.
-    fun playBotsNow() {
-        if (socket == null || !searching) return
-        send(ClientCommand.PlayBotsNow(email))
+    fun refreshRooms() {
+        if (socket == null || inRoom) return
+        send(ClientCommand.GetActiveRooms)
     }
 
     fun join(roomName: String) {
@@ -581,17 +485,17 @@ class GameSession(
         justExposed = false
     }
 
-    // Back to the start screen: reset lobby state so the user can play again
-    // on the same connection.
+    // Back to the start screen: reset lobby state and refresh the table list
+    // so the user can immediately join or host again on the same connection.
     private fun exitRoom(message: String) {
         store.activeMatch = null
         inRoom = false
-        searching = false
         joinedRoomName = null
         myServerIndex = 0
         resetHandState()
         callbacks.dispatch(GameAction.RoomLeft)
         callbacks.status(message)
+        refreshRooms()
     }
 
     // The session died: phase idle wipes the model, and the connection is
@@ -723,8 +627,8 @@ class GameSession(
         } else if (intent == SessionIntent.STANDINGS) {
             callbacks.status("")
             requestLeaderboard()
-        } else if (intent == SessionIntent.FIND_MATCH) {
-            startSearch()
+        } else {
+            refreshRooms()
         }
     }
 
@@ -762,35 +666,17 @@ class GameSession(
                 callbacks.status("Your table is ready — fill the seats, then start.")
             }
 
-            is ServerEvent.SearchStatus -> if (searching) {
-                dispatch(GameAction.SearchUpdated(event.found, event.names, event.secondsLeft, event.members))
-            }
-
-            // ours was already answered on the spot; this covers a server that ends it
-            ServerEvent.SearchCancelled -> if (searching) {
-                searching = false
-                dispatch(GameAction.SearchEnded)
-            }
+            is ServerEvent.ActiveRooms -> callbacks.rooms(event.rooms)
 
             is ServerEvent.RoomMembers -> {
                 myServerIndex = event.members.indexOf(email)
                 if (inRoom) {
                     dispatch(GameAction.MembersChanged(event.members, event.target, event.seats))
                 } else if (myServerIndex >= 0) {
-                    // our join went through, or Play online found our group:
-                    // this broadcast is our welcome, and the deal follows
-                    // (a table we asked to join has its name; only Play online seats us unasked)
-                    val online = joinedRoomName == null
-                    searching = false
+                    // our join went through — this broadcast is our welcome
                     inRoom = true
                     dispatch(
-                        GameAction.RoomEntered(
-                            joinedRoomName ?: if (online) "Online match" else "table",
-                            event.members,
-                            isHost = false,
-                            target = event.target,
-                            online = online,
-                        )
+                        GameAction.RoomEntered(joinedRoomName ?: "table", event.members, isHost = false, target = event.target)
                     )
                     if (event.seats != null) dispatch(GameAction.MembersChanged(event.members, seats = event.seats))
                     callbacks.status("") // we're in, and only the host hears "game started" to replace it
@@ -802,8 +688,6 @@ class GameSession(
             ServerEvent.RoomLeft -> exitRoom("You left the table.")
 
             ServerEvent.RoomClosed -> if (inRoom) exitRoom("The host closed the table.")
-            // answers checkTable's own connection, never this one
-            is ServerEvent.RoomStatus -> {}
 
             ServerEvent.RemovedFromRoom -> if (inRoom) exitRoom("The host removed you from the table.")
 
@@ -833,14 +717,6 @@ class GameSession(
                 if (model.seatNames == null && model.members.size == 4) {
                     dispatch(seatPresentation(model.members))
                 }
-                // Hand N's first bidder sits at server seat (N-1) mod 4; the
-                // dealer shuffles and deals from their left. Our cards are shown
-                // once our packet has landed. A rejoin's snapshot never comes here.
-                val hold = callbacks.presentDeal(
-                    toView((callbacks.getModel().handNumber - 1) % 4),
-                    callbacks.getModel().hand.isEmpty(),
-                )
-                if (hold > 0) delay(hold)
                 dispatch(GameAction.HandDealt(event.cards))
                 delay(callbacks.getPacing().dealCompleteMs)
             }
@@ -1009,8 +885,7 @@ class GameSession(
                 return true
             }
 
-            // the start screen lists no tables now; an invite link names its table
-            is ServerEvent.ActiveRooms, is ServerEvent.ProtocolOk, ServerEvent.RoomJoined, is ServerEvent.Ignored -> {}
+            is ServerEvent.ProtocolOk, ServerEvent.RoomJoined, is ServerEvent.Ignored -> {}
         }
         return false
     }
@@ -1055,7 +930,6 @@ class GameSession(
                     theirTricks = tricksByView[1] + tricksByView[3],
                     currentBid = s.bidResult?.value ?: s.highBid?.value ?: 16,
                     bidsPlaced = if (s.bidResult != null || s.highBid != null) 1 else 0,
-                    highBidder = s.highBid?.let { toView(it.seat) },
                     bidWinner = s.bidResult?.let { toView(it.seat) },
                     finalBid = s.bidResult?.value,
                     trumpSuit = s.trumpSuit,
@@ -1072,7 +946,6 @@ class GameSession(
     private fun handleServerError(message: String): Boolean {
         val friendly = linkedMapOf(
             "already-in-match" to "You're still in a match — taking you back to it…",
-            "user-not-connected" to "The server lost track of you. Try again in a moment.",
             "no-such-room" to "That table is no longer open.",
             "room-full" to "That table is already full.",
             "must-open-bid" to "You open the bidding — pick a bid of 16 or more.",
@@ -1086,27 +959,13 @@ class GameSession(
         // the server refused to seat us elsewhere while our match still
         // runs — go claim that seat instead of arguing
         if (match == "already-in-match") {
-            searching = false
             send(ClientCommand.Rejoin(email))
-            return false
-        }
-        // a second find-match while the first still stands: we are searching already
-        if (message.contains("already-searching")) {
-            callbacks.status("")
-            return false
-        }
-        // a search the server refused leaves us at the start screen, with its reason up
-        if (match == "user-not-connected" && searching) {
-            searching = false
-            callbacks.dispatch(GameAction.SearchEnded)
             return false
         }
         // a failed entry (vanished or full table — e.g. a stale invite
         // link) must hand back a working start screen, not a bare felt
         if (!inRoom && (match == "no-such-room" || match == "room-full")) {
-            val refused = joinedRoomName
             goIdle()
-            if (refused != null) callbacks.joinRefused(refused)
             return true
         }
         return false

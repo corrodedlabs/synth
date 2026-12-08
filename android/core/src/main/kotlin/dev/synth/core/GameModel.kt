@@ -23,7 +23,6 @@ data class PlayedCardModel(val card: CardModel, val playerIndex: PlayerIndex)
 enum class GamePhase(val id: String) {
     IDLE("idle"),
     CONNECTING("connecting"),
-    SEARCHING("searching"), // Play online: waiting on the server to form a group
     LOBBY("lobby"),
     BIDDING("bidding"),
     CHOOSING_TRUMP("choosing-trump"),
@@ -46,19 +45,8 @@ sealed interface PendingRequest {
     ) : PendingRequest
 }
 
-// Play online's forming group, as the server last described it.
-data class SearchState(
-    val found: Int = 1, // humans in the group, including us
-    val names: List<String> = emptyList(), // as the server sent them
-    val secondsLeft: Int? = null, // null until the first status arrives
-    val members: List<String> = emptyList(), // their member ids, same order; empty from older servers
-)
-
 data class GameModel(
     val phase: GamePhase = GamePhase.IDLE,
-    val search: SearchState? = null,
-    // An online match: the server seated us, so there is no lobby to show.
-    val online: Boolean = false,
     // Lobby state. Members are in *server* order (newest joiner first, host last).
     val roomName: String? = null,
     val members: List<String> = emptyList(),
@@ -80,7 +68,6 @@ data class GameModel(
     val theirTricks: Int = 0,
     val currentBid: Int = 16,
     val bidsPlaced: Int = 0, // bids and passes seen this auction
-    val highBidder: PlayerIndex? = null, // who holds currentBid, once anyone has bid
     val bidWinner: PlayerIndex? = null,
     val finalBid: Int? = null,
     val trumpSuit: Suit? = null, // known if we chose it or after exposure
@@ -105,18 +92,9 @@ sealed interface GameAction {
         val members: List<String>,
         val isHost: Boolean,
         val target: Int? = null, // what this table plays to, when known
-        val online: Boolean = false, // seated by Play online, not at a table we chose
     ) : GameAction
     data class MembersChanged(val members: List<String>, val target: Int? = null, val seats: List<String?>? = null) : GameAction
     data object RoomLeft : GameAction
-    data object SearchStarted : GameAction
-    data class SearchUpdated(
-        val found: Int,
-        val names: List<String>,
-        val secondsLeft: Int,
-        val members: List<String> = emptyList(),
-    ) : GameAction
-    data object SearchEnded : GameAction
     data class SeatNamesSet(val members: List<String>, val names: List<String>) : GameAction
     data class HandDealt(val cards: List<CardModel>) : GameAction
     data class CardPlayed(val card: CardModel, val playerIndex: PlayerIndex) : GameAction
@@ -169,8 +147,6 @@ fun gameReducer(state: GameModel, action: GameAction): GameModel = when (action)
         playedCards = emptyList(),
         matchTarget = action.target ?: state.matchTarget,
         handResults = emptyList(),
-        search = null,
-        online = action.online,
     )
 
     is GameAction.MembersChanged -> state.copy(
@@ -182,15 +158,6 @@ fun gameReducer(state: GameModel, action: GameAction): GameModel = when (action)
     // back to the start screen — also wipes any in-progress game state
     // (hand, trick, scores) so an aborted game leaves nothing behind
     GameAction.RoomLeft -> initialGameModel
-
-    GameAction.SearchStarted -> initialGameModel.copy(phase = GamePhase.SEARCHING, search = SearchState())
-
-    // a status that arrives after we stopped searching changes nothing
-    is GameAction.SearchUpdated ->
-        if (state.phase != GamePhase.SEARCHING) state
-        else state.copy(search = SearchState(action.found, action.names, action.secondsLeft, action.members))
-
-    GameAction.SearchEnded -> if (state.phase == GamePhase.SEARCHING) initialGameModel else state
 
     is GameAction.SeatNamesSet -> state.copy(seatMembers = action.members, seatNames = action.names)
 
@@ -218,7 +185,6 @@ fun gameReducer(state: GameModel, action: GameAction): GameModel = when (action)
             is BidValue.Amount -> bid.value
         },
         bidsPlaced = state.bidsPlaced + 1,
-        highBidder = if (action.bid is BidValue.Amount) action.playerIndex else state.highBidder,
     )
 
     is GameAction.BidWon -> state.copy(
@@ -293,7 +259,6 @@ fun gameReducer(state: GameModel, action: GameAction): GameModel = when (action)
         theirTricks = 0,
         currentBid = 16,
         bidsPlaced = 0,
-        highBidder = null,
         bidWinner = null,
         finalBid = null,
         trumpSuit = null,

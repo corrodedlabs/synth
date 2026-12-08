@@ -38,13 +38,6 @@ object TableBridge {
         if (loaded) nativeCommand(line)
     }
 
-    /**
-     * Where the table puts each seat for a view [width] by [height] dp (table_fitted_layout in native/src/table.c):
-     * x and y of seats 1, 2 and 3, then of our card. The overlay draws the rings there, so they line up with the
-     * cards. The activity loads the native libraries before any table is shown.
-     */
-    fun layout(width: Float, height: Float): FloatArray = nativeLayout(width, height)
-
     /** The table's diagnostics snapshot as JSON (native/src/diagnostics.h), "{}" before it starts. */
     fun diagnostics(): String = if (loaded) nativeDiagnostics() else "{}"
 
@@ -62,9 +55,6 @@ object TableBridge {
 
     @JvmStatic
     private external fun nativeDiagnostics(): String
-
-    @JvmStatic
-    private external fun nativeLayout(width: Float, height: Float): FloatArray
 
     /** Null when supported, else the reason. [debug] lets debug.synth.force_unsupported force a failure. */
     @JvmStatic

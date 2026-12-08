@@ -31,17 +31,13 @@ build/native/synth_table --demo
 ```
 
 The native table takes the commands listed in `native/src/table.h`. Rerun `app/scripts/bake-atlas.mjs`
-when the card art changes. The atlas's card back gets a printed frame the web's back doesn't have (an ink
-line, a red one and a suit in each corner), because the table draws backs small and flat. Each back is drawn
-over a darker copy a little larger and nearer the player, so a pile shows its edges. The dealer's deck is
-`DECK_SCALE` × a played card; where it would crowd a seat on a narrow phone, `choose_inward` shrinks it a
-little (`deck_fit`) and `test_shuffle` checks that it stays clear at every size. The copied Java in `org/libsdl/app` must match the SDL version Apsis pins.
+when the card art changes. The copied Java in `org/libsdl/app` must match the SDL version Apsis pins.
 
 ## Testing
 
 `app/scripts/test-android-match.mjs` plays a whole match between the app and a browser through a real
-server, with real taps, including a dropped socket and a trip to the background. With `SCENARIO=online`
-the two meet through Play online instead and play as partners. Its header shows how to run it.
+server, with real taps, including a dropped socket and a trip to the background. Its header shows how
+to run it.
 
 An emulator proves behaviour and not speed: it draws with a software GPU. It needs a software GPU flag,
 `-gpu swiftshader_indirect`, because `-gpu host` crashed at startup with `-no-window`. Timing belongs
@@ -108,21 +104,6 @@ shows a "please update" screen. Installed apps go stale while the server auto-de
 `min-client-protocol` in `server.rkt` only when a change would break apps people already have, and only
 once an updated app has been out long enough.
 
-## Asking players to update
-
-From 0.2 the start screen offers a newer version when the Play Store has one (`AppUpdates.kt`, Play's
-in-app updates, flexible): "A new version of 28 is out", with "update" and "later". "update" opens Play's
-own sheet, the download runs while they play, and the start screen then offers "restart to update". It's
-never shown in a match, and "later" hides it until the app next starts. Nothing needs doing on a release:
-Play tells the app. Only a copy installed from Play hears of updates, so test it through internal
-testing or internal app sharing. In a debug build, `--es cmd update-available` or `update-ready` on the
-debug broadcast shows the offer, and its buttons only log. The 0.1 app predates this; to stop old apps
-altogether, use the protocol version above.
-
-Play online (`find-match`, `search-status` and the rest) was added without a bump, at version 1: it only adds
-messages, so apps without it keep their private tables. The server ships first: one without it answers
-`find-match` with `invalid-request`, and the app would wait on its search screen until Cancel.
-
 ## The icon
 
 `android/icon/make_icons.py` draws every icon from the app's ensō (`drawable-nodpi/enso.png`) and font:
@@ -137,7 +118,7 @@ backup and credentials are kept outside this repository. Keep that backup: futur
 the same upload key unless it is reset in Play Console. Never put the key in a build sandbox.
 
 The app is `com.respawnfi.twentyeight` (its Kotlin package stays `dev.synth.app`), targets Android 16 (API 36), and builds for arm64 phones by default.
-The version name is `0.2` (`0.1` ran from version code 1 to 6). Version codes keep counting: every upload needs a higher one than the last, so 0.2 starts at 7.
+Version `0.1` starts at version code `1`; every later upload needs a higher version code.
 
 To release through GitHub Actions:
 
@@ -166,11 +147,6 @@ Invite links open the app because `app/public/.well-known/assetlinks.json`, serv
 `https://respawnfi.com/.well-known/assetlinks.json`, lists Play's app-signing certificate (Play Console →
 App integrity → App signing). Builds signed another way, such as debug builds, aren't covered, so their
 links open in the browser unless the app is allowed under Settings → Apps → 28 → Open by default.
-
-An invite link first asks the server about its table (`GameController.offerJoin`, through `checkTable` in
-`GameSession.kt`): the join button waits on "Finding …", then the start screen shows either the button with
-"N seats free" or, in its place, why the table can't be joined. A server too old to answer leaves the join
-offered after 4 s, as before. Deploy the server's `room-status` first.
 
 The release app talks to `wss://twenty-eight-game.fly.dev/test`, so deploy the server's `client-hello`
 before anyone installs a build. An older server answers `invalid-request`, which the app ignores.

@@ -47,8 +47,6 @@ class GameActivity : SDLActivity(), LifecycleOwner, SavedStateRegistryOwner {
     /** Why this phone's GPU can't run the table, or null when it can. */
     private var gpuProblem: String? = null
 
-    private val updates by lazy { AppUpdates(this, controller) }
-
     /** The table an invite link asked for, for "Play in browser" on a phone that can't run it. */
     private var inviteRoom: String? = null
 
@@ -112,7 +110,6 @@ class GameActivity : SDLActivity(), LifecycleOwner, SavedStateRegistryOwner {
         controller.resync()
         handleJoin(intent)
         controller.start()
-        updates.start()
         // By then the table has drawn and measured its frame rate.
         window.decorView.postDelayed({ diagnostics.send("start", settings = settings()) }, 20_000)
         controller.onHandFinished = { diagnostics.send("hand", settings = settings()) }
@@ -132,10 +129,7 @@ class GameActivity : SDLActivity(), LifecycleOwner, SavedStateRegistryOwner {
     override fun onResume() {
         super.onResume()
         registry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
-        if (gpuProblem == null) {
-            controller.foreground()
-            updates.check()
-        }
+        if (gpuProblem == null) controller.foreground()
     }
 
     override fun onPause() {
@@ -154,10 +148,7 @@ class GameActivity : SDLActivity(), LifecycleOwner, SavedStateRegistryOwner {
             backCallback?.let(onBackInvokedDispatcher::unregisterOnBackInvokedCallback)
         }
         registry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
-        if (gpuProblem == null) {
-            controller.onHandFinished = null
-            updates.stop()
-        }
+        if (gpuProblem == null) controller.onHandFinished = null
         super.onDestroy()
     }
 
@@ -179,7 +170,7 @@ class GameActivity : SDLActivity(), LifecycleOwner, SavedStateRegistryOwner {
     }
 
     private fun handleJoin(intent: Intent?) {
-        roomFrom(intent)?.let(controller::offerJoin)
+        roomFrom(intent)?.let { controller.joinTarget = it }
     }
 
     /** The table in an invite link: respawnfi.com/?join=ROOM or synth28://join/ROOM. */

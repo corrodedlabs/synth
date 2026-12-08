@@ -9,7 +9,6 @@
 #include "core/log.h"
 #include "diagnostics.h"
 #include "gpu_desc.h"
-#include "table.h"
 
 static jclass bridge_class;
 static jmethodID card_played_method;
@@ -44,18 +43,6 @@ JNIEXPORT jstring JNICALL Java_dev_synth_app_TableBridge_nativeDiagnostics(JNIEn
     char json[8192];
     synth_diagnostics(json, sizeof json);
     return (*env)->NewStringUTF(env, json);
-}
-
-/* Where the table puts the seats and our card for a view this size, in dp: the overlay draws the rings and
- * names there. x and y of seats 1, 2 and 3, then of our card. Pure, so any thread may ask. */
-JNIEXPORT jfloatArray JNICALL Java_dev_synth_app_TableBridge_nativeLayout(JNIEnv *env, jclass cls, jfloat width, jfloat height)
-{
-    TableLayout l = table_fitted_layout(width, height);
-    jfloat out[8] = {l.seats[1].x, l.seats[1].y, l.seats[2].x, l.seats[2].y, l.seats[3].x, l.seats[3].y, l.played[0].x, l.played[0].y};
-    jfloatArray array = (*env)->NewFloatArray(env, 8);
-    if (array)
-        (*env)->SetFloatArrayRegion(env, array, 0, 8, out);
-    return array;
 }
 
 JNIEXPORT void JNICALL Java_dev_synth_app_TableBridge_nativeCommand(JNIEnv *env, jclass cls, jstring line)

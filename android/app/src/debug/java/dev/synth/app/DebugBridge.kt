@@ -7,8 +7,6 @@ import android.content.Intent
 /**
  * Lets an end-to-end test reach what a finger can't, in debug builds only:
  *   adb shell am broadcast -a dev.synth.app.DEBUG --es cmd state
- * "update-available" and "update-ready" show the start screen's update offer as if Play had one; its
- * buttons then only log (a debug build isn't installed from Play, so Play never offers it one).
  * The answers go to logcat under the tag synth.
  */
 class DebugBridge : BroadcastReceiver() {
@@ -18,13 +16,6 @@ class DebugBridge : BroadcastReceiver() {
             "state" -> controller.logState()
             "dump" -> TableBridge.command("dump")
             "drop" -> controller.dropSocket()
-            "update-available", "update-ready" -> {
-                controller.updateDismissed = false
-                controller.updateOffer =
-                    if (intent.getStringExtra("cmd") == "update-ready") UpdateOffer.READY else UpdateOffer.AVAILABLE
-                controller.startUpdate = { android.util.Log.i("synth", "update: start") }
-                controller.finishUpdate = { android.util.Log.i("synth", "update: restart") }
-            }
         }
     }
 }

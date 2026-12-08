@@ -16,14 +16,14 @@ friends, card game with bots, trump card game, Indian card game.
 Every 28 app that ranks puts both "28" and "Twenty Eight" in its name, and "Jack & Nine" is not something anyone
 searches for. If you want to keep the brand, use "Twenty Eight 28: Jack & Nine" (28/30).
 
-**Short description** (80/80)
+**Short description** (77/80)
 
-> Play 28 (Twenty-Eight) online with friends or bots. Bid, hide trump, win tricks.
+> Play 28 (Twenty-Eight) with friends or bots. Bid, hide the trump, win tricks.
 
 **Full description**
 
-> Play 28, the card game families and friends play across India, on your phone. Press Play online and sit
-> down with other players in seconds, bring three friends wherever they are, or play against bots any time.
+> Play 28, the card game families and friends play across India, on your phone. Sit down with three friends
+> wherever they are, or play against bots any time.
 >
 > HOW 28 PLAYS
 > • Four players, two teams. Your partner sits opposite you.
@@ -33,13 +33,8 @@ searches for. If you want to keep the brand, use "Twenty Eight 28: Jack & Nine" 
 > • Eight tricks. Jacks are worth 3, nines 2, aces and tens 1. Make your bid and your team scores; fall short and
 >   you're set.
 >
-> PLAY ONLINE
-> • One tap finds other players. Bots fill any empty seat, so a game starts within seconds.
-> • People who meet at a table play as partners.
->
 > PLAY WITH FRIENDS
 > • Open a table and send the link on WhatsApp. Friends tap it and join your table.
-> • A link to a table that's full or finished says so, instead of leaving you waiting.
 > • Empty seats? Add bots and start right away.
 > • Send emotes across the table while you play.
 >
@@ -48,8 +43,7 @@ searches for. If you want to keep the brand, use "Twenty Eight 28: Jack & Nine" 
 > • Quick matches (first to 2) for a short game, Classic (first to 6) for a long one.
 >
 > MADE FOR 28
-> • Hand-drawn brush-ink cards on warm paper, shuffled and dealt the way a real table does it: four at a time.
-> • Simple scoring: make your bid for +1 (+2 from 20), fall short for −1 (−2 from 20).
+> • Hand-drawn brush-ink cards on warm paper.
 > • The real rules: J 9 A 10 order, the hidden trump, asking for the trump, bids from 16 to 28.
 > • Free to play. No signup needed.
 >
@@ -130,48 +124,12 @@ searches for. If you want to keep the brand, use "Twenty Eight 28: Jack & Nine" 
 
 ## Screenshots, in this order
 
-Made by `app/scripts/bake-store.mjs` from real screenshots of the app, and kept in `android/icon/store/`:
-`screenshot-1.png` to `screenshot-5.png` (1080 × 1920) and `feature-graphic-1024x500.png`. Upload them in
-this order. The captions are English; for the Hindi and Malayalam listings, translate the captions in the
-script and bake again.
+Captions over each, in the listing's language:
 
-1. The table mid-trick: "Play 28 online"
-2. Play online finding players: "A full table in seconds"
-3. The auction: "Bid from 16 to 28"
-4. Choosing trump: "Pick trump in secret"
-5. MADE result: "Make your bid"
-
-A sixth, the lobby with the WhatsApp invite ("Invite friends on WhatsApp"), is worth adding when it can be
-captured: put `lobby.png` back in the script's list before the result.
-
-## What's new (release notes)
-
-Play Console → the release → Release notes. At most 500 characters per language. Have a native speaker read
-the Hindi and Malayalam before publishing.
-
-```
-<en-IN>
-• Play online: one tap finds other players, and bots fill any empty seat so you start in seconds.
-• The dealer now shuffles and cuts in the middle of the table, then deals four at a time, like a real game.
-• Simpler scoring: make your bid for +1 (+2 from 20), fall short for −1 (−2 from 20).
-• Invite links say when a table is full or finished.
-• Each card lands in front of the player who threw it.
-• Clearer card backs, and a second tap to confirm a high bid.
-</en-IN>
-<hi-IN>
-• ऑनलाइन खेलें: एक टैप में दूसरे खिलाड़ी मिलते हैं, खाली सीटों पर बॉट बैठते हैं, और खेल सेकंडों में शुरू।
-• डीलर अब टेबल के बीच में पत्ते फेंटता और काटता है, फिर असली खेल की तरह चार-चार बाँटता है।
-• आसान अंक: बोली पूरी करें तो +1 (20 से +2), कम रहें तो −1 (20 से −2)।
-• भरी हुई या ख़त्म हो चुकी टेबल का लिंक अब यह बताता है।
-• हर पत्ता फेंकने वाले खिलाड़ी के सामने गिरता है।
-</hi-IN>
-<ml-IN>
-• ഓൺലൈനായി കളിക്കൂ: ഒറ്റ ടാപ്പിൽ മറ്റ് കളിക്കാരെ കണ്ടെത്താം, ഒഴിഞ്ഞ സീറ്റുകളിൽ ബോട്ടുകൾ, കളി നിമിഷങ്ങൾക്കകം.
-• ഡീലർ ഇപ്പോൾ മേശയുടെ നടുവിൽ ചീട്ട് കശക്കി മുറിച്ച്, യഥാർത്ഥ കളി പോലെ നാലെണ്ണം വീതം വിളമ്പും.
-• ലളിതമായ പോയിന്റ്: ലേലം നേടിയാൽ +1 (20 മുതൽ +2), കുറഞ്ഞാൽ −1 (20 മുതൽ −2).
-• നിറഞ്ഞതോ കഴിഞ്ഞതോ ആയ മേശയുടെ ലിങ്ക് ഇനി അത് പറയും.
-• ഓരോ ചീട്ടും ഇറക്കിയ ആളുടെ മുന്നിൽ വീഴും.
-</ml-IN>
-```
+1. The table mid-trick: "Play 28 with friends or bots"
+2. The auction with bid chips: "Bid from 16 to 28"
+3. The trump reveal: "The trump stays secret until someone asks"
+4. The lobby with the WhatsApp invite: "Send a link on WhatsApp, friends join in a tap"
+5. MADE result: "Make your bid, win the match"
 
 Use the narrated video (`28-twitter-hq.mp4`) as the promo video once it is on YouTube.
