@@ -21,6 +21,8 @@ Server env vars (all optional):
   it rides the resume row so restored matches keep their type.
 - `RECONNECT-GRACE` — seconds a dropped seat waits for its owner
   (default 45; the integration suite runs at 2).
+- `TURN-SECONDS` — how long a player has to play a card before the server
+  plays a random legal one for them (default 30; the integration suite runs at 1).
 - `GAME-PORT` — set automatically by `--port`; bots dial back through it.
 
 ### Frontend (from `app/`)
