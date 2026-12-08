@@ -182,7 +182,7 @@ class GameActivity : SDLActivity(), LifecycleOwner, SavedStateRegistryOwner {
         roomFrom(intent)?.let(controller::offerJoin)
     }
 
-    /** The table in an invite link: respawnfi.com/?join=ROOM or synth28://join/ROOM. */
+    /** The table in an invite link: 28.corrodedlabs.com/?join=ROOM (or respawnfi.com, from before) or synth28://join/ROOM. */
     private fun roomFrom(intent: Intent?): String? {
         val data = intent?.data ?: return null
         val room = data.getQueryParameter("join") ?: data.lastPathSegment

@@ -4,6 +4,10 @@ Copy for the store listing (Play Console → Grow → Store presence → Main st
 characters, short description 80, full description 4000. The Hindi and Malayalam versions go in as translations
 (Store presence → Store listings → Add translation). Have a native speaker read them before publishing.
 
+Store settings (Play Console → Grow → Store presence → Store settings, and App content → Privacy policy):
+website `https://28.corrodedlabs.com`, privacy policy `https://28.corrodedlabs.com/privacy/`. Both were on
+respawnfi.com until 0.2.
+
 Keywords people search for, used naturally below: 28 card game, twenty eight, 28 game online, play with
 friends, card game with bots, trump card game, Indian card game.
 
@@ -53,7 +57,7 @@ searches for. If you want to keep the brand, use "Twenty Eight 28: Jack & Nine" 
 > • The real rules: J 9 A 10 order, the hidden trump, asking for the trump, bids from 16 to 28.
 > • Free to play. No signup needed.
 >
-> Also playable in any browser at respawnfi.com.
+> Also playable in any browser at 28.corrodedlabs.com.
 >
 > Known as Twenty-Eight, 28 or Irupathiyettu (ഇരുപത്തിയെട്ട്), the trump game, and a close cousin of 29 and 56.
 
@@ -90,7 +94,7 @@ searches for. If you want to keep the brand, use "Twenty Eight 28: Jack & Nine" 
 > • असली नियम: J 9 A 10 का क्रम, छुपा ट्रम्प, 16 से 28 तक बोली।
 > • मुफ़्त। साइन-अप की ज़रूरत नहीं।
 >
-> ब्राउज़र में भी खेलें: respawnfi.com
+> ब्राउज़र में भी खेलें: 28.corrodedlabs.com
 
 ## Malayalam (ml-IN)
 
@@ -126,7 +130,7 @@ searches for. If you want to keep the brand, use "Twenty Eight 28: Jack & Nine" 
 > • യഥാർത്ഥ നിയമങ്ങൾ: J 9 A 10 ക്രമം, മറഞ്ഞ തുറുപ്പ്, 16 മുതൽ 28 വരെ ലേലം.
 > • സൗജന്യം. സൈൻ-അപ്പ് വേണ്ട.
 >
-> ബ്രൗസറിലും കളിക്കാം: respawnfi.com
+> ബ്രൗസറിലും കളിക്കാം: 28.corrodedlabs.com
 
 ## Screenshots, in this order
 

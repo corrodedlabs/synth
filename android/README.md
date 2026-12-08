@@ -60,7 +60,7 @@ and Play can't tell which of those phones have the two features, so the app chec
 - `GameActivity.onCreate` calls `TableBridge.gpuProblem()` before SDL starts. It runs Apsis's
   `gpu_check_support` with the table's own GPU settings (`native/src/gpu_desc.h`).
 - A phone that fails sees "This phone can't run the table yet", the reason in small text, and **Play in
-  browser**. That opens respawnfi.com in a Custom Tab, at the invited table when an invite link opened the
+  browser**. That opens 28.corrodedlabs.com in a Custom Tab, at the invited table when an invite link opened the
   app. SDL never starts, so nothing touches the GPU. The reason goes to logcat under `synth`, and nowhere else.
 
 To test either way:
@@ -163,7 +163,8 @@ Validate the signed AAB with Google's `bundletool validate` and check its signat
 `jarsigner -verify` before uploading. The release must not contain Vulkan validation layers.
 
 Invite links open the app because `app/public/.well-known/assetlinks.json`, served at
-`https://respawnfi.com/.well-known/assetlinks.json`, lists Play's app-signing certificate (Play Console →
+`https://28.corrodedlabs.com/.well-known/assetlinks.json` (and still at respawnfi.com, the old name, for
+links shared before 0.2), lists Play's app-signing certificate (Play Console →
 App integrity → App signing). Builds signed another way, such as debug builds, aren't covered, so their
 links open in the browser unless the app is allowed under Settings → Apps → 28 → Open by default.
 

@@ -9,14 +9,14 @@ import androidx.browser.customtabs.CustomTabsClient
 import androidx.browser.customtabs.CustomTabsIntent
 
 /** The web game: the same tables, for phones and browsers the app can't serve. */
-const val WEB_URL = "https://respawnfi.com"
+const val WEB_URL = "https://28.corrodedlabs.com"
 
 /** The web game's link to a table, as invites share it. */
 fun webGameLink(room: String): String = "$WEB_URL/?join=" + Uri.encode(room)
 
 /**
  * Opens the web game in a Custom Tab, at [room] when an invite asked for one. The tab goes to a browser
- * by name: respawnfi.com links open this app, so a link sent to no one in particular could come straight
+ * by name: the web game's links open this app, so a link sent to no one in particular could come straight
  * back here.
  */
 fun openWebGame(context: Context, room: String?) {
@@ -40,7 +40,7 @@ fun openWebGame(context: Context, room: String?) {
 /** The browser to use: one with Custom Tabs, the default first, else any that opens web pages. */
 private fun browserPackage(context: Context): String? {
     CustomTabsClient.getPackageName(context, null)?.let { return it }
-    // Any site but respawnfi.com, so this app isn't among the answers.
+    // Any site but the web game's, so this app isn't among the answers.
     val probe = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com")).addCategory(Intent.CATEGORY_BROWSABLE)
     return context.packageManager.queryIntentActivities(probe, 0)
         .map { it.activityInfo.packageName }
