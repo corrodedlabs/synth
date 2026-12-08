@@ -90,6 +90,7 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("androidx.core:core-ktx:1.16.0")
-    implementation("androidx.browser:browser:1.8.0")  // the Custom Tab for "Play in browser"
+    implementation("androidx.browser:browser:1.8.0")
+    implementation("com.google.android.play:app-update-ktx:2.1.0") // the start screen's "update" offer  // the Custom Tab for "Play in browser"
     implementation("io.sentry:sentry-android:8.14.0") // JVM, ANR & C17/Vulkan NDK crash capture
 }

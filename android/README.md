@@ -108,6 +108,17 @@ shows a "please update" screen. Installed apps go stale while the server auto-de
 `min-client-protocol` in `server.rkt` only when a change would break apps people already have, and only
 once an updated app has been out long enough.
 
+## Asking players to update
+
+From 0.2 the start screen offers a newer version when the Play Store has one (`AppUpdates.kt`, Play's
+in-app updates, flexible): "A new version of 28 is out", with "update" and "later". "update" opens Play's
+own sheet, the download runs while they play, and the start screen then offers "restart to update". It's
+never shown in a match, and "later" hides it until the app next starts. Nothing needs doing on a release:
+Play tells the app. Only a copy installed from Play hears of updates, so test it through internal
+testing or internal app sharing. In a debug build, `--es cmd update-available` or `update-ready` on the
+debug broadcast shows the offer, and its buttons only log. The 0.1 app predates this; to stop old apps
+altogether, use the protocol version above.
+
 Play online (`find-match`, `search-status` and the rest) was added without a bump, at version 1: it only adds
 messages, so apps without it keep their private tables. The server ships first: one without it answers
 `find-match` with `invalid-request`, and the app would wait on its search screen until Cancel.

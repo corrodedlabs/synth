@@ -77,6 +77,11 @@ class GameController(context: Context) : SessionCallbacks {
         private set
     var standings by mutableStateOf<List<LeaderboardRow>?>(null)
         private set
+    // A newer version on the Play Store (AppUpdates), offered on the start screen until the player says later.
+    var updateOffer by mutableStateOf(UpdateOffer.NONE)
+    var updateDismissed by mutableStateOf(false)
+    var startUpdate: (() -> Unit)? = null
+    var finishUpdate: (() -> Unit)? = null
     var isReconnecting by mutableStateOf(false)
         private set
     var updateRequiredVersion by mutableStateOf<Int?>(null)
