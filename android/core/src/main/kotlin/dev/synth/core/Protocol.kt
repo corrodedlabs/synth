@@ -122,6 +122,7 @@ data class MatchSnapshot(
     val tricks: Map<Int, Int>, // seat → tricks taken
     val lastResult: ServerEvent?, // hand-result, between hands
     val awaiting: Int?, // whose answer the server wants
+    val turnEndsIn: Int?, // seconds left on the awaited card, when one is due
     val request: ServerEvent?, // the pending request, when it is ours
 )
 
@@ -180,6 +181,10 @@ sealed interface ServerEvent {
     data class PlayerDisconnected(val email: String, val graceSeconds: Int) : ServerEvent
     data class PlayerReconnected(val email: String) : ServerEvent
     data class EmotePlayed(val seat: Int, val emote: String) : ServerEvent
+    /** A card is due from this seat within this many seconds, or the server plays one for them. */
+    data class TurnTimer(val seat: Int, val seconds: Int) : ServerEvent
+    /** The seat's time ran out: the card the server plays for them follows. */
+    data class TimedOut(val seat: Int) : ServerEvent
     data class SeatAbandoned(val seat: Int, val email: String) : ServerEvent
     data class SeatReplaced(
         val seat: Int,
@@ -303,6 +308,11 @@ fun decodeServerExpr(expr: SExpr, trimmed: String = writeSExpr(expr)): ServerEve
         }
 
         "turn" -> return ServerEvent.Turn(asInt(rest.getOrNull(0)) ?: return ignored)
+        "turn-timer" -> return ServerEvent.TurnTimer(
+            asInt(rest.getOrNull(0)) ?: return ignored,
+            asInt(rest.getOrNull(1)) ?: return ignored,
+        )
+        "timed-out" -> return ServerEvent.TimedOut(asInt(rest.getOrNull(0)) ?: return ignored)
 
         // the server sends the minimum acceptable bid (16 to open, else high+1)
         "request-bid" -> return ServerEvent.BidRequested(asInt(rest.getOrNull(0)) ?: return ignored)
@@ -531,6 +541,7 @@ private fun decodeSnapshot(body: SExpr?): MatchSnapshot? {
         tricks = decodeSeatMap(assocValue(body, "tricks")),
         lastResult = lastResult.takeUnless { it is ServerEvent.Ignored },
         awaiting = asInt(assocValue(body, "awaiting")),
+        turnEndsIn = asInt(assocValue(body, "turn-ends-in")),
         request = request.takeUnless { it is ServerEvent.Ignored },
     )
 }
@@ -548,6 +559,8 @@ sealed interface ClientCommand {
     /** Asked with no user behind it, before an invite link offers to join its table. */
     data class RoomStatus(val roomName: String) : ClientCommand
     data object Ping : ClientCommand
+    /** Our turn to play is now on screen: the server starts our time again from here, once a turn. */
+    data class TurnSeen(val email: String) : ClientCommand
     data class AddBot(val roomName: String, val seat: Int? = null) : ClientCommand
     data class StartGame(val roomName: String) : ClientCommand
     data class PutBid(val email: String, val bid: BidValue) : ClientCommand
@@ -585,6 +598,7 @@ fun encodeCommand(command: ClientCommand): String = when (command) {
     ClientCommand.GetActiveRooms -> message("get-active-rooms")
     is ClientCommand.RoomStatus -> message("room-status", SStr(command.roomName))
     ClientCommand.Ping -> message("ping")
+    is ClientCommand.TurnSeen -> message("turn-seen", SStr(command.email))
     is ClientCommand.AddBot -> if (command.seat == null) {
         message("add-bot-to-room", SStr(command.roomName))
     } else {

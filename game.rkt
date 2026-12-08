@@ -14,6 +14,7 @@
          check-for-redeal
          start-bidding
          valid-card?
+         legal-plays
          trick-winner
          play-game
          score-game
@@ -260,6 +261,20 @@
              (of-suit? c first-suit)
              (not (ormap (λ (k) (of-suit? k first-suit)) hand)))
          #t)))
+
+
+;; Every card this hand may play to the trick, by the same rules play-game
+;; enforces: follow suit when possible, and right after calling for the
+;; exposure (must-trump-suit is then the trump suit) play a trump if the hand
+;; holds one. Calling for the exposure is never in the list: it is a choice,
+;; not a card. Never empty while the hand holds a card.
+(define legal-plays
+  (λ (hand first-suit cards-played-in-round (must-trump-suit #f))
+    (let* ((following (filter (λ (c) (valid-card? c first-suit cards-played-in-round hand))
+                              hand))
+           (trumps (and must-trump-suit
+                        (filter (λ (c) (equal? (card-suit c) must-trump-suit)) following))))
+      (if (and trumps (pair? trumps)) trumps following))))
 
 
 ;; The Play
@@ -643,7 +658,17 @@
                    "club is no discard while holding hearts — even a trump club"))
 
     (test-case "void in the suit led, anything goes"
-      (check-true (valid-card? c7 'heart (list h8) (list c7 cj)))))
+      (check-true (valid-card? c7 'heart (list h8) (list c7 cj))))
+
+    (test-case "legal-plays: any card to lead, the suit led when held"
+      (check-equal? (legal-plays (list c7 hk) #f '()) (list c7 hk))
+      (check-equal? (legal-plays (list hk c7) 'heart (list h8)) (list hk)))
+
+    (test-case "legal-plays: void in the suit led, anything; after calling, trumps"
+      (check-equal? (legal-plays (list c7 cj) 'heart (list h8)) (list c7 cj))
+      (check-equal? (legal-plays (list c7 hk cj) 'diamond (list h8) 'club) (list c7 cj))
+      ;; no trump in hand: the call obliges nothing
+      (check-equal? (legal-plays (list hk) 'diamond (list h8) 'club) (list hk))))
 
   ;; --- trick winner ---
 

@@ -828,6 +828,12 @@ export class UiOverlay {
     this.status(YOUR_TURN);
   }
 
+  // Seconds left on our card, shown after "Your turn"; null takes it away.
+  setTurnClock(seconds: number | null) {
+    if (seconds === null) delete this.statusLine.dataset.clock;
+    else this.statusLine.dataset.clock = String(seconds);
+  }
+
   // Takes a message down if it's still the one showing, and leaves any other.
   clearStatus(...messages: readonly string[]) {
     if (messages.includes(this.statusLine.textContent ?? "")) this.status("");

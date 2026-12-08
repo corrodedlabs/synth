@@ -25,6 +25,10 @@ export interface SessionCallbacks {
   readonly presentDeal: (firstBidder: PlayerIndex, firstPacket: boolean) => number;
   // a table-mate's emote, already translated to a view seat
   readonly emote: (seat: PlayerIndex, emote: string) => void;
+  // a card is due from this view seat by deadline (Date.now() milliseconds); null when nobody is on the clock
+  readonly turnTimer?: (seat: PlayerIndex, deadline: number | null) => void;
+  // the server played a card for this view seat: their time ran out
+  readonly timedOut?: (seat: PlayerIndex) => void;
   // someone abandoned (display name) — show the replace-or-end choice
   readonly seatAbandoned: (name: string) => void;
   // the abandoned seat got a bot (or the decision resolved elsewhere)
@@ -148,6 +152,12 @@ export function checkTable(roomName: string, timeoutMs = 4000): Promise<TableSta
 // cull a quiet lobby socket.
 const PING_INTERVAL = "25 seconds";
 
+// How long the server has to answer a ping before the connection counts as dead.
+const PONG_WAIT = "10 seconds";
+
+// A card sent this close to the deadline could cross the one the server plays for us.
+const TURN_MARGIN_MS = 400;
+
 const MAX_PLAYERS = 4;
 
 // A little over the server's gap between one player's emotes. Two taps this far apart can still reach it
@@ -166,6 +176,9 @@ export class GameSession {
   private trickPoints = 0;
   private pointsTaken = [0, 0, 0, 0]; // accumulated per view index
   private locallyPlayed = new Set<string>();
+  // when our awaited card is due (Date.now() milliseconds), stamped as the frame arrives rather than when
+  // the table's pacing reaches it
+  private myDeadline: number | null = null;
   private chosenTrump: Suit | null = null;
   private justExposed = false; // we called for the trump, must trump if able
   private lastEmoteAt = -Infinity;
@@ -315,7 +328,10 @@ export class GameSession {
   playCard(card: CardModel): boolean {
     const model = this.callbacks.getModel();
     if (!this.socket || !isLegalPlay(model, card)) return false;
+    // Past the deadline the server is choosing for us: a card sent now would cross the one it plays.
+    if (this.myDeadline !== null && Date.now() >= this.myDeadline - TURN_MARGIN_MS) return false;
     this.socket.send({ _tag: "PlayCard", email: this.email, card });
+    this.myDeadline = null;
     this.locallyPlayed.add(card.id);
     // Render our own play immediately; the server's broadcast is deduped below.
     this.callbacks.dispatch({ _tag: "CardPlayed", card, playerIndex: 0 });
@@ -397,6 +413,12 @@ export class GameSession {
     return true;
   }
 
+  private startTurnClock(seatOnServer: number, deadline: number) {
+    const seat = this.toView(seatOnServer);
+    this.myDeadline = seat === 0 ? deadline : null;
+    this.callbacks.turnTimer?.(seat, deadline);
+  }
+
   private showEmote(seatOnServer: number, emote: string) {
     // until we are seated (rejoin still restoring), myServerIndex is
     // a default and the bubble would land at the wrong seat
@@ -454,6 +476,10 @@ export class GameSession {
       // The session holds each event for the table's pacing. An emote is a live reaction rather than part
       // of the game, so it never waits in that line.
       const socket = yield* connectSocket(serverUrl(), (event) => {
+        if (event._tag === "TurnTimer") {
+          this.startTurnClock(event.seat, Date.now() + event.seconds * 1000);
+          return true;
+        }
         if (event._tag !== "EmotePlayed") return false;
         this.showEmote(event.seat, event.emote);
         return true;
@@ -466,12 +492,21 @@ export class GameSession {
       // beat so the user exists before the room is created.
       yield* Effect.sleep("300 millis");
 
-      // heartbeat — dies with this fiber when the session ends
+      // heartbeat — dies with this fiber when the session ends. The server answers every ping, so a
+      // connection that stays silent after one is dead: a phone's network can drop it without a word, and
+      // waiting for the browser to notice leaves the table frozen for a minute or more.
       yield* Effect.fork(
         Effect.forever(
-          Effect.sleep(PING_INTERVAL).pipe(
-            Effect.andThen(Effect.sync(() => this.socket?.send({ _tag: "Ping" })))
-          )
+          Effect.gen(function* () {
+            yield* Effect.sleep(PING_INTERVAL);
+            const sent = Date.now();
+            socket.send({ _tag: "Ping" });
+            yield* Effect.sleep(PONG_WAIT);
+            if (socket.isOpen() && socket.lastHeard() < sent) {
+              console.warn("[ws] no answer to a ping: the connection is dead, reconnecting");
+              socket.sever();
+            }
+          })
         )
       );
 
@@ -714,6 +749,8 @@ export class GameSession {
             _tag: "RequestReceived",
             request: { kind: "play", firstSuit: event.firstSuit, trumpSuit: event.trumpSuit, mustTrump },
           });
+          // The cards before this turn took a while to land: our time starts from now that it shows.
+          this.socket?.send({ _tag: "TurnSeen", email: this.email });
           return false;
         }
 
@@ -783,7 +820,19 @@ export class GameSession {
 
         // Never queued: see connectSocket in program.
         case "EmotePlayed":
+        case "TurnTimer":
           return false;
+
+        case "TimedOut": {
+          const seat = this.toView(event.seat);
+          if (seat === 0) {
+            // the server's pick for us follows; whatever we were about to play is off
+            this.myDeadline = null;
+            this.callbacks.dispatch({ _tag: "RequestCleared" });
+          }
+          this.callbacks.timedOut?.(seat);
+          return false;
+        }
 
         case "SeatAbandoned": {
           const name = memberDisplayName(event.email);
@@ -886,6 +935,10 @@ export class GameSession {
           // the bid/trump/play UI exactly as if it had just arrived
           if (s.request) {
             yield* this.handleEvent(s.request);
+          }
+          this.myDeadline = null;
+          if (s.awaiting !== null && s.turnEndsIn !== null) {
+            this.startTurnClock(s.awaiting, Date.now() + s.turnEndsIn * 1000);
           }
           return false;
         }

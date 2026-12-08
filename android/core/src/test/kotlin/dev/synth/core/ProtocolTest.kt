@@ -272,6 +272,7 @@ class ProtocolTest {
         )
         assertEquals("(get-active-rooms)", encodeCommand(ClientCommand.GetActiveRooms))
         assertEquals("(ping)", encodeCommand(ClientCommand.Ping))
+        assertEquals("(turn-seen \"a@x\")", encodeCommand(ClientCommand.TurnSeen("a@x")))
     }
 
     @Test

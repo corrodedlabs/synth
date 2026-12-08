@@ -102,6 +102,7 @@ export interface MatchSnapshot {
   readonly tricks: ReadonlyMap<number, number>; // seat → tricks taken
   readonly lastResult: ServerEvent | null; // hand-result, between hands
   readonly awaiting: number | null; // whose answer the server wants
+  readonly turnEndsIn: number | null; // seconds left on the awaited card, when one is due
   readonly request: ServerEvent | null; // the pending request, when it is ours
 }
 
@@ -173,6 +174,10 @@ export type ServerEvent =
   | { readonly _tag: "PlayerDisconnected"; readonly email: string; readonly graceSeconds: number }
   | { readonly _tag: "PlayerReconnected"; readonly email: string }
   | { readonly _tag: "EmotePlayed"; readonly seat: number; readonly emote: string }
+  // a card is due from this seat within this many seconds, or the server plays one for them
+  | { readonly _tag: "TurnTimer"; readonly seat: number; readonly seconds: number }
+  // the seat's time ran out: the card the server plays for them follows
+  | { readonly _tag: "TimedOut"; readonly seat: number }
   | { readonly _tag: "SeatAbandoned"; readonly seat: number; readonly email: string }
   | {
       readonly _tag: "SeatReplaced";
@@ -309,6 +314,18 @@ export function decodeServerExpr(expr: SExpr, trimmed = writeSExpr(expr)): Serve
 
     case "turn":
       return { _tag: "Turn", playerIndex: rest[0] as number };
+
+    case "turn-timer": {
+      const [seat, seconds] = rest;
+      if (typeof seat !== "number" || typeof seconds !== "number") return { _tag: "Ignored", raw: trimmed };
+      return { _tag: "TurnTimer", seat, seconds };
+    }
+
+    case "timed-out": {
+      const seat = rest[0];
+      if (typeof seat !== "number") return { _tag: "Ignored", raw: trimmed };
+      return { _tag: "TimedOut", seat };
+    }
 
     case "request-bid":
       // the server sends the minimum acceptable bid (16 to open, else high+1)
@@ -602,6 +619,7 @@ function decodeSnapshot(body: SExpr | undefined): MatchSnapshot | null {
   const request = Array.isArray(requestRaw) ? decodeServerExpr(requestRaw) : null;
 
   const awaitingRaw = assocValue(body, "awaiting");
+  const turnEndsInRaw = assocValue(body, "turn-ends-in");
 
   return {
     room: memberName(room),
@@ -623,6 +641,7 @@ function decodeSnapshot(body: SExpr | undefined): MatchSnapshot | null {
     tricks: decodeSeatMap(assocValue(body, "tricks")),
     lastResult: lastResult && lastResult._tag !== "Ignored" ? lastResult : null,
     awaiting: typeof awaitingRaw === "number" ? awaitingRaw : null,
+    turnEndsIn: typeof turnEndsInRaw === "number" ? turnEndsInRaw : null,
     request: request && request._tag !== "Ignored" ? request : null,
   };
 }
@@ -649,6 +668,8 @@ export type ClientCommand =
   | { readonly _tag: "GetActiveRooms" }
   | { readonly _tag: "RoomStatus"; readonly roomName: string }
   | { readonly _tag: "Ping" }
+  // our turn to play is now on screen: the server starts our time again from here, once a turn
+  | { readonly _tag: "TurnSeen"; readonly email: string }
   | { readonly _tag: "AddBot"; readonly roomName: string; readonly seat?: number }
   | { readonly _tag: "StartGame"; readonly roomName: string }
   | { readonly _tag: "PutBid"; readonly email: string; readonly bid: BidValue }
@@ -692,6 +713,8 @@ export function encodeCommand(command: ClientCommand): string {
       return writeSExpr([sym("room-status"), command.roomName]);
     case "Ping":
       return writeSExpr([sym("ping")]);
+    case "TurnSeen":
+      return writeSExpr([sym("turn-seen"), command.email]);
     case "AddBot":
       return writeSExpr(
         command.seat === undefined

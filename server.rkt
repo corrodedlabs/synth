@@ -476,6 +476,13 @@
     (let ([configured (getenv "RECONNECT-GRACE")])
       (or (and configured (string->number configured)) 45)))
 
+  ;; how long a player has to play a card before the server plays a random
+  ;; legal one for them, so one player who walks away can't hold up the
+  ;; table; TURN-SECONDS is the test hook
+  (define (turn-seconds)
+    (let ([configured (getenv "TURN-SECONDS")])
+      (or (and configured (string->number configured)) 30)))
+
   (define (email=? a b)
     (equal? (format "~a" a) (format "~a" b)))
 
@@ -676,7 +683,10 @@
                        [won-tricks #:mutable]
                        ;; the last hand's tricks gathered up, for the next
                        ;; deal; #f before the first hand (a fresh pack)
-                       [next-deck #:mutable]))
+                       [next-deck #:mutable]
+                       ;; when the awaited card is due (current-inexact-
+                       ;; milliseconds), or #f while nobody is on the clock
+                       [turn-deadline #:mutable]))
 
   ;; room name → match-state
   (define *match-states* (make-hash))
@@ -697,6 +707,7 @@
     (set-match-state-tricks-taken! state (fresh-seat-alist))
     (set-match-state-last-result! state #f)
     (set-match-state-awaiting! state #f)
+    (set-match-state-turn-deadline! state #f)
     (set-match-state-won-tricks! state '()))
 
   (define (alist-add alist key delta)
@@ -769,20 +780,30 @@
   ;; messages are dropped. Every 1s poll runs the liveness check over the
   ;; whole table, so leavers abort at once and dropped players get their
   ;; grace window whether or not it is their turn.
+  ;; With a deadline (current-inexact-milliseconds), on-timeout makes the
+  ;; message once it passes, as if the player had sent it; on-seen answers a
+  ;; turn-seen with the deadline from then on.
   (define receive-datum
-    (λ (player expected-tag (watched (list player)))
-      (let loop ()
+    (λ (player expected-tag (watched (list player))
+               #:deadline (first-deadline #f)
+               #:on-timeout (on-timeout #f)
+               #:on-seen (on-seen #f))
+      (let loop ((deadline first-deadline))
         (let ([message (sync/timeout 1 (user-comm player))])
           (cond
+            [(and (not message) deadline (>= (current-inexact-milliseconds) deadline))
+             (on-timeout)]
             [(not message)
              (check-liveness! watched)
-             (loop)]
+             (loop deadline)]
+            [(and on-seen (pair? message) (eq? (car message) 'turn-seen))
+             (loop (on-seen deadline))]
             [(and (pair? message) (equal? (car message) expected-tag))
              message]
             [else
              (displayln (format "ignoring unexpected ~a from ~a"
                                 message (user-email player)))
-             (loop)])))))
+             (loop deadline)])))))
 
   ;; runs the auction; first-seat opens. returns (cons winning-bid winner-index)
   (define perform-bidding
@@ -839,23 +860,70 @@
           (send-datum-to-all players `(bid-result ,bid-result))
           (distribute-cards-to-players players first-seat deck)
           (set-match-state-stage! state 'playing)
-          (let ((points-won
+          (let* ((exposer #f) ; the seat that just called for the trump, until it plays
+                 (points-won
                  (play-game (map user-hand players)
                             trump-suit
                             (λ (player-index cards-in-round game-state)
-                              (let ((player (list-ref players player-index))
-                                    (request `(play-card . ((cards-played . ,cards-in-round)
-                                                            (game-state . ,game-state)))))
+                              (let* ((player (list-ref players player-index))
+                                     (request `(play-card . ((cards-played . ,cards-in-round)
+                                                             (game-state . ,game-state))))
+                                     (seconds (turn-seconds))
+                                     (asked (current-inexact-milliseconds))
+                                     (deadline (+ asked (* 1000 seconds)))
+                                     (restarted? #f))
+                                ;; a card sent too late for the last turn must not
+                                ;; become this turn's play
+                                (drain-comm! player)
                                 (set-match-state-awaiting!
                                  state (cons player-index request))
+                                (set-match-state-turn-deadline! state deadline)
                                 (send-datum-to-all players `(turn ,player-index))
+                                (send-datum-to-all players `(turn-timer ,player-index ,seconds))
                                 (send-datum player request)
-                                (caddr (receive-datum player 'card-played players))))
+                                (caddr
+                                 (receive-datum
+                                  player 'card-played players
+                                  #:deadline deadline
+                                  ;; The app shows a turn only once the cards before it
+                                  ;; have landed, which can take seconds: its turn-seen
+                                  ;; starts the clock again from there, once a turn and
+                                  ;; never past twice the time from the request.
+                                  #:on-seen
+                                  (λ (current)
+                                    (if restarted?
+                                        current
+                                        (let* ((now (current-inexact-milliseconds))
+                                               (restart (min (+ now (* 1000 seconds))
+                                                             (+ asked (* 2000 seconds)))))
+                                          (set! restarted? #t)
+                                          (set-match-state-turn-deadline! state restart)
+                                          (send-datum-to-all
+                                           players
+                                           `(turn-timer ,player-index
+                                                        ,(exact-ceiling (/ (- restart now) 1000))))
+                                          restart)))
+                                  #:on-timeout
+                                  (λ ()
+                                    (let* ((options (legal-plays
+                                                     (user-hand player)
+                                                     (cdr (assoc 'first-suit game-state))
+                                                     cards-in-round
+                                                     (and (equal? exposer player-index)
+                                                          trump-suit)))
+                                           (card (list-ref options (random (length options)))))
+                                      (displayln (format "~a ran out of time: played the ~a of ~as for them"
+                                                         (user-email player)
+                                                         (card-name card) (card-suit card)))
+                                      (send-datum-to-all players `(timed-out ,player-index))
+                                      `(card-played ,(user-email player) ,card)))))))
                             ;; broadcast accepted plays only — clients
                             ;; render every played message they see
                             #:notify-play
                             (λ (player-index card)
+                              (set! exposer (and (eq? card 'expose-trump) player-index))
                               (set-match-state-awaiting! state #f)
+                              (set-match-state-turn-deadline! state #f)
                               (note-play! state player-index card)
                               (unless (eq? card 'expose-trump)
                                 (let ((player (list-ref players player-index)))
@@ -1010,7 +1078,8 @@
     (let ((state (match-state members target first-hand evens0 odds0 'bidding
                               #f #f #f #f '() 0 (fresh-seat-alist)
                               (fresh-seat-alist) #f #f '()
-                              (and next-deck (valid-deck? next-deck) next-deck))))
+                              (and next-deck (valid-deck? next-deck) next-deck)
+                              #f)))
       (hash-set! *match-states* name state)
       (with-handlers ((exn:fail?
                        (λ (e)
@@ -1181,6 +1250,12 @@
                    (tricks . ,(match-state-tricks-taken state))
                    (last-result . ,(match-state-last-result state))
                    (awaiting . ,(and awaiting (car awaiting)))
+                   ;; whole seconds left on the awaited card, when one is due
+                   (turn-ends-in . ,(let ((deadline (match-state-turn-deadline state)))
+                                      (and deadline
+                                           (max 0 (exact-ceiling
+                                                   (/ (- deadline (current-inexact-milliseconds))
+                                                      1000))))))
                    (request . ,(and awaiting
                                     (equal? seat (car awaiting))
                                     (cdr awaiting))))))))))))))
@@ -1582,6 +1657,8 @@
 ;; (put-bid <user-email> <bid-value>) => make a bid
 ;; [selected-trump <user-email> <trump-suit>] => select a trump suit
 ;; (card-played <user-email> <card>) => play a card (or call expose-trump)
+;; (turn-seen <user-email>) => the app is now showing this player their turn;
+;;   their TURN-SECONDS start again from here, once a turn (see the play loop)
 ;; (next-hand <host-email>) => host deals the next hand of the match; only
 ;;   the acting host's channel is read at the between-hands gate, so anyone
 ;;   else sending this is ignored
@@ -1747,7 +1824,7 @@
                                             (λ () (write `(start-game-failed ,result)))))))))))
               '(game-started)))
 
-      ((put-bid selected-trump card-played next-hand replace-with-bot close-game)
+      ((put-bid selected-trump card-played turn-seen next-hand replace-with-bot close-game)
        (begin (displayln (format "got game message ~a" message))
               ;; async put: a stray message must never block this thread; the
               ;; game loop drops anything it is not waiting for
