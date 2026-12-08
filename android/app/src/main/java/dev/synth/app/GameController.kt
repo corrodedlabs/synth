@@ -43,6 +43,10 @@ import kotlinx.coroutines.SupervisorJob
 
 /** A short table message, such as "You take 4". */
 const val TRUMP_REVEAL_MS = 2_300L
+// How long "Time's up" stays on the table after the server plays a card for us.
+const val TIMED_OUT_MS = 2_200L
+// The last seconds of our turn show beside "Your turn"; before then the clock stays out of the way.
+const val TURN_CLOCK_SECONDS = 10
 
 data class TableMoment(val title: String, val detail: String = "")
 data class BidNote(val seat: Int, val text: String)
@@ -89,6 +93,9 @@ class GameController(context: Context) : SessionCallbacks {
     var abandonedName by mutableStateOf<String?>(null)
         private set
     var moment by mutableStateOf<TableMoment?>(null)
+
+    // When our card is due (System.currentTimeMillis()): the last seconds show beside "Your turn".
+    var turnDeadline by mutableStateOf<Long?>(null)
         private set
     var muted by mutableStateOf(store.muted)
         private set
@@ -315,6 +322,15 @@ class GameController(context: Context) : SessionCallbacks {
     override fun reconnecting(active: Boolean) { isReconnecting = active }
     override fun updateRequired(minVersion: Int) { updateRequiredVersion = minVersion }
 
+    override fun turnTimer(seat: PlayerIndex, deadline: Long?) {
+        handler.post { turnDeadline = if (seat == 0) deadline else null }
+    }
+
+    override fun timedOut(seat: PlayerIndex) {
+        if (seat != 0) return
+        handler.post { showMoment(TableMoment("Time's up", "A card was played for you"), TIMED_OUT_MS) }
+    }
+
     override fun emote(seat: PlayerIndex, emote: String) {
         command("sound emote")
         val note = EmoteNote(seat, emote, emoteKey++)
@@ -414,7 +430,10 @@ class GameController(context: Context) : SessionCallbacks {
                 }
                 sendLegal()
             }
-            is GameAction.RequestCleared -> sendLegal()
+            is GameAction.RequestCleared -> {
+                turnDeadline = null
+                sendLegal()
+            }
             is GameAction.TrickCleared -> {
                 command("clear")
                 moment = null

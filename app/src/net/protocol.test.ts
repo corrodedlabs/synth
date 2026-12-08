@@ -391,6 +391,7 @@ describe("encodeCommand", () => {
     ).toBe('(kick-from-room "a\'s table" "a@x" "bot-1")');
     expect(encodeCommand({ _tag: "GetActiveRooms" })).toBe("(get-active-rooms)");
     expect(encodeCommand({ _tag: "Ping" })).toBe("(ping)");
+    expect(encodeCommand({ _tag: "TurnSeen", email: "a@x" })).toBe('(turn-seen "a@x")');
   });
 
   it("encodes every command", () => {

@@ -472,6 +472,12 @@ body {
   font-weight: 600;
   opacity: 1;
 }
+/* The last seconds before the server plays a card for us. */
+#status-line.your-turn[data-clock]::after {
+  content: " · " attr(data-clock);
+  color: var(--red);
+  font-variant-numeric: tabular-nums;
+}
 #arrange-button .arrange-trigger-icon {
   display: grid;
   place-items: center;

@@ -49,9 +49,15 @@ class PrefsStore(context: Context) : SessionStore {
 private const val HANDSHAKE_MS = 12_000L
 
 class OkHttpSocketFactory : GameSocketFactory {
+    // The ping interval is what notices a dead connection. A phone's network can drop one without a word (a
+    // switch between Wi-Fi and mobile data, a moment without signal), and without a ping the app waits for
+    // Android to give up on it, which can take a minute or more with the table frozen. OkHttp pings this often
+    // and fails the socket when no pong is back by the next ping (the server's WebSocket library answers
+    // pings itself), so the session's reconnect starts within about 20 seconds.
     private val client = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.SECONDS)
+        .pingInterval(10, TimeUnit.SECONDS)
         .build()
 
     // OkHttp's connect timeout stops at TCP: a server that accepts and then says nothing would hang here.

@@ -19,7 +19,7 @@ android {
         minSdk = 29
         targetSdk = 36
         versionCode = (System.getenv("SYNTH_VERSION_CODE") ?: "1").toInt()
-        versionName = "0.2"
+        versionName = "0.3"
         // Phones are arm64. Add x86_64 with -Psynth.abis=x86_64 to test on an emulator.
         ndk { abiFilters += (project.findProperty("synth.abis") as String? ?: "arm64-v8a").split(",") }
         externalNativeBuild {

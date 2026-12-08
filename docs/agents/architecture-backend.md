@@ -61,5 +61,13 @@ All communication uses s-expressions over WebSocket text frames:
   `playing`, `finished`, `closed` or `gone` (unknown). It needs no user: an invite link asks it on a
   connection of its own before offering to join (web `checkTable`, Android `checkTable` in `GameSession.kt`).
   A join that is turned away anyway (`no-such-room`, `room-full`) asks again, so the start screen says why.
+- Turn timer (card play only; bids and trump have none): with each `play-card` request the table gets
+  `(turn <seat>)` and `(turn-timer <seat> <seconds>)`. The app answers `(turn-seen <email>)` once the turn is
+  on screen, which restarts that seat's clock from then, once a turn and never past twice `TURN-SECONDS`
+  from the request (a fresh `turn-timer` goes out). When the time runs out the server plays a random card
+  from `legal-plays` (`game.rkt`, which honours the must-trump rule after a call), broadcasts
+  `(timed-out <seat>)` and then the usual `card-played`. The live snapshot carries `turn-ends-in` (whole
+  seconds, or `#f`). Only players whose app said protocol 2 or later in `client-hello` (Android 0.3+), and
+  the web client and bots, which say nothing, are timed: an older app can't show a card played for it.
 - `(diagnostics "<json>")` from the Android app goes to the `reports` table, kept 30 days, and is never
   logged whole. It needs no user. See `android/README.md`, "Diagnostics".

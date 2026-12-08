@@ -137,10 +137,15 @@
 ;; last, so (list seat0 seat1 seat2 host). mute maps email -> muted tags.
 (define (seat-scripted-table table-name emails
                              #:mute (mute (hash))
-                             #:target (target 6))
+                             #:target (target 6)
+                             #:protocols (protocols (hash)))
   (match-let (((list host-email join1 join2 join3) emails))
     (define (fresh email)
       (let ((connection (connect-to-ws)))
+        ;; an installed app's version, said before connecting, as the app does
+        (when (hash-ref protocols email #f)
+          (send-msg connection `(client-hello "android" ,(hash-ref protocols email)))
+          (recv-msg connection))
         (connect-user connection email)
         (cons email connection)))
     (let ((host (fresh host-email)))
@@ -742,6 +747,72 @@
          (check-equal? (recv-until probe (tagged 'room-status)) '(room-status target-room finished 0 0))
          (ws-close! probe))
        (for-each close-scripted! players))
+     (putenv "MATCH-TARGET" ""))
+
+   ;; a player who never plays still can't hold the table up: when their
+   ;; TURN-SECONDS run out the server plays a random legal card for them,
+   ;; tells the table, and the hand plays out. A rejoin mid-turn hears how
+   ;; long is left.
+   (test-begin
+     (putenv "MATCH-TARGET" "0")
+     (putenv "TURN-SECONDS" "1")
+     (let* ((players (seat-scripted-table 'timer-room
+                                          '(timer-host timer-j1 timer-j2 timer-j3)
+                                          #:mute (hash 'timer-j3 '(play-card))))
+            (away (first players)) ; seat 0
+            (host (last players)))
+       (send-msg (scripted-connection host) '(start-game timer-room))
+       ;; the first time the absent player is asked, ask where things stand
+       (await away (λ (events) (findf (tagged 'play-card) events)) #:label 'away-asked)
+       ;; their app shows the turn: the clock starts again, once (a second is ignored)
+       (send-msg (scripted-connection away) '(turn-seen timer-j3))
+       (send-msg (scripted-connection away) '(turn-seen timer-j3))
+       (send-msg (scripted-connection away) '(rejoin timer-j3))
+       (let* ((snapshot (await away (λ (events) (findf (tagged 'game-snapshot) events))
+                               #:label 'away-snapshot))
+              (left (cdr (assoc 'turn-ends-in (cadr snapshot)))))
+         (check-true (and (exact-integer? left) (<= 0 left 1))
+                     (format "the snapshot says how long is left: ~a" left)))
+       (await host (λ (events) (findf (tagged 'match-over) events))
+              #:timeout 60 #:label 'timer-match-over)
+       (let* ((events (unbox (scripted-events host)))
+              (timers ((events-tagged 'turn-timer) events))
+              (timeouts ((events-tagged 'timed-out) events))
+              (away-plays (filter (λ (m) (and (equal? (cadr m) 0)
+                                              (not (eq? (caddr m) 'expose-trump))))
+                                  ((events-tagged 'played) events))))
+         (check-true (andmap (λ (m) (equal? (caddr m) 1)) timers)
+                     "every turn-timer carries the TURN-SECONDS")
+         (check-true (>= (length timers) 32) "a turn-timer for every card played")
+         (check-equal? (length (filter (λ (m) (equal? (cadr m) 0)) timers)) 9
+                       "the absent seat's eight turns, and one restart when their app showed it")
+         (check-equal? (length away-plays) 8 "all eight of the absent player's cards were played")
+         (check-true (andmap (λ (m) (equal? (cadr m) 0)) timeouts)
+                     "only the absent seat ran out of time")
+         (check-equal? (length timeouts) 8 "one timeout per card played for them"))
+       (for-each close-scripted! players))
+     (putenv "TURN-SECONDS" "")
+     (putenv "MATCH-TARGET" ""))
+
+   ;; an app from before the timer (protocol 1, Android 0.2) can't show a card
+   ;; played for it, so its player isn't timed; a newer app's player is
+   (test-begin
+     (putenv "MATCH-TARGET" "0")
+     (putenv "TURN-SECONDS" "1")
+     (let* ((players (seat-scripted-table 'old-app-room
+                                          '(old-host old-j1 old-j2 old-j3)
+                                          #:protocols (hash 'old-j3 1 'old-j2 2)))
+            (host (last players)))
+       (send-msg (scripted-connection host) '(start-game old-app-room))
+       (await host (λ (events) (findf (tagged 'match-over) events))
+              #:timeout 60 #:label 'old-app-match-over)
+       (let ((timers ((events-tagged 'turn-timer) (unbox (scripted-events host)))))
+         (check-equal? (filter (λ (m) (equal? (cadr m) 0)) timers) '()
+                       "no clock for the 0.2 app's seat")
+         (check-equal? (length (filter (λ (m) (equal? (cadr m) 1)) timers)) 8
+                       "a clock for the newer app's seat, every turn"))
+       (for-each close-scripted! players))
+     (putenv "TURN-SECONDS" "")
      (putenv "MATCH-TARGET" ""))
 
    ;; a bot goes to the seat the host tapped, a taken seat adds nobody, and the

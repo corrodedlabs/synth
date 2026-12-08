@@ -144,6 +144,8 @@ class SharedProtocolCasesTest {
         )
         is ServerEvent.PlayerReconnected -> tagged("PlayerReconnected", "email" to str(event.email))
         is ServerEvent.EmotePlayed -> tagged("EmotePlayed", "seat" to num(event.seat), "emote" to str(event.emote))
+        is ServerEvent.TurnTimer -> tagged("TurnTimer", "seat" to num(event.seat), "seconds" to num(event.seconds))
+        is ServerEvent.TimedOut -> tagged("TimedOut", "seat" to num(event.seat))
         is ServerEvent.SeatAbandoned -> tagged("SeatAbandoned", "seat" to num(event.seat), "email" to str(event.email))
         is ServerEvent.SeatReplaced -> tagged(
             "SeatReplaced",
@@ -199,6 +201,7 @@ class SharedProtocolCasesTest {
             "tricks" to seatMap(s.tricks),
             "lastResult" to (s.lastResult?.let(::jsonForm) ?: JsonNull),
             "awaiting" to num(s.awaiting),
+            "turnEndsIn" to num(s.turnEndsIn),
             "request" to (s.request?.let(::jsonForm) ?: JsonNull),
         )
     )

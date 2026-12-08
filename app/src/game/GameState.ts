@@ -38,8 +38,16 @@ import { PlayArea } from "./PlayArea";
 import { objectScreenBounds, objectScreenHull, responsiveTableLayout, screenPointOnPlane } from "./TableLayout";
 import type { OpponentSeat, ResponsiveTableLayout, ScreenPoint } from "./TableLayout";
 
+// The last seconds of our turn show beside "Your turn"; before then the clock stays out of the way.
+const TURN_CLOCK_SECONDS = 10;
+
 export class GameState {
   private sceneManager: SceneManager;
+  // when our card is due (Date.now() milliseconds), and the tick that shows the last seconds of it
+  private turnDeadline: number | null = null;
+  private turnClockTick: number | null = null;
+  // our time ran out, and the card the server plays for us is on its way
+  private playedForUs = false;
   private lighting: Lighting;
   private table: Table;
   private hand: Hand;
@@ -624,6 +632,11 @@ export class GameState {
         status: (text) => this.ui.status(text),
         presentDeal: (firstBidder, firstPacket) => this.presentDeal(firstBidder, firstPacket),
         emote: (seat, emote) => this.showEmote(seat, emote),
+        turnTimer: (seat, deadline) => this.setTurnDeadline(seat === 0 ? deadline : null),
+        // said once the server's card for us is down: a card being played clears the table's notes
+        timedOut: (seat) => {
+          if (seat === 0) this.playedForUs = true;
+        },
         leaderboard: (rows) => {
           this.ui.clearStatus("Connecting…");
           this.ui.showLeaderboard(rows);
@@ -1263,6 +1276,11 @@ export class GameState {
         this.sound.cardPlay();
         this.playCard(action.card, action.playerIndex);
         this.saveArrangement();
+        if (action.playerIndex === 0 && this.playedForUs) {
+          this.playedForUs = false;
+          this.ui.showTableMoment("", "Time's up", "A card was played for you", 2_200);
+          this.placeTableMessage(document.getElementById("table-moment"));
+        }
         break;
 
       case "ActivePlayerChanged":
@@ -1340,6 +1358,7 @@ export class GameState {
           case "play":
             this.ui.yourTurn();
             this.ui.setExposeVisible(canExposeTrump(this.model));
+            this.showTurnClock();
             break;
         }
         this.renderLegality();
@@ -1347,6 +1366,7 @@ export class GameState {
 
       case "RequestCleared":
         // whatever we were being asked for has been answered
+        this.setTurnDeadline(null);
         this.ui.clearStatus("You won the bid. Choose trump.", "Your turn");
         this.ui.hideBidPanel();
         this.ui.hideTrumpPanel();
@@ -1589,6 +1609,26 @@ export class GameState {
     const card = new Card(cardModel.suit, cardModel.rank, frontTexture, backTexture);
     card.mesh.userData.modelId = cardModel.id;
     return card;
+  }
+
+  // The server plays a card for a player whose time runs out. Our own clock shows in the last
+  // TURN_CLOCK_SECONDS of our turn, beside "Your turn".
+  private setTurnDeadline(deadline: number | null) {
+    this.turnDeadline = deadline;
+    if (this.turnClockTick !== null) window.clearInterval(this.turnClockTick);
+    this.turnClockTick = deadline === null ? null : window.setInterval(() => this.showTurnClock(), 250);
+    this.showTurnClock();
+  }
+
+  private showTurnClock() {
+    const playing = this.model.pendingRequest?.kind === "play";
+    const left =
+      this.turnDeadline === null ? null : Math.max(0, Math.ceil((this.turnDeadline - Date.now()) / 1000));
+    this.ui.setTurnClock(playing && left !== null && left <= TURN_CLOCK_SECONDS ? left : null);
+    if (left === 0 && this.turnClockTick !== null) {
+      window.clearInterval(this.turnClockTick);
+      this.turnClockTick = null;
+    }
   }
 
   private playCard(cardModel: CardModel, playerIndex: PlayerIndex) {

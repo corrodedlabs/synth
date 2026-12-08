@@ -41,6 +41,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -75,6 +76,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.synth.app.TURN_CLOCK_SECONDS
 import dev.synth.app.GameController
 import dev.synth.app.TableBridge
 import dev.synth.app.TrumpReveal
@@ -403,6 +405,21 @@ private fun Contract(model: GameModel) {
     }
 }
 
+/** Seconds left on our card once they're down to the last TURN_CLOCK_SECONDS, ticking; null before then. */
+@Composable
+private fun turnClock(deadline: Long?): Int? {
+    if (deadline == null) return null
+    var now by remember(deadline) { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(deadline) {
+        while (now < deadline) {
+            delay(250)
+            now = System.currentTimeMillis()
+        }
+    }
+    val left = ((deadline - now + 999) / 1000).toInt().coerceAtLeast(0)
+    return if (left <= TURN_CLOCK_SECONDS) left else null
+}
+
 private fun turnWord(phase: GamePhase): String = when (phase) {
     GamePhase.BIDDING -> "bidding"
     GamePhase.CHOOSING_TRUMP -> "choosing trump"
@@ -434,15 +451,21 @@ private fun BottomBar(controller: GameController, landscape: Boolean, modifier: 
         // In landscape the fan comes down to here, so the words keep beside it.
         Box(Modifier.weight(1f).padding(horizontal = 8.dp), contentAlignment = if (landscape) Alignment.CenterStart else Alignment.Center) {
             if (status.isNotEmpty()) {
-                Txt(
-                    status,
-                    Modifier.testTag("status").widthIn(max = if (landscape) 150.dp else 280.dp),
-                    size = if (yourTurn) 20 else 15,
-                    weight = if (yourTurn) FontWeight.W600 else FontWeight.W400,
-                    color = if (yourTurn) Green else Ink,
-                    opacity = if (yourTurn) 1f else 0.75f,
-                    maxLines = 2,
-                )
+                val clock = if (yourTurn) turnClock(controller.turnDeadline) else null
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Txt(
+                        status,
+                        Modifier.testTag("status").widthIn(max = if (landscape) 150.dp else 280.dp),
+                        size = if (yourTurn) 20 else 15,
+                        weight = if (yourTurn) FontWeight.W600 else FontWeight.W400,
+                        color = if (yourTurn) Green else Ink,
+                        opacity = if (yourTurn) 1f else 0.75f,
+                        maxLines = 2,
+                    )
+                    if (clock != null) {
+                        Txt(" · $clock", Modifier.testTag("turn-clock"), size = 20, weight = FontWeight.W600, color = Red)
+                    }
+                }
             }
         }
         Box(Modifier.size(44.dp)) {

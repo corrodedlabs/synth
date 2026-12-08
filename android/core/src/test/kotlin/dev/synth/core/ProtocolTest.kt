@@ -272,6 +272,7 @@ class ProtocolTest {
         )
         assertEquals("(get-active-rooms)", encodeCommand(ClientCommand.GetActiveRooms))
         assertEquals("(ping)", encodeCommand(ClientCommand.Ping))
+        assertEquals("(turn-seen \"a@x\")", encodeCommand(ClientCommand.TurnSeen("a@x")))
     }
 
     @Test
@@ -371,9 +372,9 @@ class ProtocolTest {
 
     @Test
     fun `encodes the client hello`() {
-        assertEquals(1, PROTOCOL_VERSION)
+        assertEquals(2, PROTOCOL_VERSION)
         assertEquals(
-            "(client-hello \"android\" 1)",
+            "(client-hello \"android\" 2)",
             encodeCommand(ClientCommand.ClientHello(CLIENT_PLATFORM, PROTOCOL_VERSION)),
         )
     }

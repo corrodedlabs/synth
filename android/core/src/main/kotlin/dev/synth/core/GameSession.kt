@@ -72,6 +72,12 @@ interface SessionCallbacks {
     // a table-mate's emote, already translated to a view seat
     fun emote(seat: PlayerIndex, emote: String)
 
+    // a card is due from this view seat by deadline (System.currentTimeMillis()); null when nobody is on the clock
+    fun turnTimer(seat: PlayerIndex, deadline: Long?) {}
+
+    // the server played a card for this view seat: their time ran out
+    fun timedOut(seat: PlayerIndex) {}
+
     // someone abandoned (display name) — show the replace-or-end choice
     fun seatAbandoned(name: String)
 
@@ -150,6 +156,9 @@ enum class AbandonChoice { REPLACE, CLOSE }
 // App-level liveness ping so hosting proxies (fly.io) don't cull a quiet lobby socket.
 const val PING_INTERVAL_MS = 25_000L
 
+// A card sent this close to the deadline could cross the one the server plays for us.
+const val TURN_MARGIN_MS = 400L
+
 // connect-user is acked with an unparseable #<void>; give the server a beat
 // so the user exists before the room is created.
 const val CONNECT_BEAT_MS = 300L
@@ -200,6 +209,10 @@ class GameSession(
     private var trickPoints = 0
     private var pointsTaken = mutableListOf(0, 0, 0, 0) // accumulated per view index
     private val locallyPlayed = mutableSetOf<String>()
+
+    // When our awaited card is due (System.currentTimeMillis()), stamped as the frame arrives rather than when
+    // the table's pacing reaches it.
+    @Volatile private var myDeadline: Long? = null
     private var chosenTrump: Suit? = null
     private var justExposed = false // we called for the trump, must trump if able
 
@@ -431,7 +444,11 @@ class GameSession(
 
     fun playCard(card: CardModel): Boolean {
         if (socket == null || !isLegalPlay(callbacks.getModel(), card)) return false
+        // Past the deadline the server is choosing for us: a card sent now would cross the one it plays.
+        val deadline = myDeadline
+        if (deadline != null && System.currentTimeMillis() >= deadline - TURN_MARGIN_MS) return false
         send(ClientCommand.PlayCard(email, card))
+        myDeadline = null
         locallyPlayed.add(card.id)
         // Render our own play immediately; the server's broadcast is deduped below.
         callbacks.dispatch(GameAction.CardPlayed(card, 0))
@@ -557,6 +574,13 @@ class GameSession(
         callbacks.emote(0, emote)
         emoteCooldown = scope.launch { delay(EMOTE_GAP_MS) }
         return true
+    }
+
+    private fun startTurnClock(seatOnServer: Int, deadline: Long) {
+        if (!inRoom) return
+        val seat = toView(seatOnServer)
+        myDeadline = if (seat == 0) deadline else null
+        callbacks.turnTimer(seat, deadline)
     }
 
     private fun showEmote(event: ServerEvent.EmotePlayed) {
@@ -695,6 +719,7 @@ class GameSession(
                 when (val event = decodeServerEvent(frame.getOrThrow())) {
                     null -> Unit
                     is ServerEvent.EmotePlayed -> showEmote(event)
+                    is ServerEvent.TurnTimer -> startTurnClock(event.seat, System.currentTimeMillis() + event.seconds * 1000L)
                     else -> events.trySend(event)
                 }
             }
@@ -894,6 +919,8 @@ class GameSession(
                 dispatch(
                     GameAction.RequestReceived(PendingRequest.Play(event.firstSuit, event.trumpSuit, mustTrump))
                 )
+                // The cards before this turn took a while to land: our time starts from now that it shows.
+                send(ClientCommand.TurnSeen(email))
             }
 
             is ServerEvent.PointsWon -> {
@@ -952,6 +979,17 @@ class GameSession(
 
             // Only one that came in during the connect beat gets here: see the reader in program.
             is ServerEvent.EmotePlayed -> showEmote(event)
+            is ServerEvent.TurnTimer -> startTurnClock(event.seat, System.currentTimeMillis() + event.seconds * 1000L)
+
+            is ServerEvent.TimedOut -> {
+                val seat = toView(event.seat)
+                if (seat == 0) {
+                    // the server's pick for us follows; whatever we were about to play is off
+                    myDeadline = null
+                    callbacks.dispatch(GameAction.RequestCleared)
+                }
+                callbacks.timedOut(seat)
+            }
 
             is ServerEvent.SeatAbandoned -> {
                 val name = memberDisplayName(event.email)
@@ -991,6 +1029,12 @@ class GameSession(
                 // and if the server was waiting on us, the original request re-arms
                 // the bid/trump/play UI exactly as if it had just arrived
                 event.snapshot.request?.let { handleEvent(it) }
+                myDeadline = null
+                val awaiting = event.snapshot.awaiting
+                val left = event.snapshot.turnEndsIn
+                if (awaiting != null && left != null) {
+                    startTurnClock(awaiting, System.currentTimeMillis() + left * 1000L)
+                }
             }
 
             is ServerEvent.ServerError -> return handleServerError(event.message)
