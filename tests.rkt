@@ -197,6 +197,21 @@
           message
           (loop (sub1 n))))))
 
+;; --- Play online helpers ---
+
+;; a connected scripted player, ready to search
+(define (online-player email #:mute (mute '()) #:auto-next? (auto-next? #t))
+  (let ((connection (connect-to-ws)))
+    (connect-user connection email)
+    (spawn-scripted email connection #:mute mute #:auto-next? auto-next?)))
+
+;; (search-status ((found . n) (names . (…)) (seconds-left . s))) → value
+(define (status-ref status key)
+  (cdr (assq key (cadr status))))
+
+(define (bot-email? email)
+  (regexp-match? #rx"^bot-[0-9]+$" (format "~a" email)))
+
 (define-test-suite game-tests
   (around
    ;; start server before tests; a short reconnect grace keeps the
@@ -259,11 +274,23 @@
        ;; hosting user leaves: the table must not outlive them and pollute
        ;; the room list the later tests assert on — and the watcher learns
        ;; about that live, too
+       ;; an invite link asks first, with no user of its own: one seated of four
+       (let ((asker (connect-to-ws)))
+         (send-msg asker `(room-status ,room-name))
+         (check-equal? (recv-until asker (tagged 'room-status)) `(room-status ,room-name open 1 6))
+         (send-msg asker '(room-status never-was-a-table))
+         (check-equal? (recv-until asker (tagged 'room-status)) '(room-status never-was-a-table gone 0 0))
+         (send-msg asker '(room-status))
+         (check-equal? (recv-until asker (tagged 'error)) '(error invalid-message))
+         (ws-close! asker))
        (ws-close! connection)
        (let ((push (recv-until watcher (λ (m)
                                          (and ((tagged 'active-rooms) m)
                                               (null? (cadr m)))))))
          (check-pred null? (cadr push) "the closed table vanishes live"))
+       ;; and once the host has gone, the link says the table was closed
+       (send-msg watcher `(room-status ,room-name))
+       (check-equal? (recv-until watcher (tagged 'room-status)) `(room-status ,room-name closed 0 0))
        (ws-close! watcher)
        (sleep 0.5)))
 
@@ -279,10 +306,25 @@
          (send-msg extra '(join-room match-room match-extra))
          (check-equal? (recv-until extra (λ (m) (and (pair? m) (eq? (car m) 'error))))
                        '(error room-full))
+         (send-msg extra '(room-status match-room))
+         (check-equal? (recv-until extra (tagged 'room-status)) '(room-status match-room full 4 6))
          (ws-close! extra)
          (sleep 0.3))
 
        (send-msg (scripted-connection host) '(start-game match-room))
+       ;; once the match is under way, a link to the table says so
+       (let* ((asker (connect-to-ws))
+              (ask (λ ()
+                     (send-msg asker '(room-status match-room))
+                     (recv-until asker (tagged 'room-status)))))
+         ;; the match thread takes the table a moment after start-game
+         (check-equal? (let loop ((tries 20))
+                         (let ((reply (ask)))
+                           (if (and (eq? (caddr reply) 'full) (> tries 0))
+                               (begin (sleep 0.1) (loop (sub1 tries)))
+                               reply)))
+                       '(room-status match-room playing 4 0))
+         (ws-close! asker))
 
        ;; hand 1: seat 0 opens at 16, everyone passes
        (let ((result (await host (λ (events) (nth-hand-result events 1))
@@ -293,7 +335,7 @@
          (check-equal? (result-ref result 'target) +match-target+)
          (let ((made (result-ref result 'made))
                (delta (result-ref result 'delta)))
-           (check-equal? delta (if made 1 -2))
+           (check-equal? delta (if made 1 -1))
            ;; seat 0 is on the evens team; only their score moves
            (check-equal? (result-ref result 'evens) delta)
            (check-equal? (result-ref result 'odds) 0))
@@ -366,7 +408,7 @@
          (check-equal? (result-ref result 'bid) 16)
          ;; seat 1 is on the odds team: evens carries over, odds moves
          (check-equal? (result-ref result 'evens) evens-after-1)
-         (check-equal? (result-ref result 'odds) (if made 1 -2)))
+         (check-equal? (result-ref result 'odds) (if made 1 -1)))
        (check-equal? (list-ref ((events-tagged 'bid-placed)
                                 (unbox (scripted-events host)))
                                4)
@@ -664,7 +706,7 @@
    ;; MATCH-TARGET=0 ends the match after exactly one hand, whatever the
    ;; cards: a made bid lifts the bidders to the target, a set leaves the
    ;; defenders already on it. (Target 1 would be probabilistic — under
-   ;; +1/−2 scoring a team of random players may never climb to +1.)
+   ;; +1/−1 scoring a team of random players may never climb to +1.)
    (test-begin
      (putenv "MATCH-TARGET" "0")
      (let* ((players (seat-scripted-table 'target-room
@@ -695,6 +737,9 @@
                                   rows)))
              (check-pred pair? host-row "the host is on the board")
              (check-equal? (second host-row) 1 "one match played")))
+         ;; and the table's invite link now says its match is over
+         (send-msg probe '(room-status target-room))
+         (check-equal? (recv-until probe (tagged 'room-status)) '(room-status target-room finished 0 0))
          (ws-close! probe))
        (for-each close-scripted! players))
      (putenv "MATCH-TARGET" ""))
@@ -774,6 +819,241 @@
          (close-scripted! host)
          ;; the host vanishing tears the match down (suite grace is 2s)
          (sleep 3))))
+
+   ;; --- Play online ---
+   ;; short waits keep these fast: alone (or recently) 1 s, a join extends
+   ;; to 2 s, never past 4 s (production: 5/10/15/30)
+   (begin
+     (putenv "SEARCH-WAIT-ALONE" "1")
+     (putenv "SEARCH-WAIT-RECENT" "1")
+     (putenv "SEARCH-WAIT-JOINED" "2")
+     (putenv "SEARCH-WAIT-CAP" "4"))
+
+   ;; a lone searcher gets three bots once the wait runs out; the online
+   ;; table is never listed, nobody can join it, and its player can't
+   ;; search again from inside it. Leaving as the last human closes it.
+   (test-begin
+     (let ((solo (online-player 'solo-searcher
+                                ;; parks the match on seat 0's opening bid
+                                #:mute '(request-bid)))
+           (peeker (connect-to-ws)))
+       (connect-user peeker 'online-peeker)
+       (send-msg (scripted-connection solo) '(find-match solo-searcher))
+       (let ((status (await solo (λ (events) (findf (tagged 'search-status) events))
+                            #:label 'solo-status)))
+         (check-equal? (status-ref status 'found) 1)
+         (check-equal? (status-ref status 'names) '("solo-searcher"))
+         (check-true (<= 0 (status-ref status 'seconds-left) 1)))
+       (let* ((members (await solo (λ (events) (findf (tagged 'room-members) events))
+                              #:timeout 5
+                              #:label 'solo-seated))
+              (name (cadr members)))
+         (check-equal? (first (caddr members)) 'solo-searcher)
+         (check-true (andmap bot-email? (cdr (caddr members))) "bots fill the rest")
+         (check-equal? (cadddr members) 2 "online matches are Quick")
+         ;; the search log: anonymous, waited out alone
+         (let ((row (car (recent-searches 1))))
+           (check-equal? (cddr row) '(1 filled-with-bots #f))
+           (check-true (>= (cadr row) 900) "waited the second out"))
+         ;; not in the table list, not joinable
+         (send-msg peeker '(get-active-rooms))
+         (let ((rooms (cadr (recv-until peeker (tagged 'active-rooms)))))
+           (check-false (findf (λ (room) (equal? (cdr (assq 'name room)) name))
+                               rooms)))
+         (send-msg peeker `(join-room ,name online-peeker))
+         (check-equal? (recv-until peeker (tagged 'error)) '(error no-such-room))
+         ;; already seated: no second search
+         (send-msg (scripted-connection solo) '(find-match solo-searcher))
+         (check-equal? (await solo (λ (events) (findf (tagged 'error) events))
+                              #:label 'already-in-match)
+                       '(error already-in-match))
+         (send-msg (scripted-connection solo) '(leave-game solo-searcher))
+         (check-pred pair? (await solo (λ (events) (findf (tagged 'game-aborted) events))
+                                  #:timeout 10
+                                  #:label 'solo-left)))
+       (close-scripted! solo)
+       (ws-close! peeker)
+       (sleep 0.5)))
+
+   ;; two searchers sit as partners (seats 0 and 2) against two bots; a
+   ;; second find-match is refused while searching. When one walks out, a
+   ;; bot takes the seat at once — no seat-abandoned vote online.
+   (test-begin
+     (let ((a (online-player 'online-a #:mute '(request-bid)))
+           (b (online-player 'online-b)))
+       (send-msg (scripted-connection a) '(find-match online-a))
+       (await a (λ (events) (findf (tagged 'search-status) events)) #:label 'a-searching)
+       (send-msg (scripted-connection a) '(find-match online-a))
+       (check-equal? (await a (λ (events) (findf (tagged 'error) events))
+                            #:label 'already-searching)
+                     '(error already-searching))
+       (send-msg (scripted-connection b) '(find-match online-b))
+       (for-each
+        (λ (player)
+          (let ((status (await player
+                               (λ (events)
+                                 (findf (λ (m) (and ((tagged 'search-status) m)
+                                                    (= (status-ref m 'found) 2)))
+                                        events))
+                               #:label 'pair-status)))
+            (check-equal? (status-ref status 'names) '("online-a" "online-b"))
+            (check-true (<= 1 (status-ref status 'seconds-left) 2)
+                        "a join extends the wait")))
+        (list a b))
+       (let ((members (caddr (await b (λ (events) (findf (tagged 'room-members) events))
+                                    #:timeout 6
+                                    #:label 'pair-seated))))
+         (check-equal? (first members) 'online-a)
+         (check-equal? (third members) 'online-b)
+         (check-true (bot-email? (second members)))
+         (check-true (bot-email? (fourth members))))
+       (let ((rows (recent-searches 2)))
+         (check-equal? (map (λ (row) (take (cddr row) 2)) rows)
+                       '((2 filled-with-bots) (2 filled-with-bots)))
+         ;; only a's row saw someone turn up after them, with time to spare
+         (check-equal? (map (λ (row) (and (fifth row) #t)) rows) '(#f #t)))
+       ;; the game waits on a (seat 0) to open: a walks out
+       (await a (λ (events) (findf (tagged 'request-bid) events)) #:label 'a-asked)
+       (send-msg (scripted-connection a) '(leave-game online-a))
+       (let ((replaced (await b (λ (events) (findf (tagged 'seat-replaced) events))
+                              #:timeout 10
+                              #:label 'online-replaced)))
+         (check-equal? (cadr replaced) 0)
+         (check-true (bot-email? (caddr replaced))))
+       (check-false (findf (tagged 'seat-abandoned) (unbox (scripted-events b)))
+                    "no vote in an online match")
+       ;; the bot plays a's seat: the hand finishes
+       (check-pred pair? (await b (λ (events) (nth-hand-result events 1))
+                                #:timeout 20
+                                #:label 'online-hand-plays-on))
+       ;; b is the last human: leaving closes the match. The bots can win a
+       ;; Quick match in the meantime, and a match that is over has nothing
+       ;; left to close.
+       (send-msg (scripted-connection b) '(leave-game online-b))
+       (check-pred pair? (await b (λ (events) (or (findf (tagged 'game-aborted) events)
+                                                  (findf (tagged 'match-over) events)))
+                                #:timeout 20
+                                #:label 'last-human-left))
+       (close-scripted! a)
+       (close-scripted! b)
+       (sleep 0.5)))
+
+   ;; four searchers start at once, without bots, seated 0 2 1 3 in the
+   ;; order they searched. The waits are long here, so only a full group
+   ;; can have started it.
+   (test-begin
+     (putenv "SEARCH-WAIT-RECENT" "30")
+     (putenv "SEARCH-WAIT-JOINED" "30")
+     (putenv "SEARCH-WAIT-CAP" "30")
+     (let ((players (map (λ (email) (online-player email #:auto-next? #f))
+                         '(four-1 four-2 four-3 four-4))))
+       (for-each (λ (player)
+                   (send-msg (scripted-connection player)
+                             `(find-match ,(scripted-email player)))
+                   (await player (λ (events) (findf (tagged 'search-status) events))
+                          #:label 'four-searching))
+                 players)
+       (for-each (λ (player)
+                   (check-equal? (caddr (await player
+                                               (λ (events)
+                                                 (findf (tagged 'room-members) events))
+                                               #:timeout 3
+                                               #:label 'four-seated))
+                                 '(four-1 four-3 four-2 four-4)))
+                 players)
+       (check-equal? (map (λ (row) (take (cddr row) 2)) (recent-searches 4))
+                     '((4 full) (4 full) (4 full) (4 full)))
+       ;; everyone vanishes: past the grace the match closes itself
+       (for-each close-scripted! players)
+       (sleep 3.5))
+     (putenv "SEARCH-WAIT-RECENT" "1")
+     (putenv "SEARCH-WAIT-JOINED" "2")
+     (putenv "SEARCH-WAIT-CAP" "4"))
+
+   ;; cancelling leaves the group (the rest are told); a group everyone
+   ;; cancelled never starts
+   (test-begin
+     (let ((a (online-player 'cancel-a))
+           (b (online-player 'cancel-b)))
+       (send-msg (scripted-connection a) '(find-match cancel-a))
+       (await a (λ (events) (findf (tagged 'search-status) events)) #:label 'cancel-a-searching)
+       (send-msg (scripted-connection b) '(find-match cancel-b))
+       (await a (λ (events) (findf (λ (m) (and ((tagged 'search-status) m)
+                                                (= (status-ref m 'found) 2)))
+                                   events))
+              #:label 'cancel-pair)
+       (send-msg (scripted-connection a) '(cancel-search cancel-a))
+       (await a (λ (events) (memq 'search-cancelled events)) #:label 'a-cancelled)
+       (let ((status (await b (λ (events)
+                                (findf (λ (m) (and ((tagged 'search-status) m)
+                                                   (= (status-ref m 'found) 1)))
+                                       events))
+                            #:label 'b-told)))
+         (check-equal? (status-ref status 'names) '("cancel-b")))
+       (send-msg (scripted-connection b) '(cancel-search cancel-b))
+       (await b (λ (events) (memq 'search-cancelled events)) #:label 'b-cancelled)
+       (check-equal? (map (λ (row) (take (cddr row) 2)) (recent-searches 2))
+                     '((1 cancelled) (2 cancelled)))
+       ;; well past the cap: nothing started
+       (sleep 4.5)
+       (check-false (findf (tagged 'room-members) (unbox (scripted-events a))))
+       (check-false (findf (tagged 'room-members) (unbox (scripted-events b))))
+       ;; bots now from someone no longer searching does nothing
+       (send-msg (scripted-connection b) '(play-bots-now cancel-b))
+       (await b (λ (events) (memq 'not-searching events)) #:label 'not-searching)
+       (close-scripted! a)
+       (close-scripted! b)
+       (sleep 0.5)))
+
+   ;; "Play with bots now" starts the group at once, long wait or not
+   (test-begin
+     (putenv "SEARCH-WAIT-ALONE" "30")
+     (putenv "SEARCH-WAIT-RECENT" "30")
+     (let ((eager (online-player 'eager-searcher #:mute '(request-bid))))
+       (send-msg (scripted-connection eager) '(find-match eager-searcher))
+       (let ((status (await eager (λ (events) (findf (tagged 'search-status) events))
+                            #:label 'eager-searching)))
+         (check-true (> (status-ref status 'seconds-left) 20)))
+       (send-msg (scripted-connection eager) '(play-bots-now eager-searcher))
+       (let ((members (caddr (await eager (λ (events) (findf (tagged 'room-members) events))
+                                    #:timeout 5
+                                    #:label 'eager-seated))))
+         (check-equal? (first members) 'eager-searcher)
+         (check-true (andmap bot-email? (cdr members))))
+       (let ((row (car (recent-searches 1))))
+         (check-equal? (cddr row) '(1 bots-now #f))
+         (check-true (< (cadr row) 5000)))
+       (send-msg (scripted-connection eager) '(leave-game eager-searcher))
+       (await eager (λ (events) (findf (tagged 'game-aborted) events))
+              #:timeout 10 #:label 'eager-left)
+       (close-scripted! eager)
+       (sleep 0.5))
+     (putenv "SEARCH-WAIT-ALONE" "1")
+     (putenv "SEARCH-WAIT-RECENT" "1"))
+
+   ;; a searcher whose socket closes drops out of the group
+   (test-begin
+     (let ((a (online-player 'drop-a))
+           (b (online-player 'drop-b)))
+       (send-msg (scripted-connection a) '(find-match drop-a))
+       (await a (λ (events) (findf (tagged 'search-status) events)) #:label 'drop-a-searching)
+       (send-msg (scripted-connection b) '(find-match drop-b))
+       (await b (λ (events) (findf (λ (m) (and ((tagged 'search-status) m)
+                                                (= (status-ref m 'found) 2)))
+                                   events))
+              #:label 'drop-pair)
+       (close-scripted! a)
+       (let ((status (await b (λ (events)
+                                (findf (λ (m) (and ((tagged 'search-status) m)
+                                                   (= (status-ref m 'found) 1)))
+                                       events))
+                            #:label 'drop-noticed)))
+         (check-equal? (status-ref status 'names) '("drop-b")))
+       (check-equal? (take (cddr (car (recent-searches 1))) 2) '(2 disconnected))
+       (send-msg (scripted-connection b) '(cancel-search drop-b))
+       (await b (λ (events) (memq 'search-cancelled events)) #:label 'drop-b-cancelled)
+       (close-scripted! b)
+       (sleep 0.5)))
 
    ;; stop server after tests, release the throwaway database
    (begin (*service*)

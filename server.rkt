@@ -230,6 +230,8 @@
            room-update-members!
            close-room!
            rooms-with-member
+           remember-ended-room!
+           ended-room
            (struct-out game-room))
   
   ;; game room is always public
@@ -251,6 +253,25 @@
   ;; hash from host email to game-room struct
   (define *game-rooms* (make-hash))
 
+  ;; Tables that are gone, by name, so an old invite link can say why:
+  ;; 'closed (the host shut it before a match) or 'finished (its match is
+  ;; over). Kept a day; a new table under the same name forgets it.
+  (define *ended-rooms* (make-hash))
+  (define +ended-room-days+ 1)
+
+  (define (ended-room-fresh? entry)
+    (< (- (current-seconds) (cdr entry)) (* +ended-room-days+ 24 60 60)))
+
+  (define (remember-ended-room! name why)
+    (for ([(old entry) (in-hash (hash-copy *ended-rooms*))])
+      (unless (ended-room-fresh? entry) (hash-remove! *ended-rooms* old)))
+    (hash-set! *ended-rooms* name (cons why (current-seconds))))
+
+  ;; 'closed, 'finished, or #f when the server knows nothing of the name
+  (define (ended-room name)
+    (let ((entry (hash-ref *ended-rooms* name #f)))
+      (and entry (ended-room-fresh? entry) (car entry))))
+
   ;; the protocol is unauthenticated, so the host's chosen target is
   ;; clamped to something sane rather than trusted
   (define (sane-target requested)
@@ -259,6 +280,7 @@
         6))
 
   (define (add-game-room host-email room-name requested-target)
+    (hash-remove! *ended-rooms* room-name)
     (let ((host-user (get-user-by-email host-email)))
       (hash-set! *game-rooms*
                  host-email
@@ -401,10 +423,12 @@
 
 (module game racket
   (provide start-game
+           start-online-match
            send-datum
            send-datum-to-all
            request-leave!
            user-in-running-game?
+           match-running?
            rejoin-snapshot
            broadcast-emote
            broadcast-room-list!
@@ -422,6 +446,18 @@
 
   ;; running games: room name → players in seat order
   (define *running-games* (make-hash))
+
+  ;; Play online matches, by room name. They never pass through
+  ;; *game-rooms*, so they are never listed and nobody can join one; a seat
+  ;; lost in one goes straight to a bot (see lose-seat!).
+  (define *online-games* (make-hash))
+
+  (define (online-game? name) (hash-ref *online-games* name #f))
+
+  (define (match-running? name) (and (hash-ref *running-games* name #f) #t))
+
+  ;; online matches are always Quick
+  (define +online-target+ 2)
 
   (define +max-players+ 4)
 
@@ -553,6 +589,14 @@
       (when (null? live-others)
         (error 'check-liveness
                (format "player ~a abandoned the match" lost-email)))
+      (if (online-game? (user-in-running-game? lost-email))
+          ;; strangers online: a bot takes the seat at once, no vote
+          (replace-seat! players seat lost)
+          (abandon-gate! players seat lost live-others))))
+
+  ;; the private-table vote: replace the lost seat with a bot or end the match
+  (define (abandon-gate! players seat lost live-others)
+    (let ((lost-email (user-email lost)))
       (send-datum-to-all players `(seat-abandoned ,seat ,lost-email))
       (let decision-loop ()
         (let ((message (apply sync/timeout 1 (map user-comm live-others))))
@@ -626,7 +670,13 @@
                        [points #:mutable]       ; alist seat → card points taken
                        [tricks-taken #:mutable] ; alist seat → tricks taken
                        [last-result #:mutable]  ; hand-result body, between hands
-                       [awaiting #:mutable]))
+                       [awaiting #:mutable]
+                       ;; this hand's tricks as the table gathers them:
+                       ;; (winner-seat . cards), in the order they were won
+                       [won-tricks #:mutable]
+                       ;; the last hand's tricks gathered up, for the next
+                       ;; deal; #f before the first hand (a fresh pack)
+                       [next-deck #:mutable]))
 
   ;; room name → match-state
   (define *match-states* (make-hash))
@@ -646,7 +696,8 @@
     (set-match-state-points! state (fresh-seat-alist))
     (set-match-state-tricks-taken! state (fresh-seat-alist))
     (set-match-state-last-result! state #f)
-    (set-match-state-awaiting! state #f))
+    (set-match-state-awaiting! state #f)
+    (set-match-state-won-tricks! state '()))
 
   (define (alist-add alist key delta)
     (map (λ (entry)
@@ -675,6 +726,9 @@
               (set-match-state-tricks-taken!
                state (alist-add (match-state-tricks-taken state) winner 1))
               (set-match-state-trick-leader! state winner)
+              (set-match-state-won-tricks!
+               state (append (match-state-won-tricks state)
+                             (list (cons winner (map second trick)))))
               (set-match-state-trick! state '())))
            (else (set-match-state-trick! state trick)))))))
 
@@ -695,20 +749,20 @@
                 (send-datum player data))
               players)))
 
-  ;; deals four cards to everyone, mutating the shared user structs so the
-  ;; rejoin snapshot always sees live hands. Sends are best-effort: a player
-  ;; inside their reconnect grace window misses the live deal and is caught
-  ;; up by the snapshot instead.
+  ;; deals a packet of four cards to everyone, the first bidder first,
+  ;; mutating the shared user structs so the rejoin snapshot always sees
+  ;; live hands. Sends are best-effort: a player inside their reconnect
+  ;; grace window misses the live deal and is caught up by the snapshot.
   (define distribute-cards-to-players
-    (λ (players deck)
+    (λ (players first-seat deck)
       (match/values
-          (distribute-cards deck 4)
+          (deal-packets deck 4)
         [(new-cards-for-players remaining-deck)
          (for-each (λ (new-cards player)
                      (send-datum player `(hand ,(user-email player) ,new-cards))
                      (set-user-hand! player (append (user-hand player) new-cards)))
                    new-cards-for-players
-                   players)
+                   (append (drop players first-seat) (take players first-seat)))
          remaining-deck])))
 
   ;; next message of the expected kind from this player's channel; other
@@ -768,14 +822,22 @@
   ;; returns (values points-won bid-value bid-winner)
   (define play-one-hand
     (λ (players first-seat state)
-      (let* ((deck (distribute-cards-to-players players (fresh-deck)))
+      (let* ((gathered (match-state-next-deck state))
+             (deck (distribute-cards-to-players
+                    players first-seat
+                    ;; a match's first hand gets a new pack; after that the
+                    ;; dealer gives the gathered tricks a quick shuffle and
+                    ;; the cut is made for them
+                    (if (and gathered (valid-deck? gathered))
+                        (casual-shuffle gathered)
+                        (fresh-deck))))
              (bid-result (perform-bidding players first-seat state)))
         (set-match-state-bid-result! state bid-result)
         (set-match-state-stage! state 'choosing-trump)
         (let ((trump-suit (choose-trump-suit players (cdr bid-result) state)))
           (set-match-state-trump-suit! state trump-suit)
           (send-datum-to-all players `(bid-result ,bid-result))
-          (distribute-cards-to-players players deck)
+          (distribute-cards-to-players players first-seat deck)
           (set-match-state-stage! state 'playing)
           (let ((points-won
                  (play-game (map user-hand players)
@@ -815,6 +877,9 @@
                               (send-datum (list-ref players player-index)
                                           `(error ,error-msg)))
                             #:first-leader first-seat)))
+            ;; pick the tricks up for the next deal
+            (let ((next (gather-tricks (match-state-won-tricks state))))
+              (set-match-state-next-deck! state (and (valid-deck? next) next)))
             (send-datum-to-all players `(points-won ,points-won))
             (values points-won (car bid-result) (cdr bid-result)))))))
 
@@ -849,7 +914,10 @@
   ;; views, the resume row on disk, the bots, and any seat whose owner is
   ;; no longer connected
   (define (end-match! name members)
+    ;; a friends' table's invite link now says its match is over
+    (unless (online-game? name) (remember-ended-room! name 'finished))
     (hash-remove! *running-games* name)
+    (hash-remove! *online-games* name)
     (hash-remove! *match-states* name)
     (clear-live-match! name)
     (forget-liveness! members)
@@ -863,15 +931,18 @@
 
   ;; everything a restart needs to pick a match back up at the top of the
   ;; hand it was in: who sits where (and which seats are bots), the hand
-  ;; number, and the running game points
-  (define (live-snapshot room started hand evens odds members target)
+  ;; number, the running game points, and the gathered deck the next hand
+  ;; is shuffled from (#f before the first hand)
+  (define (live-snapshot room started hand evens odds members target deck)
     `((room . ,room)
+      (online . ,(online-game? room))
       (started . ,started)
       (hand . ,hand)
       (evens . ,evens)
       (odds . ,odds)
       (target . ,target)
-      (members . ,(map (λ (m) (cons (user-email m) (bot-user? m))) members))))
+      (members . ,(map (λ (m) (cons (user-email m) (bot-user? m))) members))
+      (deck . ,deck)))
 
   (define start-game
     (λ (room-name)
@@ -903,6 +974,26 @@
 
            [else 'room-not-ready])])))
 
+  ;; Play online: the humans a search found (in the order they started
+  ;; searching) take a fixed internal table. The first two sit as partners
+  ;; (seats 0 and 2), any others at 1 and 3, and bots fill the rest. From
+  ;; the room-members broadcast on, it is the same match start-game runs.
+  ;; Plays the whole match on the current thread.
+  (define (start-online-match name humans)
+    (let* ((by-seat (for/hash ((human humans) (seat '(0 2 1 3)))
+                      (values seat human)))
+           (seated (for/list ((seat (in-range +max-players+)))
+                     (or (hash-ref by-seat seat #f) (create-bot-user))))
+           ;; clients take the last member as host when human, else the
+           ;; first human: the server's host must be the same seat
+           (host (acting-host seated (last seated))))
+      (hash-set! *online-games* name #t)
+      (hash-set! *running-games* name seated)
+      (send-datum-to-all seated
+                         `(room-members ,name ,(map user-email seated)
+                                        ,+online-target+))
+      (run-match name host seated #:target (match-target +online-target+))))
+
   ;; plays a whole match on the current thread: deal/bid/play hand after
   ;; hand until a team reaches the target. A resume row is persisted before
   ;; every hand, so a match interrupted by a crash or deploy restarts at
@@ -914,10 +1005,12 @@
                      #:evens (evens0 0)
                      #:odds (odds0 0)
                      #:target (target +match-target+)
-                     #:started-at (started-at (current-seconds)))
+                     #:started-at (started-at (current-seconds))
+                     #:next-deck (next-deck #f))
     (let ((state (match-state members target first-hand evens0 odds0 'bidding
                               #f #f #f #f '() 0 (fresh-seat-alist)
-                              (fresh-seat-alist) #f #f)))
+                              (fresh-seat-alist) #f #f '()
+                              (and next-deck (valid-deck? next-deck) next-deck))))
       (hash-set! *match-states* name state)
       (with-handlers ((exn:fail?
                        (λ (e)
@@ -938,7 +1031,8 @@
         ;; first leader sit at seat (N-1) mod 4, so the deal rotates.
         (let match-loop ((hand-number first-hand) (evens evens0) (odds odds0))
           (save-live-match! name (live-snapshot name started-at hand-number
-                                                evens odds members target))
+                                                evens odds members target
+                                                (match-state-next-deck state)))
           (check-liveness! members)
           ;; the shared user structs carry live hands: empty them
           ;; and reset the state view for the new hand
@@ -970,7 +1064,8 @@
                    (save-live-match! name (live-snapshot name started-at
                                                          (add1 hand-number)
                                                          evens odds members
-                                                         target))
+                                                         target
+                                                         (match-state-next-deck state)))
                    ;; drain the deciding seat *before* the broadcast:
                    ;; a genuine next-hand can only be sent after
                    ;; hand-result lands, so anything in there is stale
@@ -1017,6 +1112,9 @@
                 ;; rows written before tables had a choice carry no target
                 (target (let ((entry (assq 'target snapshot)))
                           (if entry (cdr entry) +match-target+)))
+                ;; rows from before the patterned shuffle carry no deck
+                (deck (let ((entry (assq 'deck snapshot)))
+                        (and entry (cdr entry))))
                 (members (map (λ (seat)
                                 (if (cdr seat)
                                     (create-bot-user)
@@ -1025,13 +1123,17 @@
            (displayln (format "restoring match ~a at hand ~a (~a — ~a, to ~a)"
                               room hand-number evens odds target))
            (hash-set! *running-games* room members)
+           ;; an online match stays online: lost seats still go to bots
+           (when (let ((entry (assq 'online snapshot))) (and entry (cdr entry)))
+             (hash-set! *online-games* room #t))
            (thread (λ ()
                      (run-match room (last members) members
                                 #:first-hand hand-number
                                 #:evens evens
                                 #:odds odds
                                 #:target target
-                                #:started-at started))))))
+                                #:started-at started
+                                #:next-deck deck))))))
      (load-live-matches)))
 
   ;; everything a reconnecting client needs to redraw mid-match; #f fields
@@ -1105,6 +1207,7 @@
   (match room
     ((game-room host name members _)
      (close-room! room)
+     (remember-ended-room! name 'closed)
      (for-each (λ (member)
                  (cond
                    ((bot-user? member) (release-user member))
@@ -1174,6 +1277,7 @@
   (for-each
    (λ (u)
      (let ((email (user-email u)))
+       (drop-searcher! email 'disconnected)
        (cond
          ((user-in-running-game? email)
           (displayln (format "user ~a dropped mid-match — holding their seat"
@@ -1213,6 +1317,20 @@
                'room-joined)))))))
     (_ '(error invalid-message))))
 
+
+;; What an invite link's table is up to, asked before offering to join it:
+;; (room-status <name> <state> <seated> <target>), state one of open, full,
+;; playing, finished, closed or gone (no table of that name is known).
+(define (room-status name)
+  (let ((room (find-room-by-name name)))
+    (cond
+      (room
+       (let ((seated (length (game-room-members room))))
+         `(room-status ,name ,(if (>= seated 4) 'full 'open) ,seated ,(game-room-target room))))
+      ((match-running? name) `(room-status ,name playing 4 0))
+      ((ended-room name) => (λ (why) `(room-status ,name ,why 0 0)))
+      (else `(room-status ,name gone 0 0)))))
+
 (define (add-bot-to-room room-name (seat #f))
   (let ((members (add-bot-to-game-room room-name seat)))
     (cond
@@ -1226,6 +1344,215 @@
                                            (find-room-by-name room-name))
                                          ,(room-seat-emails room-name members)))
        'bot-added))))
+
+;; Play online: matchmaking
+;;
+;; One forming group at a time (online matches are Quick only, so there is
+;; one pool). Every human in it is pushed (search-status …) whenever it
+;; changes. The group starts when it reaches four humans, when its deadline
+;; passes, or when someone in it asks for bots now; bots fill any empty seat.
+;; Every search ends in one anonymous row of the searches table (storage.rkt)
+;; so the wait can be tuned from what really happens.
+
+;; The wait, in seconds. Each has an environment override (read on every
+;; use, like MATCH-TARGET) so tests can run short waits.
+(define (search-setting name default)
+  (let ((configured (getenv name)))
+    (or (and configured (string->number configured)) default)))
+;; first searcher, nobody else searched within (recent-window)
+(define (wait-alone) (search-setting "SEARCH-WAIT-ALONE" 5))
+;; first searcher, someone did search in that window
+(define (wait-recent) (search-setting "SEARCH-WAIT-RECENT" 10))
+;; a second or third human joins: at least this long from that moment
+(define (wait-after-join) (search-setting "SEARCH-WAIT-JOINED" 15))
+;; never longer than this from the first searcher's start
+(define (wait-cap) (search-setting "SEARCH-WAIT-CAP" 30))
+;; how far back "someone searched recently" looks
+(define (recent-window) (search-setting "SEARCH-RECENT-WINDOW" 300))
+
+(define +group-size+ 4)
+
+;; found-ms-left: the least time left on the group's clock when another human
+;; joined after this searcher did (#f until someone does) — the search log's
+;; measure of near misses
+(struct searcher (user started-ms [found-ms-left #:mutable]))
+
+;; searchers: oldest first; started-ms: the first searcher's start;
+;; deadline-ms: when bots fill the table
+(struct group ([searchers #:mutable] started-ms [deadline-ms #:mutable]))
+
+(define *group* #f)
+(define *last-search-ms* #f)
+(define *search-lock* (make-semaphore 1))
+(define *online-counter* 0)
+
+(define (with-search-lock thunk)
+  (call-with-semaphore *search-lock* thunk))
+
+(define (now-ms) (current-inexact-milliseconds))
+
+(define (find-searcher email)
+  (and *group*
+       (findf (λ (s) (email=? (user-email (searcher-user s)) email))
+              (group-searchers *group*))))
+
+(define (search-status-for g)
+  (let ((humans (map searcher-user (group-searchers g))))
+    `(search-status
+      ((found . ,(length humans))
+       (names . ,(map (λ (u) (email->player-name (user-email u))) humans))
+       ;; the same people's member ids, in the same order, so a client can
+       ;; give each the avatar colour they will have at the table
+       (members . ,(map user-email humans))
+       (seconds-left . ,(max 0 (exact-ceiling
+                               (/ (- (group-deadline-ms g) (now-ms)) 1000))))))))
+
+;; under the lock, so pushes reach each socket in the order the group changed
+(define (push-search-status! g)
+  (send-datum-to-all (map searcher-user (group-searchers g))
+                     (search-status-for g)))
+
+(define (log-search! s outcome humans-found)
+  (let ((waited (exact-round (- (now-ms) (searcher-started-ms s)))))
+    (displayln (format "search by ~a ended: ~a after ~a ms with ~a human(s)"
+                       (user-email (searcher-user s)) outcome waited humans-found))
+    (record-search! (exact-floor (/ (searcher-started-ms s) 1000))
+                    waited humans-found outcome
+                    (let ((left (searcher-found-ms-left s)))
+                      (and left (exact-round left))))))
+
+;; ends the group and starts its match. Called under the lock; the match
+;; runs on its own thread under *game-custodian*, so neither the timer nor
+;; the websocket of whoever pressed "bots now" holds it up or can kill it.
+;; presser: the email that pressed "bots now", or #f.
+(define (launch-group! g presser)
+  (set! *group* #f)
+  (let* ((searchers (group-searchers g))
+         ;; someone who sat down at a private table meanwhile is not taken
+         (going (filter (λ (s) (not (user-in-running-game?
+                                     (user-email (searcher-user s)))))
+                        searchers))
+         (count (length going)))
+    (for-each (λ (s)
+                (log-search! s
+                             (cond
+                               ((= count +group-size+) 'full)
+                               ((and presser (email=? (user-email (searcher-user s))
+                                                      presser))
+                                'bots-now)
+                               (else 'filled-with-bots))
+                             count))
+              going)
+    (unless (null? going)
+      (set! *online-counter* (add1 *online-counter*))
+      (let ((name (format "online-~a-~a" *online-counter* (current-milliseconds)))
+            (humans (map searcher-user going)))
+        (displayln (format "online match ~a: ~a human(s)" name count))
+        (parameterize ((current-custodian *game-custodian*))
+          (thread (λ () (start-online-match name humans))))))))
+
+;; the group's clock: wakes at least twice a second and starts the group
+;; once its deadline (which joins can move) has passed. Exits as soon as
+;; the group it watches is no longer the forming one.
+(define (watch-group! g)
+  (parameterize ((current-custodian *game-custodian*))
+    (thread
+     (λ ()
+       (let loop ()
+         (let ((left (with-search-lock
+                      (λ ()
+                        (cond
+                          ((not (eq? *group* g)) #f)
+                          ((>= (now-ms) (group-deadline-ms g))
+                           (launch-group! g #f)
+                           #f)
+                          (else (- (group-deadline-ms g) (now-ms))))))))
+           (when left
+             (sleep (min 0.5 (/ left 1000.0)))
+             (loop))))))))
+
+;; (find-match <email>)
+(define (find-match email)
+  (let ((u (get-user-by-email email)))
+    (cond
+      ((not u) '(error user-not-connected))
+      ((user-in-running-game? email) '(error already-in-match))
+      (else
+       (with-search-lock
+        (λ ()
+          (cond
+            ((find-searcher email) '(error already-searching))
+            (else
+             (let* ((now (now-ms))
+                    (recent? (and *last-search-ms*
+                                  (< (- now *last-search-ms*)
+                                     (* 1000 (recent-window)))))
+                    (me (searcher u now #f)))
+               (set! *last-search-ms* now)
+               (cond
+                 ((not *group*)
+                  (let ((g (group (list me) now
+                                  (+ now (* 1000 (if recent?
+                                                     (wait-recent)
+                                                     (wait-alone)))))))
+                    (set! *group* g)
+                    (displayln (format "~a starts a search group" email))
+                    (push-search-status! g)
+                    (watch-group! g)))
+                 (else
+                  (let* ((g *group*)
+                         (left (- (group-deadline-ms g) now)))
+                    (for-each (λ (s)
+                                (let ((was (searcher-found-ms-left s)))
+                                  (set-searcher-found-ms-left!
+                                   s (if was (min was left) left))))
+                              (group-searchers g))
+                    (set-group-searchers! g (append (group-searchers g) (list me)))
+                    (set-group-deadline-ms!
+                     g (min (+ (group-started-ms g) (* 1000 (wait-cap)))
+                            (max (group-deadline-ms g)
+                                 (+ now (* 1000 (wait-after-join))))))
+                    (displayln (format "~a joins the search group (~a now)"
+                                       email (length (group-searchers g))))
+                    (push-search-status! g)
+                    (when (>= (length (group-searchers g)) +group-size+)
+                      (launch-group! g #f)))))
+               ;; the status itself went out above, in order with every
+               ;; other push to this socket; this reply is only an ack
+               'searching)))))))))
+
+;; takes one searcher out of the forming group (the rest are told), logging
+;; why. #f when they weren't searching.
+(define (drop-searcher! email outcome)
+  (with-search-lock
+   (λ ()
+     (let ((s (find-searcher email)))
+       (and s
+            (let* ((g *group*)
+                   (rest (remq s (group-searchers g))))
+              (log-search! s outcome (length (group-searchers g)))
+              (cond
+                ((null? rest) (set! *group* #f))
+                (else
+                 (set-group-searchers! g rest)
+                 (push-search-status! g)))
+              #t))))))
+
+;; (cancel-search <email>)
+(define (cancel-search email)
+  (drop-searcher! email 'cancelled)
+  'search-cancelled)
+
+;; (play-bots-now <email>): the whole group goes in now, bots in the gaps
+(define (play-bots-now email)
+  (with-search-lock
+   (λ ()
+     (cond
+       ((find-searcher email)
+        (launch-group! *group* email)
+        'match-starting)
+       ;; too late (the clock already started it) or never searching
+       (else 'not-searching)))))
 
 ;; accepted messages:
 ;;
@@ -1276,6 +1603,21 @@
 ;;
 ;; (get-leaderboard) => (leaderboard ((name played won) ...)) from the
 ;;   match history (humans only; an abandoned seat's bot earns nothing)
+;;
+;; Play online (see the matchmaking section above):
+;;
+;; (find-match <email>) => join the forming group. Everyone in it, the
+;;   sender included, is pushed (search-status ((found . n) (names . (…))
+;;   (seconds-left . s))) on every change; the reply itself is a bare
+;;   `searching` ack. Refused with (error already-in-match),
+;;   (error already-searching) or (error user-not-connected). When the
+;;   group starts, its humans get (room-members <name> <emails> 2) and the
+;;   match runs like any other.
+;;
+;; (cancel-search <email>) => search-cancelled
+;;
+;; (play-bots-now <email>) => match-starting (the group starts now, bots in
+;;   the empty seats), or not-searching when it already started
 ;;
 ;; Installed apps go stale while this server auto-deploys, so an app states its protocol version when
 ;; it connects, and anything older than this gets told to update. The web client always matches the
@@ -1376,6 +1718,11 @@
       ;; tagged so clients can tell the reply apart from other lists
       ((get-active-rooms) `(active-rooms ,(get-active-rooms)))
       ((get-room-details) (get-room-details (cadr message)))
+      ;; needs no user: an invite link asks before its join button shows
+      ((room-status)
+       (if (and (pair? (cdr message)) (or (string? (cadr message)) (symbol? (cadr message))))
+           (room-status (cadr message))
+           '(error invalid-message)))
       ((add-bot-to-room)
        ;; an optional seat: the table seat the host tapped
        (let ((result (add-bot-to-room (cadr message)
@@ -1418,6 +1765,11 @@
            (else 'not-in-a-game))))
 
       ((rejoin) (rejoin-snapshot (cadr message)))
+
+      ;; Play online
+      ((find-match) (find-match (cadr message)))
+      ((cancel-search) (cancel-search (cadr message)))
+      ((play-bots-now) (play-bots-now (cadr message)))
 
       ((emote) (broadcast-emote (cadr message) (caddr message)))
 

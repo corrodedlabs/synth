@@ -88,6 +88,26 @@ If your fly app name differs from `twenty-eight-game`, set
 site environment variable (UI value wins over the toml at build time only if
 you remove it from the toml; prefer keeping one source).
 
+### Link previews
+
+- **Images:** `app/public/og.jpg` (any link) and `app/public/og-invite.jpg`
+  (an invite link). WhatsApp often shows only a square thumbnail cut from the
+  middle, so everything that matters sits in the central 630×630 of the
+  1200×630 image. Both are baked by `app/scripts/bake-og.mjs` from the client's
+  own card art and fonts. With the dev server up (`npm run dev -- --port 5179`),
+  run `node scripts/bake-og.mjs http://localhost:5179/ public` from `app/`.
+  Keep them well under 300 KB, or WhatsApp drops them.
+- **Invite text:** the edge function `app/netlify/edge-functions/invite-preview.ts`
+  runs on `/` only. With a `join` param it rewrites the page's og: and twitter:
+  tags to name the table and use `og-invite.jpg`. Every other request passes
+  through untouched, and on any error the page goes out as it was. The rewrite
+  itself is `app/netlify/lib/invite-preview.ts`, tested by vitest.
+- **Checking the bundle without deploying:** `npx netlify-cli@21.2.1 build --offline`
+  from the repo root builds the site and packages the edge function into
+  `app/.netlify/edge-functions-dist`.
+- **WhatsApp caches previews** per URL, so a link that was already shared keeps
+  its old preview. Test with a fresh room name.
+
 ## Server URL resolution (client)
 
 Most specific wins (`app/src/game/GameSession.ts`):

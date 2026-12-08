@@ -25,7 +25,7 @@
     <meta property="og:image" content="https://respawnfi.com/og.jpg" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="The number 28 in a brush circle beside the jack, nine, ace and ten, with the words Twenty-Eight, the card game, online." />
+    <meta property="og:image:alt" content="The number 28 in a brush circle above the jack, nine, ace and ten, with the words Twenty-Eight, the card game, online." />
     <meta name="twitter:card" content="summary_large_image" />
     <script type="application/ld+json">
       {
@@ -61,9 +61,16 @@
       html, body {
         height: 100%;
       }
+      /* The table shakes as a seal or a card lands, a few px each way: that must not
+         make the page wider for a frame (a phone would let it pan). The body clips what it holds. */
+      html {
+        overflow: hidden;
+      }
       body {
+        position: relative;
         margin: 0;
         overflow: hidden;
+        overflow: clip;
         background-color: #f7f1e7;
         background-image:
           radial-gradient(1200px 800px at 50% 30%, #fdfaf3 0%, #f7f1e7 60%, #efe5d8 100%),
@@ -117,57 +124,6 @@
       }
       .panel button:hover {
         background: rgba(59, 47, 42, 0.07);
-      }
-      /* asked right after "Create a table": what will this table play to? */
-      #room-browser {
-        margin-top: 30px;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        gap: 10px;
-        max-height: 280px;
-      }
-      #room-browser .browser-title {
-        font-size: 20px;
-        opacity: 0.7;
-        letter-spacing: 0.6px;
-      }
-      #room-list {
-        display: flex;
-        flex-direction: column;
-        gap: 8px;
-        overflow-y: auto;
-        max-height: 190px;
-        min-width: 360px;
-      }
-      .room-row {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 18px;
-        background: rgba(253, 250, 243, 0.92);
-        border: 1px solid rgba(59, 47, 42, 0.2);
-        border-radius: 4px;
-        padding: 8px 14px;
-        font-size: 20px;
-      }
-      .room-row .room-name {
-        letter-spacing: 0.4px;
-      }
-      .room-row .room-count {
-        opacity: 0.6;
-        font-size: 18px;
-      }
-      .room-row button,
-      #room-browser button {
-        font-size: 18px !important;
-        padding: 5px 18px !important;
-        letter-spacing: 0.6px !important;
-      }
-      #room-empty {
-        font-size: 19px;
-        opacity: 0.6;
-        font-style: italic;
       }
       .player-identity {
         --avatar-accent: #6f625b;
@@ -972,18 +928,23 @@
           <li>Follow the led suit if you can. If you can't, play anything — or reveal the trump to start trumping.</li>
           <li>Highest card of the led suit wins the trick; once trump is revealed, trumps beat everything.</li>
           <li>Make at least your bid in points and your team wins the hand — fall short and you're <i>set</i>.</li>
-          <li>Each hand moves the bidders' match score: bids under 20 are worth +1 (−2 if set), 20 and up +2 (−4). First team to +6 wins the match; the deal passes around the table.</li>
+          <li>Each hand moves the bidders' match score: bids under 20 are worth +1 (−1 if set), 20 and up +2 (−2). First team to +6 wins the match; the deal passes around the table.</li>
         </ul>
         <a id="help-full-rules" href="/rules/" target="_blank" rel="noopener">Full rules, with examples</a>
         <button id="help-close" type="button">Close</button>
       </div>
 
 
-      <div id="bid-panel" class="panel hidden">
-        <div id="bid-label"></div>
-        <div id="bid-chips">
+      <div id="bid-panel" class="panel hidden" role="group" aria-labelledby="bid-label">
+        <div id="bid-head">
+          <div id="bid-context">
+            <div id="bid-label"></div>
+            <div id="bid-stakes"></div>
+          </div>
+          <button id="bid-pass" type="button" class="bid-pass">Pass</button>
+        </div>
+        <div id="bid-chips" role="toolbar" aria-label="Bids, safe to bold">
           <button id="bid-raise" type="button" class="bid-chip">16</button>
-          <button id="bid-pass" type="button" class="bid-chip bid-pass">Pass</button>
         </div>
       </div>
 
@@ -1035,6 +996,25 @@
         </div>
       </div>
 
+      <div id="search-panel" class="hidden" role="dialog" aria-labelledby="search-title">
+        <div id="search-head">
+          <div id="search-title">Finding players</div>
+          <div id="search-found" aria-live="polite"></div>
+        </div>
+        <div id="search-table">
+          <ul id="search-seats"></ul>
+          <div id="search-clock">
+            <span id="search-seconds"></span>
+            <span id="search-note"></span>
+          </div>
+        </div>
+        <div id="search-controls">
+          <div id="search-kind">Quick match · first to 2</div>
+          <button id="search-bots-now" type="button">Start now</button>
+          <button id="search-cancel" type="button">Cancel</button>
+        </div>
+      </div>
+
       <div id="start-screen">
         <div id="home-table-side">
           <h1>28 <span id="home-tagline">Card game, free online</span></h1>
@@ -1051,16 +1031,24 @@
         </div>
         <div id="home-actions">
           <button id="join-link" type="button" class="hidden"></button>
-          <div id="mode-cards" role="group" aria-label="Match length">
-            <button type="button" class="mode-card" data-target="2" aria-pressed="false">Quick<span>first to 2</span></button>
-            <button type="button" class="mode-card" data-target="6" aria-pressed="false">Classic<span>first to 6</span></button>
+          <p id="join-note" class="hidden" role="status"></p>
+          <div id="home-choices">
+            <button id="play-online" type="button">Play online</button>
+            <button id="friends-button" type="button">Play with friends</button>
           </div>
-          <button id="create-button" type="button">Play with friends</button>
-          <button id="play-bots" type="button">Play with bots</button>
+          <div id="friends-setup" class="hidden" role="group" aria-labelledby="friends-title">
+            <div id="friends-title">Play with friends</div>
+            <div id="mode-cards" role="group" aria-label="Match length">
+              <button type="button" class="mode-card" data-target="2" aria-pressed="false">Quick<span>first to 2</span></button>
+              <button type="button" class="mode-card" data-target="6" aria-pressed="false">Classic<span>first to 6</span></button>
+            </div>
+            <button id="create-button" type="button">Open a table</button>
+            <button id="friends-back" type="button">Back</button>
+          </div>
           <div id="start-actions">
-            <button id="browse-button" type="button">Join a table</button>
             <button id="standings-button" type="button">Standings</button>
           </div>
+          <p id="start-status" role="status"></p>
           <a id="get-app" href="https://play.google.com/store/apps/details?id=com.respawnfi.twentyeight&amp;referrer=utm_source%3Drespawnfi%26utm_medium%3Dstart_screen" target="_blank" rel="noopener">
             <svg viewBox="0 0 16 18" aria-hidden="true"><path d="M2 1.6v14.8c0 .8.9 1.3 1.6.9l12-7.4c.6-.4.6-1.3 0-1.7l-12-7.4C2.9.3 2 .8 2 1.6Z" /></svg>
             Get the app on Google Play
@@ -1069,11 +1057,6 @@
             <a href="/rules/">How to play 28</a>
             <a href="/strategy/">Bidding tips</a>
           </nav>
-          <div id="room-browser" class="hidden">
-            <div class="browser-title">Open tables</div>
-            <div id="room-list"></div>
-            <button id="refresh-rooms" type="button">Refresh</button>
-          </div>
           <section id="home-about" aria-labelledby="home-about-title">
             <h2 id="home-about-title">Play the 28 card game online, free</h2>
             <p>

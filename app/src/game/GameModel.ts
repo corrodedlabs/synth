@@ -19,6 +19,7 @@ export interface PlayedCardModel {
 export type GamePhase =
   | "idle"
   | "connecting"
+  | "searching" // Play online: waiting on the server to form a group
   | "lobby"
   | "bidding"
   | "choosing-trump"
@@ -38,8 +39,19 @@ export type PendingRequest =
       readonly mustTrump?: boolean;
     };
 
+// Play online's forming group, as the server last described it.
+export interface SearchState {
+  readonly found: number; // humans in the group, including us
+  readonly names: readonly string[]; // as the server sent them
+  readonly members: readonly string[]; // their member ids, same order; empty from older servers
+  readonly secondsLeft: number | null; // null until the first status arrives
+}
+
 export interface GameModel {
   readonly phase: GamePhase;
+  readonly search: SearchState | null;
+  // An online match: the server seated us, so there is no lobby to show.
+  readonly online: boolean;
   // Lobby state. Members are in *server* order (newest joiner first, host last).
   readonly roomName: string | null;
   readonly members: readonly string[];
@@ -62,6 +74,7 @@ export interface GameModel {
   readonly theirTricks: number;
   readonly currentBid: number;
   readonly bidsPlaced: number; // bids and passes seen this auction
+  readonly highBidder: PlayerIndex | null; // who holds currentBid, once anyone has bid
   readonly bidWinner: PlayerIndex | null;
   readonly finalBid: number | null;
   readonly trumpSuit: Suit | null; // known if we chose it or after exposure
@@ -87,6 +100,7 @@ export type GameAction =
       readonly members: readonly string[];
       readonly isHost: boolean;
       readonly target?: number; // what this table plays to, when known
+      readonly online?: boolean; // seated by Play online, not at a table we chose
     }
   | {
       readonly _tag: "MembersChanged";
@@ -95,6 +109,15 @@ export type GameAction =
       readonly seats?: readonly (string | null)[];
     }
   | { readonly _tag: "RoomLeft" }
+  | { readonly _tag: "SearchStarted" }
+  | {
+      readonly _tag: "SearchUpdated";
+      readonly found: number;
+      readonly names: readonly string[];
+      readonly members: readonly string[];
+      readonly secondsLeft: number;
+    }
+  | { readonly _tag: "SearchEnded" }
   | {
       readonly _tag: "SeatNamesSet";
       readonly members: readonly string[];
@@ -143,6 +166,8 @@ export type GameAction =
 
 export const initialGameModel: GameModel = {
   phase: "idle",
+  search: null,
+  online: false,
   roomName: null,
   members: [],
   isHost: false,
@@ -157,6 +182,7 @@ export const initialGameModel: GameModel = {
   theirTricks: 0,
   currentBid: 16,
   bidsPlaced: 0,
+  highBidder: null,
   bidWinner: null,
   finalBid: null,
   trumpSuit: null,
@@ -193,6 +219,8 @@ export function gameReducer(state: GameModel, action: GameAction): GameModel {
         playedCards: [],
         matchTarget: action.target ?? state.matchTarget,
         handResults: [],
+        search: null,
+        online: action.online ?? false,
       };
 
     case "MembersChanged":
@@ -207,6 +235,25 @@ export function gameReducer(state: GameModel, action: GameAction): GameModel {
       // back to the start screen — also wipes any in-progress game state
       // (hand, trick, scores) so an aborted game leaves nothing behind
       return initialGameModel;
+
+    case "SearchStarted":
+      return { ...initialGameModel, phase: "searching", search: { found: 1, names: [], members: [], secondsLeft: null } };
+
+    case "SearchUpdated":
+      // a status that arrives after we stopped searching changes nothing
+      if (state.phase !== "searching") return state;
+      return {
+        ...state,
+        search: {
+          found: action.found,
+          names: action.names,
+          members: action.members,
+          secondsLeft: action.secondsLeft,
+        },
+      };
+
+    case "SearchEnded":
+      return state.phase === "searching" ? initialGameModel : state;
 
     case "SeatNamesSet":
       return { ...state, seatMembers: action.members, seatNames: action.names };
@@ -250,6 +297,7 @@ export function gameReducer(state: GameModel, action: GameAction): GameModel {
         ...state,
         currentBid: action.bid === "pass" ? state.currentBid : action.bid,
         bidsPlaced: state.bidsPlaced + 1,
+        highBidder: action.bid === "pass" ? state.highBidder : action.playerIndex,
       };
 
     case "BidWon":
@@ -338,6 +386,7 @@ export function gameReducer(state: GameModel, action: GameAction): GameModel {
         theirTricks: 0,
         currentBid: 16,
         bidsPlaced: 0,
+        highBidder: null,
         bidWinner: null,
         finalBid: null,
         trumpSuit: null,

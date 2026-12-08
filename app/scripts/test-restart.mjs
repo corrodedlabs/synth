@@ -15,7 +15,8 @@ const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const browser = await chromium.launch({
   channel: "chrome",
   headless: !process.env.HEADED,
-  args: ["--enable-unsafe-swiftshader", "--use-angle=swiftshader"],
+  // software GL for Linux CI; Chrome on macOS refuses it and has a real GPU
+  args: process.platform === "darwin" ? [] : ["--enable-unsafe-swiftshader", "--use-angle=swiftshader"],
 });
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
 const errors = [];
@@ -62,8 +63,9 @@ const playUntil = async (target) => {
 
 console.log(`navigating to ${URL}`);
 await page.goto(URL);
-await page.waitForSelector("#create-button", { state: "visible", timeout: 15000 });
+await page.waitForSelector("#play-online", { state: "visible", timeout: 15000 });
 await page.fill("#player-name", "Restarter");
+await page.click("#friends-button");
 await page.click('.mode-card[data-target="6"]');
 await page.click("#create-button");
 await page.waitForSelector("#lobby-panel:not(.hidden)", { timeout: 15000 });

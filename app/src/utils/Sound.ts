@@ -79,6 +79,18 @@ export class SoundService {
     }
   }
 
+  // the dealer's overhand shuffle and cut: soft packet slaps over `seconds`
+  shuffle(seconds: number) {
+    this.count("shuffle");
+    const ctx = this.ready();
+    if (!ctx) return;
+    const slaps = 12;
+    for (let i = 0; i < slaps; i++) {
+      const delay = 0.12 + (i / slaps) * Math.max(0.4, seconds - 0.3);
+      this.swish(ctx, { delay, duration: 0.04, from: 2200, to: 1200, peak: 0.035 });
+    }
+  }
+
   // a card placed on the table: a short swish with a soft thump under it
   cardPlay() {
     this.count("cardPlay");

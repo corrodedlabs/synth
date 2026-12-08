@@ -298,6 +298,81 @@ describe("decodeServerEvent", () => {
   });
 });
 
+describe("Play online", () => {
+  it("decodes the search status, exactly as the plan writes it", () => {
+    expect(
+      decodeServerEvent(
+        '(search-status ((found . 2) (names . ("Asha" "Birju")) (seconds-left . 12)))'
+      )
+    ).toEqual({ _tag: "SearchStatus", found: 2, names: ["Asha", "Birju"], members: [], secondsLeft: 12 });
+  });
+
+  it("decodes a lone searcher and an empty name list", () => {
+    expect(
+      decodeServerEvent('(search-status ((found . 1) (names "Asha") (seconds-left . 5)))')
+    ).toEqual({ _tag: "SearchStatus", found: 1, names: ["Asha"], members: [], secondsLeft: 5 });
+    expect(decodeServerEvent("(search-status ((found . 1) (names) (seconds-left . 0)))")).toEqual({
+      _tag: "SearchStatus",
+      found: 1,
+      names: [],
+      members: [],
+      secondsLeft: 0,
+    });
+  });
+
+  it("never counts below zero, and skips names it can't read", () => {
+    expect(
+      decodeServerEvent('(search-status ((found . 2) (names . ("Asha" 7 Birju)) (seconds-left . -1)))')
+    ).toEqual({ _tag: "SearchStatus", found: 2, names: ["Asha", "Birju"], members: [], secondsLeft: 0 });
+  });
+
+  it("decodes the member ids that come with the names", () => {
+    expect(
+      decodeServerEvent(
+        '(search-status ((found . 2) (names . ("Asha" "Birju")) (members . ("asha-aaaaaa@game.local" "birju-bbbbbb@game.local")) (seconds-left . 12)))'
+      )
+    ).toEqual({
+      _tag: "SearchStatus",
+      found: 2,
+      names: ["Asha", "Birju"],
+      members: ["asha-aaaaaa@game.local", "birju-bbbbbb@game.local"],
+      secondsLeft: 12,
+    });
+  });
+
+  it("ignores a search status without its numbers", () => {
+    expect(decodeServerEvent('(search-status ((names "Asha")))')).toEqual({
+      _tag: "Ignored",
+      raw: '(search-status ((names "Asha")))',
+    });
+    expect(decodeServerEvent("(search-status)")).toEqual({ _tag: "Ignored", raw: "(search-status)" });
+  });
+
+  it("decodes the end of a search, bare or in a list", () => {
+    expect(decodeServerEvent("search-cancelled")).toEqual({ _tag: "SearchCancelled" });
+    expect(decodeServerEvent("(search-cancelled)")).toEqual({ _tag: "SearchCancelled" });
+  });
+
+  it("lets the server's acknowledgements pass as nothing to act on", () => {
+    // find-match answers searching, play-bots-now answers match-starting or
+    // not-searching: the status push and the match start carry the news
+    for (const ack of ["searching", "match-starting", "not-searching"]) {
+      expect(decodeServerEvent(ack)).toEqual({ _tag: "Ignored", raw: ack });
+    }
+  });
+
+  it("decodes the search errors as server errors", () => {
+    expect(decodeServerEvent("(error already-in-match)")).toEqual({
+      _tag: "ServerError",
+      message: "already-in-match",
+    });
+    expect(decodeServerEvent("(error already-searching)")).toEqual({
+      _tag: "ServerError",
+      message: "already-searching",
+    });
+  });
+});
+
 describe("encodeCommand", () => {
   it("encodes lobby commands", () => {
     expect(encodeCommand({ _tag: "JoinRoom", roomName: "a's table", email: "b@x" })).toBe(
@@ -349,6 +424,12 @@ describe("encodeCommand", () => {
     );
     expect(encodeCommand({ _tag: "ReplaceWithBot", email: "a@b" })).toBe('(replace-with-bot "a@b")');
     expect(encodeCommand({ _tag: "CloseGame", email: "a@b" })).toBe('(close-game "a@b")');
+  });
+
+  it("encodes the Play online commands", () => {
+    expect(encodeCommand({ _tag: "FindMatch", email: "a@b" })).toBe('(find-match "a@b")');
+    expect(encodeCommand({ _tag: "CancelSearch", email: "a@b" })).toBe('(cancel-search "a@b")');
+    expect(encodeCommand({ _tag: "PlayBotsNow", email: "a@b" })).toBe('(play-bots-now "a@b")');
   });
 
   it("uses sym helper consistently", () => {

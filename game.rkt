@@ -2,7 +2,15 @@
 
 (provide initial-deck
          fresh-deck
+         valid-deck?
+         riffle-shuffle
+         cut-deck
+         overhand-shuffle
+         casual-shuffle
+         gather-tricks
+         +casual-shuffles+
          distribute-cards
+         deal-packets
          check-for-redeal
          start-bidding
          valid-card?
@@ -68,15 +76,87 @@
               card-names
               (card-names->ranks card-names))))
 
-;; a newly shuffled deck — call once per game
+;; a newly shuffled deck: a match's first hand, like a new pack
 (define (fresh-deck) (shuffle initial-deck))
+
+;; a permutation of the 32 cards, nothing lost and nothing doubled
+(define (valid-deck? deck)
+  (and (list? deck)
+       (= (length deck) (length initial-deck))
+       (andmap card? deck)
+       (equal? (list->set deck) (list->set initial-deck))))
+
+;; Shuffling like a person
+;;
+;; At a real table the cards are gathered trick by trick, so cards of one
+;; suit sit together, and a dealer's quick hand shuffle and a cut don't
+;; break every run up. From the second hand of a match on, the deck is the
+;; last hand's tricks gathered up, overhand-shuffled +casual-shuffles+ times
+;; and cut, so hands come out a little lumpier than a random deal.
+;;
+;; Overhand, not riffle: dealt four at a time, two riffles already leave
+;; hands as even as a random deck, while overhand shuffles move small
+;; packets whole. Measured on gathered decks (average longest suit in an
+;; eight-card hand): random 3.32, no shuffle 4.54, one overhand 3.81, two
+;; 3.63, three 3.53. Raise it for more mixing.
+(define +casual-shuffles+ 2)
+
+;; one overhand shuffle: small packets of 2–6 cards slide off the top onto
+;; a new pile, so each packet keeps its order and the packets reverse
+(define (overhand-shuffle deck)
+  (let loop ((deck deck) (pile '()))
+    (if (null? deck)
+        pile
+        (let ((k (min (length deck) (+ 2 (random 5)))))
+          (loop (drop deck k) (append (take deck k) pile))))))
+
+;; one riffle, Gilbert–Shannon–Reeds: split the deck about in half
+;; (binomially), then drop cards from either half with odds proportional
+;; to the cards left in it. Kept for comparison and for tuning.
+(define (riffle-shuffle deck)
+  (let* ((n (length deck))
+         (split (for/sum ((_ (in-range n))) (random 2))))
+    (let-values (((left right) (split-at deck split)))
+      (let loop ((left left) (right right) (acc '()))
+        (let ((l (length left)) (r (length right)))
+          (cond
+            ((zero? l) (append (reverse acc) right))
+            ((zero? r) (append (reverse acc) left))
+            ((< (random (+ l r)) l)
+             (loop (cdr left) right (cons (car left) acc)))
+            (else
+             (loop left (cdr right) (cons (car right) acc)))))))))
+
+;; a cut somewhere in the middle half of the deck
+(define (cut-deck deck)
+  (let* ((n (length deck))
+         (at (+ (quotient n 4) (random (add1 (quotient n 2))))))
+    (let-values (((top bottom) (split-at deck at)))
+      (append bottom top))))
+
+;; the dealer's shuffle and the cut, done for them
+(define (casual-shuffle deck #:shuffles (shuffles +casual-shuffles+))
+  (cut-deck (for/fold ((deck deck)) ((_ (in-range shuffles)))
+              (overhand-shuffle deck))))
+
+;; the deck as the table gathers it after a hand: each team stacks its won
+;; tricks in the order it won them, cards in the order they were played,
+;; and one pile goes on the other. tricks: list of (winner-seat . cards).
+(define (gather-tricks tricks)
+  (let* ((pile (λ (team?)
+                 (append* (map cdr (filter (λ (t) (team? (car t))) tricks)))))
+         (evens (pile even?))
+         (odds (pile odd?)))
+    (if (zero? (random 2))
+        (append evens odds)
+        (append odds evens))))
 
 
 ;; Deal and Bidding
 
 ;; Deal and play are counter-clockwise;
 ;; the cards are shuffled by the dealer and cut by the player to dealer's left.
-;; Four cards are then dealt to each player, one at a time.
+;; Four cards are then dealt to each player, as one packet of four.
 
 ;; distribute num-cards from deck to each of +num-players+ players, one at a
 ;; time round-robin; returns (values hands remaining-deck) where hands is a
@@ -99,6 +179,16 @@
 
 
 ;; Based on their first four cards, players bid for the right to choose trumps.
+;; deal num-cards to each of +num-players+ players as one packet each,
+;; straight off the top of the deck: player one gets the first num-cards,
+;; and so on. Returns (values hands remaining-deck).
+(define (deal-packets deck num-cards)
+  (let loop ((deck deck) (n +num-players+) (hands '()))
+    (if (zero? n)
+        (values (reverse hands) deck)
+        (let-values (((packet rest) (split-at deck num-cards)))
+          (loop rest (sub1 n) (cons packet hands))))))
+
 ;; The player to dealer's right speaks first, and must bid at least 16. The
 ;; only exception: if that player has no point cards at all (only K, Q, 8, 7)
 ;; they may demand a redeal instead.
@@ -316,7 +406,7 @@
       (list (>= bidder-team bid-value) bidder-team defender-team))))
 
 ;; A match is many hands: each hand moves only the bidding team's game
-;; points — +1 made / -2 set for bids under 20, +2 / -4 from 20 up. The
+;; points — +1 made / -1 set for bids under 20, +2 / -2 from 20 up. The
 ;; defenders never score. First team to +match-target+ wins the match.
 
 (define +match-target+ 6)
@@ -324,8 +414,8 @@
 (define hand-game-points
   (λ (bid-value made?)
     (if (< bid-value 20)
-        (if made? 1 -2)
-        (if made? 2 -4))))
+        (if made? 1 -1)
+        (if made? 2 -2))))
 
 ;; 'evens, 'odds, or #f while the match is still going. Only one team's
 ;; score moves per hand, so both reaching the target at once is impossible.
@@ -364,6 +454,57 @@
     (check-equal? (sort-deck deck-a) (sort-deck initial-deck))
     ;; two shuffles agreeing is a 1-in-32! event
     (check-not-equal? deck-a deck-b))
+
+  ;; --- shuffling like a person ---
+  (test-case "riffles, cuts and gathering never lose or double a card"
+    (for ((_ (in-range 200)))
+      (check-true (valid-deck? (riffle-shuffle initial-deck)))
+      (check-true (valid-deck? (cut-deck initial-deck)))
+      (check-true (valid-deck? (overhand-shuffle initial-deck)))
+      (check-true (valid-deck? (casual-shuffle (fresh-deck))))))
+
+  (test-case "valid-deck? refuses short, doubled and foreign decks"
+    (check-false (valid-deck? (cdr initial-deck)))
+    (check-false (valid-deck? (append (list (car initial-deck) (car initial-deck))
+                                      (cddr initial-deck))))
+    (check-false (valid-deck? 'deck)))
+
+  (test-case "after a casual shuffle, gathered tricks still make lumpier hands"
+    ;; a gathered deck where every trick followed suit: runs of four of a suit
+    (define (gathered)
+      (let* ((by-suit (group-by card-suit (shuffle initial-deck)))
+             (tricks (append* (map (λ (g) (list (take g 4) (drop g 4))) by-suit))))
+        (append* (shuffle tricks))))
+    (define (longest hand) (apply max (map length (group-by card-suit hand))))
+    (define (avg-longest make-deck)
+      (/ (for/sum ((_ (in-range 1500)))
+           (let*-values (((first rest) (deal-packets (make-deck) 4))
+                         ((second _) (deal-packets rest 4)))
+             (for/sum ((a first) (b second)) (longest (append a b)))))
+         6000.0))
+    ;; about 3.32 for a random deck and 3.63 after two overhand shuffles
+    (check-true (< (avg-longest fresh-deck) 3.45))
+    (check-true (> (avg-longest (λ () (casual-shuffle (gathered)))) 3.5)))
+
+  (test-case "gather-tricks stacks each team's tricks whole, in order"
+    (define tricks
+      (for/list ((i (in-range 8)))
+        (cons (modulo i 4) (take (drop initial-deck (* i 4)) 4))))
+    (define deck (gather-tricks tricks))
+    (check-true (valid-deck? deck))
+    (define evens (append* (map cdr (filter (λ (t) (even? (car t))) tricks))))
+    (define odds (append* (map cdr (filter (λ (t) (odd? (car t))) tricks))))
+    (check-true (or (equal? deck (append evens odds))
+                    (equal? deck (append odds evens)))))
+
+  (test-case "deal-packets gives each player four cards off the top in turn"
+    (define-values (hands rest) (deal-packets initial-deck 4))
+    (check-equal? hands (for/list ((i (in-range 4)))
+                          (take (drop initial-deck (* i 4)) 4)))
+    (check-equal? rest (drop initial-deck 16))
+    (define-values (hands2 rest2) (deal-packets rest 4))
+    (check-equal? (apply append hands2) (drop initial-deck 16))
+    (check-equal? rest2 '()))
 
   ;; --- dealing ---
 
@@ -682,15 +823,15 @@
 
   ;; --- match scoring ---
 
-  (test-case "game points double at the bid-20 boundary"
+  (test-case "game points double at the bid-20 boundary, and a set costs what a make wins"
     (check-equal? (hand-game-points 16 #t) 1)
-    (check-equal? (hand-game-points 16 #f) -2)
+    (check-equal? (hand-game-points 16 #f) -1)
     (check-equal? (hand-game-points 19 #t) 1)
-    (check-equal? (hand-game-points 19 #f) -2)
+    (check-equal? (hand-game-points 19 #f) -1)
     (check-equal? (hand-game-points 20 #t) 2)
-    (check-equal? (hand-game-points 20 #f) -4)
+    (check-equal? (hand-game-points 20 #f) -2)
     (check-equal? (hand-game-points 28 #t) 2)
-    (check-equal? (hand-game-points 28 #f) -4))
+    (check-equal? (hand-game-points 28 #f) -2))
 
   (test-case "the match ends when a team reaches the target"
     (check-equal? (match-winner 0 0) #f)

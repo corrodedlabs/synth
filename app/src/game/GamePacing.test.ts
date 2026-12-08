@@ -13,6 +13,17 @@ describe("gamePacing", () => {
     expect(pacing.trickReadMs).toBeGreaterThan(1_000);
   });
 
+  it("keeps the shuffle and first deal short", () => {
+    for (const speed of ["relaxed", "standard", "quick"] as const) {
+      const pacing = gamePacing(speed);
+      const total = pacing.shuffleMs + pacing.dealRoundMs;
+      expect(total).toBeGreaterThanOrEqual(1_400);
+      expect(total).toBeLessThanOrEqual(6_000);
+    }
+    const standard = gamePacing("standard");
+    expect(standard.shuffleMs + standard.dealRoundMs).toBeLessThanOrEqual(4_800);
+  });
+
   it("speeds up quick mode without removing the winner moment", () => {
     const standard = gamePacing("standard");
     const quick = gamePacing("quick");
@@ -31,6 +42,8 @@ describe("gamePacing", () => {
     expect(pacing.cardTravelMs).toBe(0);
     expect(pacing.cardCollectMs).toBe(0);
     expect(pacing.dealCompleteMs).toBe(0);
+    expect(pacing.shuffleMs).toBe(0);
+    expect(pacing.dealRoundMs).toBe(0);
     expect(pacing.bidPauseMs).toBe(3_000);
     expect(pacing.winnerRevealMs).toBeGreaterThanOrEqual(900);
   });

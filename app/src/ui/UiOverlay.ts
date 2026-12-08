@@ -1,10 +1,12 @@
 import { GameModel, PlayerIndex, Suit } from "../game/GameModel";
+import type { SearchState } from "../game/GameModel";
 import type { ArrangementMode, ArrangementPreset } from "../game/CardArrangement";
 import type { GamePacingProfile } from "../game/GamePacing";
-import { RoomInfo } from "../net/protocol";
-import { lobbySeats, scoreText, signedText } from "./HudModel";
+import type { TableStatus } from "../game/GameSession";
+import type { TableState } from "../net/protocol";
+import { lobbySeats, scoreText, searchSeats, seatsNote, secondsShown, signedText, unavailableNote } from "./HudModel";
 import type { HandResultCopy } from "./HudModel";
-import { playerProfile } from "./PlayerProfile";
+import { memberDisplayName, playerProfile } from "./PlayerProfile";
 import type { PlayerProfile } from "./PlayerProfile";
 import { suitGlyph } from "./ScoreHud";
 
@@ -12,16 +14,15 @@ export { memberDisplayName } from "./PlayerProfile";
 
 export interface UiCallbacks {
   readonly onCreate: (playerName: string, target: number) => void;
-  // the big button: a table of the chosen length, three bots, and straight in
-  readonly onPlayBots: (playerName: string, target: number) => void;
-  readonly onBrowse: (playerName: string) => void;
-  readonly onJoin: (roomName: string) => void;
+  // the big button: the server finds people searching now, bots fill the rest
+  readonly onPlayOnline: (playerName: string) => void;
+  readonly onCancelSearch: () => void;
+  readonly onPlayBotsNow: () => void;
   readonly onJoinLink: (playerName: string, roomName: string) => void;
   readonly onEmote: (emote: string) => void;
   // Where the top of the player's fan is on screen, or null with no cards in hand.
   readonly fanTop: () => number | null;
   readonly onStandings: (playerName: string) => void;
-  readonly onRefreshRooms: () => void;
   readonly onAddBot: (seat?: number) => void;
   readonly onStartGame: () => void;
   readonly onLeave: () => void;
@@ -50,6 +51,9 @@ export const SEAT_NAMES = ["You", "Right", "Partner", "Left"] as const;
 
 const MODE_KEY = "game28-match-length";
 const MAX_BID = 28;
+// Bids from here on win and lose twice the game points.
+const BOLD_BID = 20;
+const stakesWords = (bid: number) => (bid >= BOLD_BID ? "made plus 2, failed minus 2" : "made plus 1, failed minus 1");
 // px between a seat's name and a prompt, and how far a call starts above its ring's middle.
 const PROMPT_CLEARANCE = 4;
 const SEAT_CALL_RISE = 21;
@@ -95,10 +99,12 @@ export function createPlayerIdentity(
   name.textContent = profile.displayName;
   copy.append(name);
 
-  if (profile.isBot) {
+  // Only the private-table lobby says which seats are bots, so the host can
+  // add or remove them; at the table every player goes by name alone.
+  if (profile.isBot && context === "lobby") {
     const botTag = document.createElement("span");
     botTag.className = "bot-tag";
-    botTag.textContent = context === "table" ? "bot" : "BOT";
+    botTag.textContent = "BOT";
     copy.append(botTag);
   }
 
@@ -116,8 +122,16 @@ export function createPlayerIdentity(
 export class UiOverlay {
   private startScreen = element("start-screen");
   private playerNameInput = element("player-name") as HTMLInputElement;
-  private roomBrowser = element("room-browser");
-  private roomList = element("room-list");
+  private homeChoices = element("home-choices");
+  private friendsSetup = element("friends-setup");
+  private searchPanel = element("search-panel");
+  private searchTitle = element("search-title");
+  private searchFoundLine = element("search-found");
+  private searchSeatList = element("search-seats");
+  private searchSeconds = element("search-seconds");
+  private searchNote = element("search-note");
+  private searchBotsNow = element("search-bots-now") as HTMLButtonElement;
+  private searchCancel = element("search-cancel") as HTMLButtonElement;
   private lobbyPanel = element("lobby-panel");
   private lobbyTitle = element("lobby-title");
   private lobbySubtitle = element("lobby-subtitle");
@@ -127,6 +141,8 @@ export class UiOverlay {
   private leaveTableButton = element("leave-table") as HTMLButtonElement;
   private lobbyHint = element("lobby-hint");
   private statusLine = element("status-line");
+  // The start screen scrolls, so its message goes under its buttons rather than in the bar at the foot.
+  private startStatus = element("start-status");
   private trickOutcome = element("trick-outcome");
   private tableMoment = element("table-moment");
   private tableMomentSymbol = element("table-moment-symbol");
@@ -137,6 +153,13 @@ export class UiOverlay {
   private bidLabel = element("bid-label");
   private bidRaise = element("bid-raise") as HTMLButtonElement;
   private bidPass = element("bid-pass") as HTMLButtonElement;
+  private bidStakes = element("bid-stakes");
+  // A touch picked a bid that a second touch on it confirms: the stakes line says so.
+  private bidConfirmHint = false;
+  // The bid picked, what the last press came from, and whether this prompt has been answered.
+  private chosenBid = 16;
+  private bidPointer = "";
+  private bidAnswered = false;
   private trumpPanel = element("trump-panel");
   private exposeButton = element("expose-button") as HTMLButtonElement;
   private resultPanel = element("result-panel");
@@ -150,6 +173,7 @@ export class UiOverlay {
   private leaveMatchButton = element("leave-match") as HTMLButtonElement;
   private speedButton = element("speed-button") as HTMLButtonElement;
   private joinLinkButton = element("join-link") as HTMLButtonElement;
+  private joinNote = element("join-note");
   private shareInviteButton = element("share-invite") as HTMLButtonElement;
   private shareWhatsAppButton = element("share-whatsapp") as HTMLButtonElement;
   private emoteButton = element("emote-button") as HTMLButtonElement;
@@ -167,7 +191,6 @@ export class UiOverlay {
   private menuButton = element("menu-button") as HTMLButtonElement;
   private menuPanel = element("menu-panel");
   private motionButton = element("motion-button") as HTMLButtonElement;
-  private playBotsButton = element("play-bots") as HTMLButtonElement;
   private homeAvatar = element("home-avatar");
   private homeFan = element("home-fan");
   private resultSeal = element("result-seal");
@@ -176,8 +199,10 @@ export class UiOverlay {
   private bidChips = element("bid-chips");
   private lobbyControls = element("lobby-controls");
   private scoreDisplay = element("score-display");
-  private bringRoomsIntoView = false;
   private selectedTarget = storedMode();
+  // The search's countdown: what the server last said, and when it said it.
+  private searchClock: { secondsLeft: number; at: number } | null = null;
+  private searchTimer: number | null = null;
   private seatedMembers: ReadonlySet<string> = new Set();
   private statusTimer: number | null = null;
   private tableMomentTimer: number | null = null;
@@ -201,13 +226,24 @@ export class UiOverlay {
       })
     );
 
-    // Play with friends opens a table to invite them to, of the length picked on the cards above it.
+    // Play online: the search screen comes up at once, and the server fills it in.
+    element("play-online").addEventListener("click", () => {
+      this.hide(this.startScreen);
+      callbacks.onPlayOnline(this.playerNameInput.value);
+    });
+    this.searchBotsNow.addEventListener("click", () => {
+      // one press is enough: the match starting is the answer
+      this.searchBotsNow.disabled = true;
+      this.searchBotsNow.textContent = "Starting…";
+      callbacks.onPlayBotsNow();
+    });
+    this.searchCancel.addEventListener("click", () => callbacks.onCancelSearch());
+    // Play with friends first asks how long the match runs, then opens a table to invite them to.
+    element("friends-button").addEventListener("click", () => this.showFriendsSetup(true));
+    element("friends-back").addEventListener("click", () => this.showFriendsSetup(false));
     element("create-button").addEventListener("click", () => {
       this.hide(this.startScreen);
       callbacks.onCreate(this.playerNameInput.value, this.selectedTarget);
-    });
-    this.playBotsButton.addEventListener("click", () => {
-      callbacks.onPlayBots(this.playerNameInput.value, this.selectedTarget);
     });
     for (const card of document.querySelectorAll<HTMLButtonElement>(".mode-card")) {
       card.addEventListener("click", () => {
@@ -216,22 +252,39 @@ export class UiOverlay {
     }
     this.selectMode(this.selectedTarget);
     this.playerNameInput.addEventListener("input", () => this.refreshHomeAvatar());
-    element("browse-button").addEventListener("click", () => {
-      this.show(this.roomBrowser);
-      this.roomList.innerHTML = `<div id="room-empty">looking for tables…</div>`;
-      this.bringRoomsIntoView = true;
-      callbacks.onBrowse(this.playerNameInput.value);
-    });
-    element("refresh-rooms").addEventListener("click", () => callbacks.onRefreshRooms());
     this.addBotButton.addEventListener("click", () => this.seatBot(this.addBotButton));
     this.startGameButton.addEventListener("click", () => callbacks.onStartGame());
     this.leaveTableButton.addEventListener("click", () => callbacks.onLeave());
 
-    this.bidPass.addEventListener("click", () => callbacks.onPass());
+    this.bidPass.addEventListener("click", () => this.answerBid("pass"));
+    // A mouse click or a key bids at once. A touch picks the bid first, and a second touch on it bids it:
+    // a slip of the thumb can't bid 28. The lowest bid starts picked, so it is one touch.
+    this.bidChips.addEventListener("pointerdown", (event) => (this.bidPointer = event.pointerType));
     this.bidChips.addEventListener("click", (event) => {
       const chip = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-bid]");
       const bid = Number(chip?.dataset.bid);
-      if (chip && !Number.isNaN(bid)) callbacks.onBid(bid);
+      if (!chip || Number.isNaN(bid)) return;
+      const touched = event.detail > 0 && this.bidPointer !== "mouse";
+      this.bidPointer = "";
+      if (touched && bid !== this.chosenBid) this.chooseBid(bid, true);
+      else this.answerBid(bid);
+    });
+    this.bidChips.addEventListener("pointerover", (event) => {
+      if (event.pointerType !== "mouse") return;
+      const chip = (event.target as HTMLElement).closest<HTMLElement>("[data-bid]");
+      if (chip) this.showChosenBid(Number(chip.dataset.bid));
+    });
+    this.bidChips.addEventListener("pointerleave", () => this.showChosenBid(this.chosenBid));
+    // The arrow keys walk the scale; Enter or Space bids.
+    this.bidChips.addEventListener("keydown", (event) => {
+      const chips = [...this.bidChips.querySelectorAll<HTMLButtonElement>("[data-bid]")];
+      const at = chips.indexOf(document.activeElement as HTMLButtonElement);
+      const step = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[event.key];
+      const to = event.key === "Home" ? 0 : event.key === "End" ? chips.length - 1 : step === undefined ? -1 : at + step;
+      if (to < 0 || to >= chips.length || at < 0 && step !== undefined) return;
+      event.preventDefault();
+      chips[to].focus();
+      this.chooseBid(Number(chips[to].dataset.bid));
     });
 
     const suitCards = this.trumpPanel.querySelectorAll<HTMLButtonElement>("[data-suit]");
@@ -437,10 +490,113 @@ export class UiOverlay {
     );
   }
 
-  // While the bots are being seated the button says so, and can't be pressed twice.
-  setPlayBotsBusy(busy: boolean) {
-    this.playBotsButton.disabled = busy;
-    this.playBotsButton.textContent = busy ? "Setting the table…" : "Play with bots";
+  // The start screen's two ways in, or the friends table's length and its open button.
+  private showFriendsSetup(open: boolean, focus = true) {
+    this.homeChoices.classList.toggle("hidden", open);
+    this.friendsSetup.classList.toggle("hidden", !open);
+    if (focus) element(open ? "create-button" : "friends-button").focus({ preventScroll: true });
+  }
+
+  // The search screen, as the server last described the group. The seconds
+  // count down here between its messages, and nowhere else.
+  showSearch(search: SearchState, selfName: string, selfEmail: string) {
+    this.hide(this.startScreen);
+    this.hide(this.lobbyPanel);
+    const selfNames = [selfName.trim() || "You", memberDisplayName(selfEmail)];
+    const seats = searchSeats(search.found, search.names, selfNames, search.members, selfEmail);
+    const fresh = this.searchPanel.classList.contains("hidden");
+    if (fresh) {
+      this.searchBotsNow.disabled = false;
+      this.searchBotsNow.textContent = "Start now";
+      this.searchCancel.disabled = false;
+      this.searchTitle.textContent = "Finding players";
+      this.searchPanel.classList.remove("found");
+    }
+    const previous = new Set(
+      [...this.searchSeatList.querySelectorAll<HTMLElement>("[data-name]")].map((seat) => seat.dataset.name)
+    );
+    this.searchSeatList.replaceChildren(
+      ...seats.map((seat) => {
+        const item = document.createElement("li");
+        item.className = `seat-view-${seat.view}`;
+        if (seat.name === null) {
+          item.classList.add("empty-seat");
+          const ring = document.createElement("span");
+          ring.className = "empty-ring";
+          item.append(ring, "searching…");
+          return item;
+        }
+        const identity = document.createElement("span");
+        identity.className = "search-identity";
+        // the colour they will have at the table, which comes from their id
+        const id = seat.member ?? (seat.self ? selfEmail : null);
+        if (id !== null) identity.style.setProperty("--avatar-accent", playerProfile(id).accent);
+        const avatar = document.createElement("span");
+        avatar.className = "player-avatar";
+        avatar.setAttribute("aria-hidden", "true");
+        avatar.textContent = seat.name.trim().slice(0, 1).toUpperCase() || "?";
+        const name = document.createElement("span");
+        name.className = "player-display-name";
+        name.textContent = seat.name;
+        identity.append(avatar, name);
+        item.dataset.name = seat.name;
+        // a newcomer sits down; anyone already here stays still on a redraw
+        if (!seat.self && !previous.has(seat.name)) identity.classList.add("just-seated");
+        item.append(identity);
+        if (seat.self) {
+          const label = document.createElement("span");
+          label.className = "seat-label";
+          label.textContent = "you";
+          item.append(label);
+        }
+        return item;
+      })
+    );
+    const humans = Math.max(1, Math.min(4, search.found));
+    this.searchFoundLine.textContent =
+      humans === 1 ? "Looking for players online" : `${humans} of 4 players found`;
+    this.searchClock =
+      search.secondsLeft === null ? null : { secondsLeft: search.secondsLeft, at: performance.now() };
+    this.tickSearch();
+    if (this.searchTimer === null) {
+      this.searchTimer = window.setInterval(() => this.tickSearch(), 250);
+    }
+    this.show(this.searchPanel);
+  }
+
+  private tickSearch() {
+    if (this.searchPanel.classList.contains("found")) return;
+    if (this.searchClock === null) {
+      this.searchSeconds.textContent = "";
+      this.searchNote.textContent = "asking the server…";
+      return;
+    }
+    const left = secondsShown(this.searchClock.secondsLeft, performance.now() - this.searchClock.at);
+    this.searchSeconds.textContent = left > 0 ? String(left) : "";
+    this.searchNote.textContent =
+      left > 0 ? `second${left === 1 ? "" : "s"} until your table is full` : "taking seats…";
+  }
+
+  // The group is made and the server is dealing: nothing left to press.
+  searchFound() {
+    if (this.searchPanel.classList.contains("hidden")) return;
+    this.searchPanel.classList.add("found");
+    this.searchTitle.textContent = "Table ready";
+    this.searchSeconds.textContent = "";
+    this.searchNote.textContent = "dealing…";
+    this.searchBotsNow.disabled = true;
+    this.searchCancel.disabled = true;
+  }
+
+  hideSearch() {
+    if (this.searchTimer !== null) {
+      window.clearInterval(this.searchTimer);
+      this.searchTimer = null;
+    }
+    this.searchClock = null;
+    this.hide(this.searchPanel);
+    this.searchPanel.classList.remove("found");
+    this.searchSeatList.replaceChildren();
   }
 
   // Desktop fallback where no native share sheet exists: clipboard, with the
@@ -469,14 +625,41 @@ export class UiOverlay {
 
   // The start screen collapses to a single "join this table" action when the
   // page was opened from an invite link; the usual actions stay underneath.
-  setJoinTarget(roomName: string | null) {
+  // While the table is being asked about the button waits; a table that can
+  // be joined says how full it is, and one that can't says why in its place.
+  // A status of null (the server didn't say) offers the join as it always did.
+  setJoinTarget(roomName: string | null, status: TableStatus | "checking" | null = null) {
     this.joinTarget = roomName;
+    this.joinNote.classList.remove("unavailable");
     if (roomName === null) {
       this.hide(this.joinLinkButton);
-    } else {
-      this.joinLinkButton.textContent = `Join “${roomName}”`;
-      this.show(this.joinLinkButton);
+      this.hide(this.joinNote);
+      return;
     }
+    const checking = status === "checking";
+    this.joinLinkButton.disabled = checking;
+    this.joinLinkButton.textContent = checking ? `Finding “${roomName}”…` : `Join “${roomName}”`;
+    this.show(this.joinLinkButton);
+    if (status !== null && status !== "checking" && status.state === "open") {
+      this.joinNote.textContent = seatsNote(status.seated);
+      this.show(this.joinNote);
+    } else {
+      this.hide(this.joinNote);
+    }
+  }
+
+  // The link's table can't be joined: no button, only the reason, above the usual ways to play.
+  showTableUnavailable(roomName: string, state: TableState) {
+    this.joinTarget = null;
+    this.hide(this.joinLinkButton);
+    this.joinNote.textContent = unavailableNote(roomName, state);
+    this.joinNote.classList.add("unavailable");
+    this.show(this.joinNote);
+  }
+
+  // The start screen shows a join note only while it belongs to the link just opened.
+  clearJoinNote() {
+    if (this.joinTarget === null) this.hide(this.joinNote);
   }
 
   // An emote bubble that pops near a seat and drifts away. A seat shows one at a time: a new one takes the
@@ -499,8 +682,10 @@ export class UiOverlay {
   showStartScreen() {
     this.hide(this.lobbyPanel);
     this.hide(this.reconnectPanel);
-    this.setPlayBotsBusy(false);
+    this.hideSearch();
+    this.showFriendsSetup(false, false);
     this.refreshHomeAvatar();
+    this.clearJoinNote();
     this.show(this.startScreen);
   }
 
@@ -510,48 +695,12 @@ export class UiOverlay {
   showReconnecting() {
     this.hide(this.startScreen);
     this.hide(this.lobbyPanel);
+    this.hideSearch();
     this.show(this.reconnectPanel);
   }
 
   hideReconnecting() {
     this.hide(this.reconnectPanel);
-  }
-
-  showRooms(rooms: readonly RoomInfo[]) {
-    this.fillRoomList(rooms);
-    // Only the first answer scrolls: the list is pushed live, and may be mid-swipe.
-    if (this.bringRoomsIntoView) {
-      this.bringRoomsIntoView = false;
-      this.roomBrowser.scrollIntoView({ block: "nearest" });
-    }
-  }
-
-  private fillRoomList(rooms: readonly RoomInfo[]) {
-    this.roomList.innerHTML = "";
-    const open = rooms.filter((room) => room.members.length < 4);
-    if (open.length === 0) {
-      this.roomList.innerHTML = `<div id="room-empty">no open tables — create one</div>`;
-      return;
-    }
-    for (const room of open) {
-      const row = document.createElement("div");
-      row.className = "room-row";
-      const name = document.createElement("span");
-      name.className = "room-name";
-      name.textContent = room.name;
-      const count = document.createElement("span");
-      count.className = "room-count";
-      count.textContent = `${room.members.length} of 4 · to ${room.target}`;
-      const joinButton = document.createElement("button");
-      joinButton.type = "button";
-      joinButton.textContent = "Join";
-      joinButton.addEventListener("click", () => {
-        this.hide(this.startScreen);
-        this.callbacks.onJoin(room.name);
-      });
-      row.append(name, count, joinButton);
-      this.roomList.append(row);
-    }
   }
 
   updateLobby(model: GameModel, selfEmail: string) {
@@ -657,11 +806,13 @@ export class UiOverlay {
       this.statusTimer = null;
     }
     this.statusLine.textContent = text;
+    this.startStatus.textContent = text === YOUR_TURN ? "" : text;
     this.statusLine.classList.toggle("visible", text.length > 0);
     this.statusLine.classList.toggle("your-turn", text === YOUR_TURN);
     if (transient && text.length > 0) {
       this.statusTimer = window.setTimeout(() => {
         this.statusLine.classList.remove("visible");
+        this.startStatus.textContent = "";
       }, 2600);
     }
   }
@@ -762,6 +913,13 @@ export class UiOverlay {
     this.showTableMoment(glyph, trumpRevealCaption(revealer), `${glyph} is now live`, duration, true);
   }
 
+  // The deal's note ("First four cards"), not a trump reveal.
+  hideDealMoment() {
+    if (this.tableMoment.classList.contains("visible") && !this.tableMoment.classList.contains("trump")) {
+      this.hideTableMoment();
+    }
+  }
+
   hideTableMoment() {
     if (this.tableMomentTimer !== null) {
       window.clearTimeout(this.tableMomentTimer);
@@ -790,26 +948,79 @@ export class UiOverlay {
     this.motionButton.title = forcedByDevice ? "Your device asks for reduced motion" : "";
   }
 
-  // minBid is the lowest bid the server will accept; the opener must bid.
-  showBidPanel(minBid: number, isOpening: boolean) {
-    this.bidLabel.textContent = isOpening ? "Your bid" : `Beat ${minBid - 1}`;
+  // minBid is the lowest bid the server will accept; the opener must bid, so has no Pass. holder is whoever
+  // has the bid to beat. The stakes shown are words only: the server keeps the score.
+  showBidPanel(minBid: number, isOpening: boolean, holder: { name: string; partner: boolean } | null) {
+    const toBeat = minBid - 1;
+    this.bidLabel.replaceChildren();
+    if (isOpening) {
+      this.bidLabel.textContent = "Opening bid";
+    } else if (holder) {
+      const who = document.createElement("strong");
+      who.textContent = holder.name;
+      this.bidLabel.append(who, ` holds ${toBeat}`);
+      this.bidLabel.title = `${holder.name}${holder.partner ? ", your partner," : ""} holds ${toBeat}`;
+    } else {
+      this.bidLabel.textContent = `Beat ${toBeat}`;
+    }
     // #bid-raise is the lowest bid that's allowed; any higher one is a chip beside it
     this.bidChips.querySelectorAll(".bid-extra").forEach((chip) => chip.remove());
-    this.bidRaise.textContent = String(minBid);
-    this.bidRaise.dataset.bid = String(minBid);
-    this.bidRaise.setAttribute("aria-label", `Bid ${minBid}`);
+    const dress = (chip: HTMLElement, value: number) => {
+      chip.textContent = String(value);
+      chip.dataset.bid = String(value);
+      chip.setAttribute("aria-label", `Bid ${value}, ${stakesWords(value)}`);
+      chip.style.setProperty("--heat", String(Math.max(0, value - 19) / (MAX_BID - 19)));
+      chip.classList.toggle("safe", value < BOLD_BID);
+      chip.classList.toggle("doubles", value === BOLD_BID && minBid < BOLD_BID);
+    };
+    dress(this.bidRaise, minBid);
     for (let value = minBid + 1; value <= MAX_BID; value++) {
       const chip = document.createElement("button");
       chip.type = "button";
       chip.className = "bid-chip bid-extra";
-      chip.textContent = String(value);
-      chip.dataset.bid = String(value);
-      chip.setAttribute("aria-label", `Bid ${value}`);
-      this.bidChips.insertBefore(chip, this.bidPass);
+      dress(chip, value);
+      this.bidChips.append(chip);
     }
     this.bidPass.classList.toggle("hidden", isOpening);
+    this.bidAnswered = false;
+    this.chooseBid(minBid);
     this.show(this.bidPanel);
     this.makeRoomForPrompt();
+  }
+
+  // `touched`: picked by a touch, which a second touch on the same bid confirms.
+  private chooseBid(value: number, touched = false) {
+    this.chosenBid = value;
+    this.bidConfirmHint = touched;
+    for (const chip of this.bidChips.querySelectorAll<HTMLElement>("[data-bid]")) {
+      chip.setAttribute("aria-pressed", String(Number(chip.dataset.bid) === value));
+    }
+    this.showChosenBid(value);
+  }
+
+  // The stakes show the bid picked, or the one under the mouse.
+  private showChosenBid(value: number) {
+    this.bidPanel.classList.toggle("bold", value >= BOLD_BID);
+    const [made, failed] = value >= BOLD_BID ? ["+2", "−2"] : ["+1", "−1"];
+    const part = (word: string, points: string) => {
+      const b = document.createElement("b");
+      b.textContent = points;
+      return [`${word} `, b] as const;
+    };
+    this.bidStakes.replaceChildren(...part("made", made), " · ", ...part("failed", failed));
+    if (this.bidConfirmHint && value === this.chosenBid) {
+      const hint = document.createElement("span");
+      hint.className = "bid-confirm-hint";
+      hint.textContent = ` · tap ${value} again to bid`;
+      this.bidStakes.append(hint);
+    }
+  }
+
+  private answerBid(bid: number | "pass") {
+    if (this.bidAnswered) return;
+    this.bidAnswered = true;
+    if (bid === "pass") this.callbacks.onPass();
+    else this.callbacks.onBid(bid);
   }
 
   hideBidPanel() {
@@ -846,8 +1057,12 @@ export class UiOverlay {
       const partner = document.getElementById("seat-label-2");
       const tag = partner?.querySelector<HTMLElement>(".partner-tag");
       const marker = partner?.querySelector<HTMLElement>(".seat-marker");
+      // The partner's name and tag sit beside the ring, so whichever reaches lower is their bottom.
+      const partnerTop = partner ? partner.offsetTop - partner.offsetHeight / 2 : 0;
       const partnerBottom =
-        partner && tag ? partner.offsetTop - partner.offsetHeight / 2 + tag.offsetTop + tag.offsetHeight : scoreBottom;
+        partner && tag && marker
+          ? partnerTop + Math.max(tag.offsetTop + tag.offsetHeight, marker.offsetTop + marker.offsetHeight)
+          : scoreBottom;
       if (fanTop !== null) {
         const onCards = prompt.offsetTop + prompt.offsetHeight + FAN_CLEARANCE - fanTop;
         const underPartner = prompt.offsetTop - partnerBottom - PROMPT_CLEARANCE;
@@ -860,11 +1075,15 @@ export class UiOverlay {
       const sides = [1, 3].flatMap((seat) => {
         const label = document.getElementById(`seat-label-${seat}`);
         const name = label?.querySelector<HTMLElement>(".player-copy");
-        return label && name ? [{ label, name }] : [];
+        const ring = label?.querySelector<HTMLElement>(".seat-marker");
+        return label && name ? [{ label, name, ring }] : [];
       });
-      for (const { label, name } of sides) {
-        const across = name.getBoundingClientRect();
-        if (across.right <= span.left || across.left >= span.right) continue;
+      for (const { label, name, ring } of sides) {
+        // The ring reaches further in than the name on some tables, so whichever does counts.
+        const across = [name, ring].flatMap((el) => (el ? [el.getBoundingClientRect()] : []));
+        const left = Math.min(...across.map((box) => box.left)) - PROMPT_CLEARANCE;
+        const right = Math.max(...across.map((box) => box.right)) + PROMPT_CLEARANCE;
+        if (right <= span.left || left >= span.right) continue;
         const nameBottom = label.offsetTop - label.offsetHeight / 2 + name.offsetTop + name.offsetHeight;
         sideLift = Math.max(sideLift, Math.ceil(nameBottom + PROMPT_CLEARANCE - promptTop));
       }
@@ -876,6 +1095,16 @@ export class UiOverlay {
       }
     }
     this.uiLayer.style.setProperty("--prompt-rise", `${promptRise}px`);
+    // the opening-hand cue goes above the prompt, however many rows its bids take
+    if (prompt) this.uiLayer.style.setProperty("--prompt-height", `${prompt.offsetHeight}px`);
+    // Where the seats have to move out of the way, the prompt waits for them before it comes in,
+    // rather than landing on their names while they slide.
+    const lifting =
+      prompt !== undefined &&
+      (`${Math.max(0, sideLift)}px` !== this.uiLayer.style.getPropertyValue("--seat-lift") ||
+        `${partnerLift}px` !== this.uiLayer.style.getPropertyValue("--partner-lift")) &&
+      (sideLift > 0 || partnerLift > 0);
+    this.uiLayer.classList.toggle("seats-making-room", lifting);
     this.uiLayer.style.setProperty("--seat-lift", `${Math.max(0, sideLift)}px`);
     this.uiLayer.style.setProperty("--partner-lift", `${partnerLift}px`);
   }
@@ -887,7 +1116,7 @@ export class UiOverlay {
 
   // The rules that place the reveal button and our own call can't see how far the fan reaches either,
   // so they rise off the cards the way a prompt does.
-  private keepOffCards() {
+  public keepOffCards() {
     const fanTop = this.callbacks.fanTop();
     const rise = (el: HTMLElement) =>
       fanTop === null ? 0 : Math.ceil(Math.max(0, el.offsetTop + el.offsetHeight + FAN_CLEARANCE - fanTop));
@@ -1011,13 +1240,6 @@ export class UiOverlay {
       this.resultWait.textContent = "waiting for the host to deal…";
       this.show(this.resultWait);
     }
-  }
-
-  // A dead session can't refresh the list: clear it so the next browse
-  // starts fresh instead of showing stale tables.
-  resetRoomBrowser() {
-    this.hide(this.roomBrowser);
-    this.roomList.innerHTML = "";
   }
 
   // Completed-match standings, best first.

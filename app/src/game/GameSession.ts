@@ -1,5 +1,5 @@
 import { Effect, Fiber, Queue } from "effect";
-import { cardPoints, RoomInfo, ServerEvent } from "../net/protocol";
+import { cardPoints, decodeServerEvent, encodeCommand, ServerEvent, TableState } from "../net/protocol";
 import { connectSocket, GameSocket, SocketError } from "../net/SocketService";
 import { memberDisplayName } from "../ui/PlayerProfile";
 import {
@@ -20,7 +20,9 @@ export interface SessionCallbacks {
   readonly getModel: () => GameModel;
   readonly getPacing: () => GamePacingProfile;
   readonly status: (text: string) => void;
-  readonly rooms: (rooms: readonly RoomInfo[]) => void;
+  // A live deal is landing: show the dealer's shuffle (first packet only)
+  // and the packets going round. Returns how long to hold our cards back.
+  readonly presentDeal: (firstBidder: PlayerIndex, firstPacket: boolean) => number;
   // a table-mate's emote, already translated to a view seat
   readonly emote: (seat: PlayerIndex, emote: string) => void;
   // someone abandoned (display name) — show the replace-or-end choice
@@ -31,10 +33,12 @@ export interface SessionCallbacks {
   readonly leaderboard: (
     rows: ReadonlyArray<{ name: string; played: number; won: number }>
   ) => void;
+  // a table we asked to join turned us away (gone or full since the link was opened)
+  readonly joinRefused?: (roomName: string) => void;
 }
 
 // What the session should do once the socket is up.
-export type SessionIntent = "create-room" | "browse-rooms" | "rejoin" | "join" | "standings";
+export type SessionIntent = "create-room" | "find-match" | "rejoin" | "join" | "standings";
 
 // Identity persists across refreshes so a reconnecting page presents the
 // same email and gets its seat back; the active-match key tells the next
@@ -103,6 +107,43 @@ function serverUrl(): string {
   return "ws://localhost:8081/test";
 }
 
+export interface TableStatus {
+  readonly state: TableState;
+  readonly seated: number;
+}
+
+// Asks the server what an invite link's table is up to, on a socket of its own with no user behind it,
+// before the start screen offers to join. null when the server can't say in time: the join button then
+// shows as before, and a refused join still lands back on the start screen.
+export function checkTable(roomName: string, timeoutMs = 4000): Promise<TableStatus | null> {
+  return new Promise((resolve) => {
+    let socket: WebSocket;
+    const finish = (status: TableStatus | null) => {
+      window.clearTimeout(timer);
+      socket.onmessage = socket.onerror = socket.onclose = null;
+      socket.close();
+      resolve(status);
+    };
+    const timer = window.setTimeout(() => finish(null), timeoutMs);
+    try {
+      socket = new WebSocket(serverUrl());
+    } catch {
+      window.clearTimeout(timer);
+      resolve(null);
+      return;
+    }
+    socket.onopen = () => socket.send(encodeCommand({ _tag: "RoomStatus", roomName }));
+    socket.onmessage = (message) => {
+      const event = decodeServerEvent(String(message.data));
+      if (event?._tag === "RoomStatus" && event.roomName === roomName) {
+        finish({ state: event.state, seated: event.seated });
+      }
+    };
+    socket.onerror = () => finish(null);
+    socket.onclose = () => finish(null);
+  });
+}
+
 // App-level liveness ping so hosting proxies (fly.io, Netlify previews) don't
 // cull a quiet lobby socket.
 const PING_INTERVAL = "25 seconds";
@@ -118,6 +159,8 @@ export class GameSession {
   private fiber: Fiber.RuntimeFiber<void, SocketError> | null = null;
   private myServerIndex = 0;
   private inRoom = false;
+  // Play online: the server has us in its pool, and has not seated us yet
+  private searching = false;
   private joinedRoomName: string | null = null;
   private cardsInTrick = 0;
   private trickPoints = 0;
@@ -189,9 +232,29 @@ export class GameSession {
     });
   }
 
-  refreshRooms() {
-    if (!this.socket || this.inRoom) return;
-    this.socket.send({ _tag: "GetActiveRooms" });
+  // Play online: the server forms the group and says how it is going.
+  findMatch() {
+    if (!this.socket || this.inRoom || this.searching) return;
+    this.searching = true;
+    this.callbacks.status("");
+    this.callbacks.dispatch({ _tag: "SearchStarted" });
+    this.socket.send({ _tag: "FindMatch", email: this.email });
+  }
+
+  // Back to the start screen at once. Should the group have formed before the
+  // server reads this, the room-members that follows still seats us: the
+  // server's word on where we are wins.
+  cancelSearch() {
+    if (!this.socket || !this.searching) return;
+    this.searching = false;
+    this.socket.send({ _tag: "CancelSearch", email: this.email });
+    this.callbacks.dispatch({ _tag: "SearchEnded" });
+  }
+
+  // Stop waiting: whoever is in the group plays, with bots in the empty seats.
+  playBotsNow() {
+    if (!this.socket || !this.searching) return;
+    this.socket.send({ _tag: "PlayBotsNow", email: this.email });
   }
 
   join(roomName: string) {
@@ -343,8 +406,8 @@ export class GameSession {
     if (seat !== 0) this.callbacks.emote(seat, emote);
   }
 
-  // Back to the start screen: reset lobby state and refresh the table list
-  // so the user can immediately join or host again on the same connection.
+  // Back to the start screen: reset lobby state so the user can play again
+  // on the same connection.
   private exitRoom(message: string) {
     rememberActiveMatch(null);
     this.inRoom = false;
@@ -358,7 +421,6 @@ export class GameSession {
     this.justExposed = false;
     this.callbacks.dispatch({ _tag: "RoomLeft" });
     this.callbacks.status(message);
-    this.refreshRooms();
   }
 
   // --- seat translation: server index <-> view index (0 = us at the bottom) ---
@@ -424,8 +486,8 @@ export class GameSession {
       } else if (intent === "standings") {
         this.callbacks.status("");
         this.requestLeaderboard();
-      } else {
-        this.refreshRooms();
+      } else if (intent === "find-match") {
+        this.findMatch();
       }
 
       for (;;) {
@@ -480,8 +542,24 @@ export class GameSession {
           this.callbacks.status(""); // the lobby's own hint says what to do next
           return false;
 
-        case "ActiveRooms":
-          this.callbacks.rooms(event.rooms);
+        case "SearchStatus":
+          if (this.searching) {
+            dispatch({
+              _tag: "SearchUpdated",
+              found: event.found,
+              names: event.names,
+              members: event.members,
+              secondsLeft: event.secondsLeft,
+            });
+          }
+          return false;
+
+        case "SearchCancelled":
+          // ours was already answered on the spot; this covers a server that ends it
+          if (this.searching) {
+            this.searching = false;
+            dispatch({ _tag: "SearchEnded" });
+          }
           return false;
 
         case "RoomMembers": {
@@ -489,14 +567,19 @@ export class GameSession {
           if (this.inRoom) {
             dispatch({ _tag: "MembersChanged", members: event.members, target: event.target, seats: event.seats });
           } else if (this.myServerIndex >= 0) {
-            // our join went through — this broadcast is our welcome
+            // our join went through, or Play online found our group: this
+            // broadcast is our welcome, and the deal follows
+            // (a table we asked to join has its name; only Play online seats us unasked)
+            const online = this.joinedRoomName === null;
+            this.searching = false;
             this.inRoom = true;
             dispatch({
               _tag: "RoomEntered",
-              roomName: this.joinedRoomName ?? "table",
+              roomName: this.joinedRoomName ?? (online ? "Online match" : "table"),
               members: event.members,
               isHost: false,
               target: event.target,
+              online,
             });
             if (event.seats) dispatch({ _tag: "MembersChanged", members: event.members, seats: event.seats });
             this.callbacks.status(""); // we're in, and only the host hears "game started" to replace it
@@ -553,6 +636,14 @@ export class GameSession {
           if (model.seatNames === null && model.members.length === 4) {
             dispatch({ _tag: "SeatNamesSet", ...this.seatPresentation(model.members) });
           }
+          // Hand N's first bidder sits at server seat (N-1) mod 4; the
+          // dealer shuffles and deals from their left. Our cards are shown
+          // once our packet has landed. A rejoin's snapshot never comes here.
+          const hold = this.callbacks.presentDeal(
+            this.toView((this.callbacks.getModel().handNumber - 1) % 4),
+            this.callbacks.getModel().hand.length === 0
+          );
+          if (hold > 0) yield* Effect.sleep(`${hold} millis`);
           dispatch({ _tag: "HandDealt", cards: event.cards });
           yield* Effect.sleep(`${this.callbacks.getPacing().dealCompleteMs} millis`);
           return false;
@@ -775,6 +866,7 @@ export class GameSession {
               theirTricks: tricksByView[1] + tricksByView[3],
               currentBid: s.bidResult?.value ?? s.highBid?.value ?? 16,
               bidsPlaced: s.bidResult || s.highBid ? 1 : 0,
+              highBidder: s.highBid ? this.toView(s.highBid.seat) : null,
               bidWinner: s.bidResult ? this.toView(s.bidResult.seat) : null,
               finalBid: s.bidResult?.value ?? null,
               trumpSuit: s.trumpSuit,
@@ -801,6 +893,7 @@ export class GameSession {
         case "ServerError": {
           const friendly: Record<string, string> = {
             "already-in-match": "You're still in a match — taking you back to it…",
+            "user-not-connected": "The server lost track of you. Try again in a moment.",
             "no-such-room": "That table is no longer open.",
             "room-full": "That table is already full.",
             "must-open-bid": "You open the bidding — pick a bid of 16 or more.",
@@ -814,13 +907,28 @@ export class GameSession {
           // the server refused to seat us elsewhere while our match still
           // runs — go claim that seat instead of arguing
           if (match === "already-in-match") {
+            this.searching = false;
             this.socket?.send({ _tag: "Rejoin", email: this.email });
+            return false;
+          }
+          // a second find-match while the first still stands: we are searching already
+          if (event.message.includes("already-searching")) {
+            this.callbacks.status("");
+            return false;
+          }
+          // a search the server refused leaves us at the start screen, with its reason up
+          if (match === "user-not-connected" && this.searching) {
+            this.searching = false;
+            dispatch({ _tag: "SearchEnded" });
             return false;
           }
           // a failed entry (vanished or full table — e.g. a stale invite
           // link) must hand back a working start screen, not a bare felt
           if (!this.inRoom && (match === "no-such-room" || match === "room-full")) {
+            const refused = this.joinedRoomName;
+            this.joinedRoomName = null;
             dispatch({ _tag: "PhaseChanged", phase: "idle" });
+            if (refused !== null) this.callbacks.joinRefused?.(refused);
             return true;
           }
           return false;

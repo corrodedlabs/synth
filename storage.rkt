@@ -21,6 +21,9 @@
          email->player-name
          save-report!
          recent-reports
+         record-search!
+         recent-searches
+         +search-days+
          record-session!
          record-match-outcome!
          ops-metrics-json)
@@ -145,6 +148,14 @@
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       received_at INTEGER NOT NULL,
       body TEXT NOT NULL)"
+   ;; one row per Play online search, linked to no one: see record-search!
+   "CREATE TABLE IF NOT EXISTS searches (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      started_at INTEGER NOT NULL,
+      waited_ms INTEGER NOT NULL,
+      humans_found INTEGER NOT NULL,
+      outcome TEXT NOT NULL,
+      found_ms_left INTEGER)"
    "CREATE TABLE IF NOT EXISTS sessions_daily (
       day TEXT NOT NULL,
       platform TEXT NOT NULL,
@@ -277,6 +288,49 @@
          (map vector->list
               (query-rows c "SELECT id, received_at, body FROM reports
                              ORDER BY id DESC LIMIT $1"
+                          limit)))))
+
+;; ---------------------------------------------------------------------
+;; the search log: how Play online searches go, so the wait can be tuned
+;; (searches.rkt prints it). A row holds no email, name or player id —
+;; only when the search started, how long it waited, how many humans its
+;; group had at the end (the searcher included), how it ended, and
+;; found-ms-left: the least time left on the clock when another human
+;; joined after this searcher (NULL if nobody did), which shows near
+;; misses. Rows are kept 30 days.
+
+(define +search-days+ 30)
+(define +search-outcomes+
+  '(full filled-with-bots bots-now cancelled disconnected))
+
+(define (record-search! started-at waited-ms humans-found outcome
+                        (found-ms-left #f))
+  (when (memq outcome +search-outcomes+)
+    (let ((now (current-seconds))
+          (outcome-s (symbol->string outcome))
+          (left (or found-ms-left sql-null)))
+      (post! (λ (c)
+               (query-exec c "DELETE FROM searches WHERE started_at < $1"
+                           (- now (* +search-days+ 86400)))
+               (query-exec c "INSERT INTO searches
+                              (started_at, waited_ms, humans_found, outcome,
+                               found_ms_left)
+                              VALUES ($1, $2, $3, $4, $5)"
+                           started-at waited-ms humans-found outcome-s left))))))
+
+;; ((started-at waited-ms humans-found outcome found-ms-left-or-#f) ...),
+;; newest first
+(define (recent-searches limit)
+  (ask '()
+       (λ (c)
+         (map (λ (row)
+                (match (vector->list row)
+                  ((list started waited humans outcome left)
+                   (list started waited humans (string->symbol outcome)
+                         (if (sql-null? left) #f left)))))
+              (query-rows c "SELECT started_at, waited_ms, humans_found,
+                                    outcome, found_ms_left
+                             FROM searches ORDER BY id DESC LIMIT $1"
                           limit)))))
 
 ;; ---------------------------------------------------------------------
@@ -530,6 +584,19 @@
     (check-false (save-report! (make-string 16385 #\x)))
     (check-equal? (map caddr (recent-reports 10))
                   '("{\"report\":1,\"n\":2}" "{\"report\":1,\"n\":1}")))
+
+  (test-case "the search log: anonymous rows, newest first, 30 days kept"
+    (let ((now (current-seconds)))
+      (record-search! (- now 10) 5012 1 'filled-with-bots)
+      (record-search! (- now 5) 2400 2 'bots-now 9100)
+      (record-search! now 100 1 'not-an-outcome) ; refused
+      ;; older than 30 days: swept by the next write
+      (record-search! (- now (* 31 86400)) 1000 1 'cancelled)
+      (record-search! now 15000 4 'full 2000)
+      (check-equal? (recent-searches 10)
+                    (list (list now 15000 4 'full 2000)
+                          (list (- now 5) 2400 2 'bots-now 9100)
+                          (list (- now 10) 5012 1 'filled-with-bots #f)))))
 
   (test-case "platform sessions, match outcomes, and ops-metrics-json split web vs android"
     (record-session! "asha-aaa111@game.local" "web")

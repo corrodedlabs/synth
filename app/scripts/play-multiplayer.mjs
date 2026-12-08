@@ -1,5 +1,5 @@
-// Two humans at one table: host creates it, guest joins through the room
-// browser, host fills the last seats with bots and starts. Both browsers then
+// Two humans at one table: host creates it, guest joins through its invite
+// link, host fills the last seats with bots and starts. Both browsers then
 // play the hand out via the debug bridge. Usage: node scripts/play-multiplayer.mjs [url]
 // Screenshots land in /tmp/game-shots-mp.
 import { chromium } from "playwright";
@@ -15,7 +15,8 @@ const browser = await chromium.launch({
     ? { executablePath: "/usr/bin/chromium" }
     : { channel: "chrome" }),
   headless: !process.env.HEADED,
-  args: ["--enable-unsafe-swiftshader", "--use-angle=swiftshader"],
+  // software GL for Linux CI; Chrome on macOS refuses it and has a real GPU
+  args: process.platform === "darwin" ? [] : ["--enable-unsafe-swiftshader", "--use-angle=swiftshader"],
 });
 
 const errors = [];
@@ -26,7 +27,7 @@ const newPlayer = async (label) => {
   });
   page.on("pageerror", (error) => errors.push(`[${label}] ${error}`));
   await page.goto(URL);
-  await page.waitForSelector("#create-button", { state: "visible", timeout: 15000 });
+  await page.waitForSelector("#play-online", { state: "visible", timeout: 15000 });
   return page;
 };
 
@@ -43,27 +44,31 @@ const state = (page) =>
     };
   });
 
+// Friends come in by the table's invite link: the start screen no longer lists open tables.
+const joinByInvite = async (page, link, name) => {
+  await page.goto(link);
+  await page.waitForSelector("#join-link:not(.hidden)", { timeout: 15000 });
+  await page.fill("#player-name", name);
+  await page.click("#join-link");
+  await page.waitForSelector("#lobby-panel:not(.hidden)", { timeout: 15000 });
+};
+
 const host = await newPlayer("host");
 const guest = await newPlayer("guest");
 
 // --- host creates a table ---
 await host.fill("#player-name", "Host");
+await host.click("#friends-button");
 await host.click('.mode-card[data-target="6"]');
 await host.click("#create-button");
 await host.waitForSelector("#lobby-panel:not(.hidden)", { timeout: 15000 });
 const roomName = await host.evaluate(() => window.__game.roomName());
 console.log(`host created "${roomName}"`);
 
-// --- guest finds it in the room browser and joins ---
-await guest.fill("#player-name", "Guest");
-await guest.click("#browse-button");
-await guest.waitForSelector(".room-row button", { timeout: 15000 });
-await guest.screenshot({ path: `${SHOTS}/01-room-browser.png` });
-const rows = await guest.$$eval(".room-row .room-name", (els) => els.map((el) => el.textContent));
-console.log(`guest sees tables: ${rows.join(" | ")}`);
-const row = guest.locator(".room-row", { hasText: roomName });
-await row.locator("button").click();
-await guest.waitForSelector("#lobby-panel:not(.hidden)", { timeout: 15000 });
+// --- guest opens the host's invite link and joins ---
+const inviteUrl = await host.evaluate(() => window.__game.inviteLink());
+await joinByInvite(guest, inviteUrl, "Guest");
+await guest.screenshot({ path: `${SHOTS}/01-guest-joined.png` });
 
 // both lobbies should now show 2 members
 for (const [label, page] of [["host", host], ["guest", guest]]) {

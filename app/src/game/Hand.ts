@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { Card } from './Card';
-import { objectScreenBounds, screenPointOnPlane } from './TableLayout';
+import { objectScreenBounds, objectScreenHull, screenPointOnPlane } from './TableLayout';
 import type { ScreenPoint } from './TableLayout';
 
 // World units a playable card rises by, at card scale 1 (a card is 0.9 tall).
@@ -62,8 +62,9 @@ export class Hand {
       }
     });
     // Spawn face-toward-camera just below the fan so dealt cards slide in
-    // instead of flashing their backs while the rotation tween catches up.
-    const spawn = new THREE.Vector3(this.handCenter.x, this.handCenter.y - 0.5, this.handCenter.z + 0.5);
+    // instead of flashing their backs while the rotation tween catches up,
+    // and from close enough that they never cross the status line below.
+    const spawn = new THREE.Vector3(this.handCenter.x, this.handCenter.y - 0.2, this.handCenter.z + 0.1);
     card.setPosition(spawn.x, spawn.y, spawn.z, true);
     card.setRotation(this.faceCameraRotX(spawn), 0, 0, true);
     this.scene.add(card.mesh);
@@ -270,6 +271,45 @@ export class Hand {
       id: (card.mesh.userData.modelId as string) ?? "",
       ...objectScreenBounds(card.mesh, this.camera, canvas),
     }));
+  }
+
+  // The screen band a full fan of `count` cards takes, with every card in its
+  // slot: from the top of a raised card down to the foot of the fan's shadow
+  // (a band on the table that reads as part of the hand). Text keeps out of it.
+  public fanScreenExtent(
+    canvas: HTMLElement,
+    count: number,
+    shadow?: { readonly light: THREE.Vector3; readonly planeY: number }
+  ): { top: number; bottom: number; left: number; right: number } {
+    const outline = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.9, 0.005));
+    let top = Infinity;
+    let bottom = -Infinity;
+    let left = Infinity;
+    let right = -Infinity;
+    for (let index = 0; index < count; index++) {
+      const { position, rotation } = this.fanSlot(index, count);
+      const slot = new THREE.Group();
+      slot.position.copy(position);
+      slot.rotation.copy(rotation);
+      slot.scale.setScalar(this.cardScale);
+      slot.add(outline.clone());
+      const resting = objectScreenBounds(slot, this.camera, canvas);
+      bottom = Math.max(bottom, resting.bottom);
+      left = Math.min(left, resting.left);
+      right = Math.max(right, resting.right);
+      if (shadow) {
+        for (const point of objectScreenHull(slot, this.camera, canvas, shadow)) {
+          bottom = Math.max(bottom, point.y);
+        }
+      }
+      slot.position.addScaledVector(
+        new THREE.Vector3(0, 1, 0).applyEuler(new THREE.Euler(rotation.x, 0, 0)),
+        LIFT * this.cardScale
+      );
+      top = Math.min(top, objectScreenBounds(slot, this.camera, canvas).top);
+    }
+    outline.geometry.dispose();
+    return { top, bottom, left, right };
   }
 
   // Where the top of the fan is on screen with every card in its slot, whether or not it has got there yet.

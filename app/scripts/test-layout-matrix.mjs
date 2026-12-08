@@ -8,7 +8,7 @@
 // hand ends the match, which is how the match-over panel gets measured.
 //
 //   SIZES=390x844,568x320   only these sizes
-//   ONLY=start,lobby,match  only these groups (start, browser, reconnect, lobby,
+//   ONLY=start,lobby,match  only these groups (start, home, reconnect, lobby,
 //                           match, opening, bots, over, reload)
 //   OUT=<dir>               where the shots, sheets and report go (default /tmp/game-shots-matrix)
 //   WEBKIT=<pw_run.sh>      use this WebKit build instead of Chrome
@@ -44,7 +44,8 @@ const wanted = (group) => GROUPS === null || GROUPS.includes(group);
 const sizeName = ({ width, height }) => `${width}x${height}`;
 
 const LONG_PLAYER = "Venkatasubramanian S"; // the input's limit is 20 characters
-const LONG_ROOM = "Bhagyalakshmi Reddy's table #a1b";
+const LONG_HOST = "Bhagyalakshmi Reddy";
+const LONG_ROOM = `${LONG_HOST}'s table #a1b`;
 const OPPONENTS = ["bhagyalakshmi reddy", "venkatasubramanian", "padmanabhan iyer"];
 
 // WEBKIT=<path to pw_run.sh> walks the same screens in WebKit, Safari's engine.
@@ -270,19 +271,15 @@ function measureScreen() {
   // --- everything a finger can press
   // A list scrolls in its own box: what's outside that box isn't on the screen.
   const scrolledOut = (el, rect) => {
-    const list = el.closest("#room-list, #help-rules, #leaderboard-list");
+    const list = el.closest("#help-rules, #leaderboard-list");
     if (!list) return false;
     const outer = list.getBoundingClientRect();
     return rect.top < outer.top - 1 || rect.bottom > outer.bottom + 1;
   };
   const controls = $$("#ui-layer button, #ui-layer input").filter((el) => shown(el) && !underCover(el));
-  // With the open tables showing, the start screen has scrolled to them: its own
-  // actions are a swipe away, under the buttons that float over the page.
-  const browsing = shown($("#room-browser"));
   for (const el of controls) {
     const rect = el.getBoundingClientRect();
     if (scrolledOut(el, rect)) continue;
-    if (browsing && el.closest("#start-screen") && !el.closest("#room-browser")) continue;
     // The smallest phone on its side trades 4px of each bid chip for not covering the partner or the hand.
     if (Math.min(rect.width, rect.height) < (H <= 340 && el.matches(".bid-chip") ? 36 : 40)) {
       fault("small-target", nameOf(el), {
@@ -292,7 +289,7 @@ function measureScreen() {
       });
     }
     if (rect.left < -1 || rect.top < -1 || rect.right > W + 1 || rect.bottom > H + 1) {
-      const scroller = el.closest("#start-screen, #lobby-panel, #help-panel, #leaderboard-panel, #menu-panel, #arrange-panel, #room-list, #result-panel");
+      const scroller = el.closest("#start-screen, #lobby-panel, #help-panel, #leaderboard-panel, #menu-panel, #arrange-panel, #search-panel, #result-panel");
       fault(rect.bottom > H + 1 && scroller ? "below-fold" : "off-screen-control", nameOf(el), { rect: box(rect), text: el.textContent?.trim().slice(0, 20) });
       continue;
     }
@@ -330,7 +327,10 @@ function measureScreen() {
     if (rect.width === 0 || scrolledOut(parent, rect)) continue;
     // a bubble drifts over the table on purpose, and leaves on its own
     if (parent.closest(".emote-bubble")) continue;
-    texts.push({ parent, rect, text: node.nodeValue.trim().slice(0, 28) });
+    // One box per line: two links that wrap in one paragraph have crossing outer boxes but no letters
+    // in common.
+    const lines = [...range.getClientRects()].filter((line) => line.width > 0);
+    texts.push({ parent, rect, lines, text: node.nodeValue.trim().slice(0, 28) });
     if (rect.left < -1 || rect.right > W + 1 || rect.top < -1 || rect.bottom > H + 1) {
       const scroller = parent.closest("#start-screen, #lobby-panel, #help-panel, #leaderboard-panel, #menu-panel, #arrange-panel, #room-list");
       if (!scroller) fault("text-off-screen", nameOf(parent), { text: node.nodeValue.trim().slice(0, 28), rect: box(rect) });
@@ -356,13 +356,13 @@ function measureScreen() {
       // A popover is opaque, on top, and opened on purpose: it hides what's under it.
       const popover = (el) => el.closest("#menu-panel, #arrange-panel, #emote-strip");
       if (popover(a.parent) !== popover(b.parent)) continue;
-      if (intersects(a.rect, b.rect)) {
+      if (a.lines.some((lineA) => b.lines.some((lineB) => intersects(lineA, lineB)))) {
         fault("text-overlap", `${nameOf(a.parent)} x ${nameOf(b.parent)}`, { a: a.text, b: b.text });
       }
     }
   }
   // Text must not spill out of its panel either.
-  for (const panel of $$("#bid-panel, #help-panel, #leaderboard-panel, #abandon-panel, #reconnect-panel, #menu-panel, #arrange-panel, #table-moment, #trick-outcome, .room-row, #join-link")) {
+  for (const panel of $$("#bid-panel, #help-panel, #leaderboard-panel, #abandon-panel, #reconnect-panel, #menu-panel, #arrange-panel, #table-moment, #trick-outcome, #search-clock, #join-link")) {
     if (!shown(panel) || underCover(panel)) continue;
     const outer = panel.getBoundingClientRect();
     for (const text of texts) {
@@ -383,8 +383,14 @@ function measureScreen() {
     if (el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX !== "hidden") {
       fault("container-scroll-x", `#${el.id}`, { scrollWidth: el.scrollWidth, clientWidth: el.clientWidth });
     }
-    if (el.scrollHeight > el.clientHeight + 1 && el.id !== "room-list" && !(browsing && el.id === "start-screen")) {
-      fault("needs-scroll", `#${el.id}`, { scrollHeight: el.scrollHeight, clientHeight: el.clientHeight });
+    // The start screen is a page that goes on below its buttons, on purpose: the store link, the guides and
+    // what 28 is, for whoever reads on. Only the game's own controls, down to Standings, have to fit.
+    const buttons = el.id === "start-screen" ? $("#start-actions") : null;
+    const needed = buttons
+      ? buttons.getBoundingClientRect().bottom - el.getBoundingClientRect().top + el.scrollTop
+      : el.scrollHeight;
+    if (needed > el.clientHeight + 1) {
+      fault("needs-scroll", `#${el.id}`, { scrollHeight: Math.round(needed), clientHeight: el.clientHeight });
     }
     const rect = el.getBoundingClientRect();
     if (rect.top < -1 || rect.bottom > H + 1 || rect.left < -1 || rect.right > W + 1) {
@@ -590,13 +596,17 @@ const deferred = () => {
 const waitPending = (page, kind, timeout = 90_000) =>
   page.waitForFunction((want) => window.__game.state().pendingRequest?.kind === want, kind, { timeout });
 
-// The auction can come back round to us after a pass, so pass until the first card is asked for.
+// The auction can come back round to us after a pass, so pass until the first card is asked for. Whoever
+// opens the bidding can't pass, so then we bid the least and, having won it, name a trump.
 const passUntilPlay = (page) =>
   page.waitForFunction(
     () => {
       const game = window.__game;
-      if (game.state().pendingRequest?.kind === "bid") game.pass();
-      return game.state().pendingRequest?.kind === "play";
+      const request = game.state().pendingRequest;
+      const passOffered = !document.getElementById("bid-pass")?.classList.contains("hidden");
+      if (request?.kind === "bid") passOffered ? game.pass() : game.bid(request.minBid);
+      if (request?.kind === "trump") game.trump("spades");
+      return request?.kind === "play";
     },
     null,
     { timeout: 90_000, polling: 300 }
@@ -633,8 +643,13 @@ const settledCards = (page) =>
 
 // Forces a table message on, as the game does for a moment at a time, so it can
 // be measured at every size. Nothing here changes what the game thinks.
+// As the game shows one, placed for what's on the table at this size.
 const showMoment = (page, title, detail, hint = "tap anywhere to continue") =>
   page.evaluate(([title, detail, hint]) => {
+    if (window.__game.tableMessage) {
+      window.__game.tableMessage(title, detail);
+      return;
+    }
     const moment = document.getElementById("table-moment");
     document.getElementById("table-moment-title").textContent = title;
     document.getElementById("table-moment-detail").textContent = detail;
@@ -653,7 +668,7 @@ const hideMoment = (page) =>
 async function walkStart() {
   const { context, page } = await newTouchPage();
   await page.goto(PAGE_URL);
-  await page.waitForSelector("#create-button", { state: "visible", timeout: 20_000 });
+  await page.waitForSelector("#play-online", { state: "visible", timeout: 20_000 });
   await page.fill("#player-name", "Asha");
   await page.evaluate(() => document.activeElement?.blur());
   await sweep(page, "start");
@@ -669,49 +684,61 @@ async function walkStart() {
   });
   await context.close();
 
-  // the invite: a table whose name is as long as names get
+  // The invite: a real table, under a host's name as long as names get, since a link is checked with the
+  // server before it offers a seat. Then the same link once the table is gone, which says so instead.
+  const host = await newTouchPage();
+  await host.page.goto(PAGE_URL);
+  await host.page.waitForSelector("#play-online", { state: "visible", timeout: 20_000 });
+  await host.page.fill("#player-name", LONG_HOST);
+  await host.page.click("#friends-button");
+  await host.page.click('#mode-cards [data-target="2"]');
+  await host.page.click("#create-button");
+  await host.page.waitForSelector("#lobby-panel:not(.hidden)", { timeout: 20_000 });
+  const link = await host.page.evaluate(() => window.__game.inviteLink());
   const invite = await newTouchPage();
-  const url = new globalThis.URL(PAGE_URL);
-  url.searchParams.set("join", LONG_ROOM);
-  await invite.page.goto(url.toString());
-  await invite.page.waitForSelector("#join-link:not(.hidden)", { timeout: 20_000 });
+  await invite.page.goto(link);
+  await invite.page.waitForSelector("#join-link:not(.hidden):not(:disabled)", { timeout: 20_000 });
   await sweep(invite.page, "start-invite");
   await invite.context.close();
+  await host.context.close();
+  const gone = await newTouchPage();
+  const url = new globalThis.URL(PAGE_URL);
+  url.searchParams.set("join", LONG_ROOM);
+  await gone.page.goto(url.toString());
+  await gone.page.waitForSelector("#join-note.unavailable:not(.hidden)", { timeout: 20_000 });
+  await sweep(gone.page, "start-invite-gone");
+  await gone.context.close();
 }
 
-async function walkBrowser() {
-  const port = portOf(PAGE_URL);
-  const hosts = [];
-  for (const [index, table] of [
-    "Ravi's table #r2d",
-    LONG_ROOM,
-    "Meena's table #m3n",
-    "Kabir's table #k4b",
-    "Tara's table #t5r",
-  ].entries()) {
-    const host = await open(`host ${index} ${uid()}`, port);
-    host.send(`(make-room "${host.email}" ${JSON.stringify(table)} ${index % 2 ? 2 : 6})`);
-    hosts.push(host);
-  }
+// The start screen's other faces: Play with friends' match length, and Play
+// online's search (started and cancelled at each size, so bots never fill it).
+async function walkHome() {
   const { context, page } = await newTouchPage();
   await page.goto(PAGE_URL);
-  await page.waitForSelector("#create-button", { state: "visible", timeout: 20_000 });
+  await page.waitForSelector("#play-online", { state: "visible", timeout: 20_000 });
   await page.fill("#player-name", "Asha");
   await page.evaluate(() => document.activeElement?.blur());
-  await sweep(page, "browser", {
+  await sweep(page, "friends", {
     before: async () => {
-      // back to the top of the screen, and tap Join a table as a player would
       await page.evaluate(() => {
         document.getElementById("start-screen").scrollTop = 0;
-        document.getElementById("browse-button").click();
+        document.getElementById("friends-button").click();
       });
-      await page.waitForSelector(".room-row", { timeout: 15_000 });
-      await page.waitForTimeout(250);
-      const reachable = await page.evaluate(() => {
-        const row = document.querySelector(".room-row").getBoundingClientRect();
-        return row.top >= 0 && row.bottom <= window.innerHeight;
+      await page.waitForSelector("#friends-setup:not(.hidden)", { timeout: 5000 });
+    },
+    after: () => page.evaluate(() => document.getElementById("friends-back").click()),
+  });
+  await sweep(page, "search", {
+    before: async () => {
+      await page.evaluate(() => {
+        document.getElementById("start-screen").scrollTop = 0;
+        document.getElementById("play-online").click();
       });
-      return reachable ? [] : [{ rule: "off-screen", subject: "first .room-row after tapping Join a table" }];
+      await page.waitForFunction(() => document.getElementById("search-seconds").textContent !== "", null, { timeout: 10_000 });
+    },
+    after: async () => {
+      await page.evaluate(() => document.getElementById("search-cancel").click());
+      await page.waitForSelector("#start-screen:not(.hidden)", { timeout: 5000 });
     },
   });
 
@@ -728,7 +755,6 @@ async function walkBrowser() {
     after: () => page.evaluate(() => document.getElementById("leaderboard-close").click()),
   });
   await context.close();
-  hosts.forEach((host) => host.close());
 }
 
 async function walkReconnect() {
@@ -750,9 +776,10 @@ async function walkMatch() {
   const port = portOf(PAGE_URL);
   const { context, page, holdBack } = await newTouchPage({ gate: true });
   await page.goto(PAGE_URL);
-  await page.waitForSelector("#create-button", { state: "visible", timeout: 20_000 });
+  await page.waitForSelector("#play-online", { state: "visible", timeout: 20_000 });
   await page.fill("#player-name", LONG_PLAYER);
   await page.evaluate(() => document.activeElement?.blur());
+  await fingerTap(page, "#friends-button");
   await fingerTap(page, '.mode-card[data-target="6"]');
   await page.evaluate(() => document.getElementById("create-button").click());
   await page.waitForSelector("#lobby-panel:not(.hidden)", { timeout: 15_000 });
@@ -1077,25 +1104,27 @@ async function walkOpening() {
 // What most people see: three bots at the table, nothing unusual about the names.
 async function walkBots() {
   const { context, page } = await newTouchPage();
-  let starts = 0;
+  let botsNow = 0;
   page.on("websocket", (socket) => {
     socket.on("framesent", ({ payload }) => {
-      if (String(payload).includes("(start-game")) starts++;
+      if (String(payload).includes("(play-bots-now")) botsNow++;
     });
   });
   await page.goto(PAGE_URL);
-  await page.waitForSelector("#create-button", { state: "visible", timeout: 20_000 });
+  await page.waitForSelector("#play-online", { state: "visible", timeout: 20_000 });
   await page.fill("#player-name", "Asha");
   await page.evaluate(() => {
     document.activeElement?.blur();
-    document.getElementById("play-bots").click();
+    document.getElementById("play-online").click();
   });
+  await page.waitForSelector("#search-panel:not(.hidden)", { timeout: 20_000 });
+  await fingerTap(page, "#search-bots-now");
   await page.waitForFunction(() => window.__game.state().seatNames !== null, null, { timeout: 25_000 });
   await waitPending(page, "bid");
   await page.waitForFunction(() => !document.getElementById("table-moment").classList.contains("visible"), null, { timeout: 8000 }).catch(() => {});
   await page.waitForTimeout(400);
-  // A second start only earns "This game has already started." on the player's screen.
-  if (starts !== 1) throw new Error(`Play with bots asked for ${starts} starts`);
+  // One press, one request: the button stands down until the match starts.
+  if (botsNow !== 1) throw new Error(`Play with bots now was sent ${botsNow} times`);
   await sweep(page, "bots-bid");
   await passUntilPlay(page);
   await settledCards(page);
@@ -1115,7 +1144,7 @@ async function walkOver() {
   const port = portOf(OVER_URL);
   const { context, page } = await newTouchPage();
   await page.goto(OVER_URL);
-  await page.waitForSelector("#create-button", { state: "visible", timeout: 20_000 });
+  await page.waitForSelector("#play-online", { state: "visible", timeout: 20_000 });
   await page.fill("#player-name", "Asha");
   await page.evaluate(() => {
     document.activeElement?.blur();
@@ -1165,7 +1194,7 @@ async function walkReload() {
   const port = portOf(PAGE_URL);
   const { context, page } = await newTouchPage();
   await page.goto(PAGE_URL);
-  await page.waitForSelector("#create-button", { state: "visible", timeout: 20_000 });
+  await page.waitForSelector("#play-online", { state: "visible", timeout: 20_000 });
   await page.fill("#player-name", "Asha");
   await page.evaluate(() => {
     document.activeElement?.blur();
@@ -1245,7 +1274,7 @@ async function writeSheets() {
 let walkFailed = null;
 try {
   if (wanted("start")) await walkStart();
-  if (wanted("browser")) await walkBrowser();
+  if (wanted("home")) await walkHome();
   if (wanted("reconnect")) await walkReconnect();
   if (wanted("lobby") || wanted("match")) await walkMatch();
   if (wanted("opening")) await walkOpening();

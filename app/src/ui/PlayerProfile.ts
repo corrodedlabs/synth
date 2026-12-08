@@ -49,7 +49,8 @@ function humanAccent(member: string): string {
 
 /**
  * Resolve every public identity together so bots whose numeric ids map to
- * the same base persona are moved to the next free one. Sorting by the
+ * the same base persona, or to a seated person's name, are moved to the next
+ * free one. Sorting by the
  * stable numeric id makes the result independent of each client's seat view.
  */
 export function playerProfiles(members: readonly string[]): ReadonlyMap<string, PlayerProfile> {
@@ -58,7 +59,14 @@ export function playerProfiles(members: readonly string[]): ReadonlyMap<string, 
     .map((member) => ({ member, number: botNumber(member) }))
     .filter((entry): entry is { member: string; number: number } => entry.number !== null)
     .sort((left, right) => left.number - right.number || left.member.localeCompare(right.member));
-  const usedPersonas = new Set<number>();
+  // A bot never borrows a name a person at the table goes by: "Asha" the bot
+  // next to Asha the player reads as one person in two seats.
+  const humanNames = new Set(
+    members.filter((member) => botNumber(member) === null).map((member) => humanName(member).toLowerCase())
+  );
+  const usedPersonas = new Set<number>(
+    BOT_PERSONAS.flatMap((persona, index) => (humanNames.has(persona.name.toLowerCase()) ? [index] : []))
+  );
 
   for (const { member, number } of bots) {
     const preferred = Math.max(0, number - 1) % BOT_PERSONAS.length;

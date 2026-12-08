@@ -66,6 +66,11 @@
     Cache-Control = "public, max-age=604800"
 
 [[headers]]
+  for = "/og-invite.jpg"
+  [headers.values]
+    Cache-Control = "public, max-age=604800"
+
+[[headers]]
   for = "/open-app"
   [headers.values]
     X-Robots-Tag = "noindex, nofollow"

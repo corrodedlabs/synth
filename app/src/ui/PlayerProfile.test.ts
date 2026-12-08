@@ -24,6 +24,22 @@ describe("player profiles", () => {
     });
   });
 
+  it("never gives a bot the name of a person at the table", () => {
+    // bot-7's own persona is Asha; with Asha seated it moves to the next free one
+    const members = ["asha-rv5jtt@game.local", "bot-5", "bot-7", "bot-6"];
+    const profiles = playerProfiles(members);
+    expect(profiles.get("asha-rv5jtt@game.local")?.displayName).toBe("asha");
+    expect(profiles.get("bot-7")?.displayName).toBe("Nikhil");
+    expect(profiles.get("bot-5")?.displayName).toBe("Leela");
+    expect(profiles.get("bot-6")?.displayName).toBe("Dev");
+    const botNames = ["bot-5", "bot-7", "bot-6"].map((bot) => profiles.get(bot)?.displayName?.toLowerCase());
+    expect(botNames).not.toContain("asha");
+  });
+
+  it("still names bot-7 Asha when no Asha is seated", () => {
+    expect(playerProfiles(["birju-0k2b0g@game.local", "bot-7"]).get("bot-7")?.displayName).toBe("Asha");
+  });
+
   it("keeps bot personas unique within a table even when base slots collide", () => {
     const members = ["bot-13", "bot-1", "host-abc123@game.local"];
     const profiles = playerProfiles(members);

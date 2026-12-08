@@ -8,7 +8,11 @@ import {
   pipRow,
   progressLabel,
   scoreText,
+  searchSeats,
+  seatsNote,
+  secondsShown,
   signedText,
+  unavailableNote,
 } from "./HudModel";
 
 describe("pipRow", () => {
@@ -141,5 +145,84 @@ describe("lobbySeats", () => {
     expect(next(["c", "b", "a", "host"], "host")).toBeUndefined();
     // for guest a, b sits at view 3: the next arrival (c) takes view 2
     expect(next(["b", "a", "host"], "a")).toBe(2);
+  });
+});
+
+describe("searchSeats", () => {
+  it("seats us alone at the bottom with three empty seats", () => {
+    expect(searchSeats(1, [], ["Asha"])).toEqual([
+      { view: 0, name: "Asha", member: null, self: true },
+      { view: 2, name: null, member: null, self: false },
+      { view: 1, name: null, member: null, self: false },
+      { view: 3, name: null, member: null, self: false },
+    ]);
+  });
+
+  it("puts the first person found across the table, leaving our own name out", () => {
+    const seats = searchSeats(2, ["asha", "Birju"], ["Asha", "asha"]);
+    expect(seats.map((seat) => seat.name)).toEqual(["Asha", "Birju", null, null]);
+  });
+
+  it("carries each found player's member id, and finds us by ours", () => {
+    const seats = searchSeats(
+      2,
+      ["Asha", "Birju"],
+      ["Someone else"],
+      ["asha-aaaaaa@game.local", "birju-bbbbbb@game.local"],
+      "asha-aaaaaa@game.local"
+    );
+    expect(seats[0]).toMatchObject({ view: 0, self: true, member: "asha-aaaaaa@game.local" });
+    expect(seats.find((seat) => seat.view === 2)).toMatchObject({ name: "Birju", member: "birju-bbbbbb@game.local" });
+  });
+
+  it("leaves member ids empty when an older server sends names only", () => {
+    const seats = searchSeats(2, ["Asha", "Birju"], ["Asha"]);
+    expect(seats.find((seat) => seat.view === 2)).toMatchObject({ name: "Birju", member: null });
+  });
+
+  it("takes the names as they are when ours isn't among them", () => {
+    const seats = searchSeats(3, ["Birju", "Chitra"], ["Asha"]);
+    expect(seats.map((seat) => seat.name)).toEqual(["Asha", "Birju", "Chitra", null]);
+  });
+
+  it("keeps someone who shares our name", () => {
+    const seats = searchSeats(3, ["Asha", "Asha", "Birju"], ["Asha"]);
+    expect(seats.map((seat) => seat.name)).toEqual(["Asha", "Asha", "Birju", null]);
+  });
+
+  it("still shows a seat for someone found without a name", () => {
+    const seats = searchSeats(2, [], ["Asha"]);
+    expect(seats.map((seat) => seat.name)).toEqual(["Asha", "Player", null, null]);
+  });
+
+  it("never seats more than four", () => {
+    expect(searchSeats(6, ["A", "B", "C", "D", "E"], ["Z"]).filter((seat) => seat.name)).toHaveLength(4);
+  });
+});
+
+describe("secondsShown", () => {
+  it("counts down from the server's figure between messages", () => {
+    expect(secondsShown(10, 0)).toBe(10);
+    expect(secondsShown(10, 400)).toBe(10);
+    expect(secondsShown(10, 1000)).toBe(9);
+    expect(secondsShown(10, 9_500)).toBe(1);
+  });
+
+  it("stops at zero", () => {
+    expect(secondsShown(3, 10_000)).toBe(0);
+    expect(secondsShown(0, 0)).toBe(0);
+  });
+});
+
+describe("invite link notes", () => {
+  it("says how many seats are left", () => {
+    expect(seatsNote(1)).toBe("3 seats free");
+    expect(seatsNote(3)).toBe("One seat left");
+  });
+
+  it("says why a table can't be joined, as the app does", () => {
+    expect(unavailableNote("T", "full")).toBe("“T” is full. Play online, or open a table of your own.");
+    expect(unavailableNote("T", "finished")).toBe("The match at “T” has finished. Play online, or open a table of your own.");
+    expect(unavailableNote("T", "gone")).toBe("“T” isn't open any more. Play online, or open a table of your own.");
   });
 });
