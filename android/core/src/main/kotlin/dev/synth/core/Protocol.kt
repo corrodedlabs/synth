@@ -125,11 +125,18 @@ data class MatchSnapshot(
     val request: ServerEvent?, // the pending request, when it is ours
 )
 
+/** What an invite link's table is up to, from (room-status …): open with seats left, full, its match under way or
+ * over, closed by its host, or unknown to the server. */
+enum class TableState(val wire: String) {
+    OPEN("open"), FULL("full"), PLAYING("playing"), FINISHED("finished"), CLOSED("closed"), GONE("gone"),
+}
+
 sealed interface ServerEvent {
     data object RoomCreated : ServerEvent
     data object RoomJoined : ServerEvent
     data object RoomLeft : ServerEvent
     data object RoomClosed : ServerEvent
+    data class RoomStatus(val roomName: String, val state: TableState, val seated: Int, val target: Int) : ServerEvent
     data object RemovedFromRoom : ServerEvent
     data class ActiveRooms(val rooms: List<RoomInfo>) : ServerEvent
     data class StartGameFailed(val reason: String) : ServerEvent
@@ -182,6 +189,15 @@ sealed interface ServerEvent {
     data class GameSnapshot(val snapshot: MatchSnapshot) : ServerEvent
     data object NoRunningGame : ServerEvent
     data class Leaderboard(val rows: List<LeaderboardRow>) : ServerEvent
+
+    // Play online: the forming group, pushed whenever it changes
+    data class SearchStatus(
+        val found: Int, // humans in the group, including us
+        val names: List<String>, // their display names
+        val secondsLeft: Int, // until bots fill the empty seats
+        val members: List<String> = emptyList(), // their member ids, same order (older servers: none)
+    ) : ServerEvent
+    data object SearchCancelled : ServerEvent
     data class ServerError(val message: String) : ServerEvent
 
     // Answers to client-hello. Not in the web client, which never says hello.
@@ -233,6 +249,7 @@ fun decodeServerExpr(expr: SExpr, trimmed: String = writeSExpr(expr)): ServerEve
     if (isSym(expr, "room-created")) return ServerEvent.RoomCreated
     if (isSym(expr, "room-joined")) return ServerEvent.RoomJoined
     if (isSym(expr, "room-left")) return ServerEvent.RoomLeft
+    if (isSym(expr, "search-cancelled")) return ServerEvent.SearchCancelled
     val ignored = ServerEvent.Ignored(trimmed)
     if (expr !is SList || expr.items.isEmpty()) return ignored
     val head = expr.items[0] as? Sym ?: return ignored
@@ -250,6 +267,13 @@ fun decodeServerExpr(expr: SExpr, trimmed: String = writeSExpr(expr)): ServerEve
         "game-aborted" -> return ServerEvent.GameAborted
 
         "room-closed" -> return ServerEvent.RoomClosed
+
+        "room-status" -> {
+            val name = rest.getOrNull(0)
+            val state = TableState.entries.firstOrNull { it.wire == (rest.getOrNull(1) as? Sym)?.name }
+            if (!isName(name) || state == null) return ignored
+            return ServerEvent.RoomStatus(memberName(name), state, asInt(rest.getOrNull(2)) ?: 0, asInt(rest.getOrNull(3)) ?: 0)
+        }
 
         "removed-from-room" -> return ServerEvent.RemovedFromRoom
 
@@ -412,6 +436,17 @@ fun decodeServerExpr(expr: SExpr, trimmed: String = writeSExpr(expr)): ServerEve
             )
         }
 
+        "search-status" -> {
+            val body = rest.getOrNull(0)
+            val found = asInt(assocValue(body, "found")) ?: return ignored
+            val secondsLeft = asInt(assocValue(body, "seconds-left")) ?: return ignored
+            val names = (assocValue(body, "names") as? SList)?.items?.filter(::isName)?.map(::memberName)
+            val members = (assocValue(body, "members") as? SList)?.items?.filter(::isName)?.map(::memberName)
+            return ServerEvent.SearchStatus(found, names ?: emptyList(), maxOf(0, secondsLeft), members ?: emptyList())
+        }
+
+        "search-cancelled" -> return ServerEvent.SearchCancelled
+
         "error" -> return ServerEvent.ServerError(writeSExpr(rest.getOrNull(0) ?: sym("unknown")))
 
         "protocol-ok" -> return ServerEvent.ProtocolOk(asInt(rest.getOrNull(0)) ?: return ignored)
@@ -510,6 +545,8 @@ sealed interface ClientCommand {
     data class LeaveRoom(val roomName: String, val email: String) : ClientCommand
     data class KickFromRoom(val roomName: String, val hostEmail: String, val targetEmail: String) : ClientCommand
     data object GetActiveRooms : ClientCommand
+    /** Asked with no user behind it, before an invite link offers to join its table. */
+    data class RoomStatus(val roomName: String) : ClientCommand
     data object Ping : ClientCommand
     data class AddBot(val roomName: String, val seat: Int? = null) : ClientCommand
     data class StartGame(val roomName: String) : ClientCommand
@@ -524,6 +561,11 @@ sealed interface ClientCommand {
     data class ReplaceWithBot(val email: String) : ClientCommand
     data class CloseGame(val email: String) : ClientCommand
     data object GetLeaderboard : ClientCommand
+
+    // Play online: search, give up, or stop waiting and fill the group with bots
+    data class FindMatch(val email: String) : ClientCommand
+    data class CancelSearch(val email: String) : ClientCommand
+    data class PlayBotsNow(val email: String) : ClientCommand
     /** The Android app's diagnostics: a JSON report the server keeps for fixing problems (privacy policy). */
     data class Diagnostics(val report: String) : ClientCommand
 }
@@ -541,6 +583,7 @@ fun encodeCommand(command: ClientCommand): String = when (command) {
     is ClientCommand.KickFromRoom ->
         message("kick-from-room", SStr(command.roomName), SStr(command.hostEmail), SStr(command.targetEmail))
     ClientCommand.GetActiveRooms -> message("get-active-rooms")
+    is ClientCommand.RoomStatus -> message("room-status", SStr(command.roomName))
     ClientCommand.Ping -> message("ping")
     is ClientCommand.AddBot -> if (command.seat == null) {
         message("add-bot-to-room", SStr(command.roomName))
@@ -567,5 +610,8 @@ fun encodeCommand(command: ClientCommand): String = when (command) {
     is ClientCommand.ReplaceWithBot -> message("replace-with-bot", SStr(command.email))
     is ClientCommand.CloseGame -> message("close-game", SStr(command.email))
     ClientCommand.GetLeaderboard -> message("get-leaderboard")
+    is ClientCommand.FindMatch -> message("find-match", SStr(command.email))
+    is ClientCommand.CancelSearch -> message("cancel-search", SStr(command.email))
+    is ClientCommand.PlayBotsNow -> message("play-bots-now", SStr(command.email))
     is ClientCommand.Diagnostics -> message("diagnostics", SStr(command.report))
 }

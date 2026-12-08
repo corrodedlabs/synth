@@ -296,6 +296,72 @@ class ProtocolTest {
         assertEquals("(close-game \"a@b\")", encodeCommand(ClientCommand.CloseGame("a@b")))
     }
 
+    // --- Play online ---
+
+    @Test
+    fun `decodes the search status, exactly as the plan writes it`() {
+        assertEquals(
+            ServerEvent.SearchStatus(2, listOf("Asha", "Birju"), 12),
+            decodeServerEvent("(search-status ((found . 2) (names . (\"Asha\" \"Birju\")) (seconds-left . 12)))"),
+        )
+    }
+
+    @Test
+    fun `decodes a lone searcher and an empty name list`() {
+        assertEquals(
+            ServerEvent.SearchStatus(1, listOf("Asha"), 5),
+            decodeServerEvent("(search-status ((found . 1) (names \"Asha\") (seconds-left . 5)))"),
+        )
+        assertEquals(
+            ServerEvent.SearchStatus(1, emptyList(), 0),
+            decodeServerEvent("(search-status ((found . 1) (names) (seconds-left . 0)))"),
+        )
+    }
+
+    @Test
+    fun `never counts below zero, and skips names it can't read`() {
+        assertEquals(
+            ServerEvent.SearchStatus(2, listOf("Asha", "Birju"), 0),
+            decodeServerEvent("(search-status ((found . 2) (names . (\"Asha\" 7 Birju)) (seconds-left . -1)))"),
+        )
+    }
+
+    @Test
+    fun `ignores a search status without its numbers`() {
+        for (frame in listOf("(search-status ((names \"Asha\")))", "(search-status)")) {
+            assertEquals(ServerEvent.Ignored(frame), decodeServerEvent(frame))
+        }
+    }
+
+    @Test
+    fun `decodes the end of a search, bare or in a list`() {
+        assertEquals(ServerEvent.SearchCancelled, decodeServerEvent("search-cancelled"))
+        assertEquals(ServerEvent.SearchCancelled, decodeServerEvent("(search-cancelled)"))
+    }
+
+    @Test
+    fun `lets the server's acknowledgements pass as nothing to act on`() {
+        // find-match answers searching, play-bots-now answers match-starting or
+        // not-searching: the status push and the match start carry the news
+        for (ack in listOf("searching", "match-starting", "not-searching")) {
+            assertEquals(ServerEvent.Ignored(ack), decodeServerEvent(ack))
+        }
+    }
+
+    @Test
+    fun `decodes the search errors as server errors`() {
+        for (error in listOf("already-in-match", "already-searching", "user-not-connected")) {
+            assertEquals(ServerEvent.ServerError(error), decodeServerEvent("(error $error)"))
+        }
+    }
+
+    @Test
+    fun `encodes the Play online commands`() {
+        assertEquals("(find-match \"a@b\")", encodeCommand(ClientCommand.FindMatch("a@b")))
+        assertEquals("(cancel-search \"a@b\")", encodeCommand(ClientCommand.CancelSearch("a@b")))
+        assertEquals("(play-bots-now \"a@b\")", encodeCommand(ClientCommand.PlayBotsNow("a@b")))
+    }
+
     @Test
     fun `uses sym helper consistently`() {
         assertEquals("x", sym("x").name)

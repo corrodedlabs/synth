@@ -47,6 +47,8 @@ class GameActivity : SDLActivity(), LifecycleOwner, SavedStateRegistryOwner {
     /** Why this phone's GPU can't run the table, or null when it can. */
     private var gpuProblem: String? = null
 
+    private val updates by lazy { AppUpdates(this, controller) }
+
     /** The table an invite link asked for, for "Play in browser" on a phone that can't run it. */
     private var inviteRoom: String? = null
 
@@ -110,6 +112,7 @@ class GameActivity : SDLActivity(), LifecycleOwner, SavedStateRegistryOwner {
         controller.resync()
         handleJoin(intent)
         controller.start()
+        updates.start()
         // By then the table has drawn and measured its frame rate.
         window.decorView.postDelayed({ diagnostics.send("start", settings = settings()) }, 20_000)
         controller.onHandFinished = { diagnostics.send("hand", settings = settings()) }
@@ -129,7 +132,10 @@ class GameActivity : SDLActivity(), LifecycleOwner, SavedStateRegistryOwner {
     override fun onResume() {
         super.onResume()
         registry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
-        if (gpuProblem == null) controller.foreground()
+        if (gpuProblem == null) {
+            controller.foreground()
+            updates.check()
+        }
     }
 
     override fun onPause() {
@@ -148,7 +154,10 @@ class GameActivity : SDLActivity(), LifecycleOwner, SavedStateRegistryOwner {
             backCallback?.let(onBackInvokedDispatcher::unregisterOnBackInvokedCallback)
         }
         registry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
-        if (gpuProblem == null) controller.onHandFinished = null
+        if (gpuProblem == null) {
+            controller.onHandFinished = null
+            updates.stop()
+        }
         super.onDestroy()
     }
 
@@ -170,10 +179,10 @@ class GameActivity : SDLActivity(), LifecycleOwner, SavedStateRegistryOwner {
     }
 
     private fun handleJoin(intent: Intent?) {
-        roomFrom(intent)?.let { controller.joinTarget = it }
+        roomFrom(intent)?.let(controller::offerJoin)
     }
 
-    /** The table in an invite link: respawnfi.com/?join=ROOM or synth28://join/ROOM. */
+    /** The table in an invite link: 28.corrodedlabs.com/?join=ROOM (or respawnfi.com, from before) or synth28://join/ROOM. */
     private fun roomFrom(intent: Intent?): String? {
         val data = intent?.data ?: return null
         val room = data.getQueryParameter("join") ?: data.lastPathSegment

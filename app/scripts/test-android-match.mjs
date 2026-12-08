@@ -3,7 +3,13 @@
 // installed, the Vite dev server, and a game server started with MATCH-TARGET=0, so the first hand ends the match:
 //   node scripts/test-android-match.mjs "http://localhost:5179/?server=ws://localhost:8082/test"
 // ADB_SERIAL picks the device and PHONE_SERVER is the server's address from the phone's side.
-// Screenshots land in /tmp/game-shots-android. It exits non-zero on any failure.
+// SCENARIO picks how they meet:
+//   friends (the default): the phone opens a table, the browser follows its invite link, the phone adds
+//     two bots and starts, and the socket drop and the trip to the background happen mid-hand;
+//   online: both press Play online, see each other on the search screen, the phone presses Play with
+//     bots now, and they play the match as partners. Give the server a longer lone wait, so the
+//     browser arrives in time: SEARCH-WAIT-ALONE=20 MATCH-TARGET=0 racket server.rkt --port 8082
+// Screenshots land in /tmp/game-shots-android (SHOTS overrides). It exits non-zero on any failure.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { chromium } from "playwright";
@@ -11,7 +17,8 @@ import { chromium } from "playwright";
 const URL = process.argv[2] ?? "http://localhost:5179/?server=ws://localhost:8082/test";
 const SERIAL = process.env.ADB_SERIAL ?? "emulator-5580";
 const PHONE_SERVER = process.env.PHONE_SERVER ?? "ws://10.0.2.2:8082/test";
-const SHOTS = "/tmp/game-shots-android";
+const SHOTS = process.env.SHOTS ?? "/tmp/game-shots-android";
+const ONLINE = process.env.SCENARIO === "online";
 // The installed app. Its classes keep the Kotlin package dev.synth.app.
 const APP = "com.respawnfi.twentyeight";
 mkdirSync(SHOTS, { recursive: true });
@@ -150,7 +157,8 @@ const phoneActs = async (state) => {
 const browser = await chromium.launch({
   ...(existsSync("/usr/bin/chromium") ? { executablePath: "/usr/bin/chromium" } : { channel: "chrome" }),
   headless: !process.env.HEADED,
-  args: ["--enable-unsafe-swiftshader", "--use-angle=swiftshader"],
+  // software GL for Linux CI; Chrome on macOS refuses it and has a real GPU
+  args: process.platform === "darwin" ? [] : ["--enable-unsafe-swiftshader", "--use-angle=swiftshader"],
 });
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
 page.on("pageerror", (error) => fail(`browser: ${error}`));
@@ -193,21 +201,84 @@ try {
   adb("shell", "input", "text", "Phone");
   adb("shell", "input", "keyevent", "KEYCODE_ESCAPE");
   await sleep(500);
-  await tapTag("target-quick").catch(() => undefined);
+  if (ONLINE) {
+    shot("0-start");
+    // The browser is ready first: the phone's lone wait is short, and a phone is slow to read.
+    await page.goto(URL);
+    await page.waitForSelector("#play-online", { state: "visible", timeout: 20000 });
+    await page.fill("#player-name", "Browser");
+    await tapTag("play-online");
+    for (let i = 0; i < 20 && (await phoneState()).phase !== "SEARCHING"; i++) await sleep(300);
+    check((await phoneState()).phase === "SEARCHING", "the phone is searching");
+    await sleep(1200);
+    shot("1-search-alone");
+    const alone = uiNodes();
+    check(["search-seconds", "search-bots-now", "search-cancel"].every((tag) => alone.some((n) => n.id === tag)),
+      "the search screen shows the seconds, Play with bots now and Cancel");
+    check(alone.filter((n) => n.id === "search-seat-empty").length === 3, "alone: three empty seats");
+
+    await page.click("#play-online");
+    await page.waitForFunction(() => window.__game.state().phase === "searching", null, { timeout: 15000 });
+    for (let i = 0; i < 30 && (await phoneState()).found !== "2"; i++) await sleep(300);
+    check((await phoneState()).found === "2", "the phone sees the browser in its group");
+    await page.waitForFunction(
+      () => document.getElementById("search-found").textContent.includes("2 of 4"), null, { timeout: 15000 });
+    await sleep(1200);
+    check(uiNodes().some((n) => n.id === "search-seat-found"), "the browser sits across the phone's search table");
+    shot("2-search-found");
+    await page.screenshot({ path: `${SHOTS}/2-search-found-browser.png` });
+
+    await tapTag("search-bots-now");
+    for (let i = 0; i < 30 && !["BIDDING", "CHOOSING_TRUMP", "PLAYING"].includes((await phoneState()).phase); i++) await sleep(400);
+    const seated = await phoneState();
+    check(seated.online === "true", "the phone is in an online match, with no lobby");
+    const views = (seated.seats ?? "").split(",");
+    check(/^browser-/.test(views[2] ?? "") && /^bot-/.test(views[1] ?? "") && /^bot-/.test(views[3] ?? ""),
+      `the browser is the phone's partner, with bots either side (${seated.seats})`);
+    await page.waitForFunction(() => window.__game.state().seatNames !== null, null, { timeout: 15000 });
+    check(await page.evaluate(() => window.__game.state().online), "the browser is in the same online match");
+    await sleep(2500);
+    shot("3-online-table");
+  } else {
+  await tapTag("friends-button");
+  await sleep(800);
+  check(hasTag("target-quick") && hasTag("target-classic") && hasTag("create-button"),
+    "the friends step offers Quick, Classic and Open a table");
+  shot("0-friends");
+  await tapTag("target-quick");
   await tapTag("create-button");
-  await sleep(3000);
-  if (hasTag("target-quick")) await tapTag("target-quick");
   for (let i = 0; i < 20 && (await phoneState()).phase !== "LOBBY"; i++) await sleep(500);
   const created = await phoneState();
   check(created.phase === "LOBBY", "the phone created a table");
   shot("1-lobby");
 
   await page.goto(URL);
-  await page.waitForSelector("#create-button", { state: "visible", timeout: 20000 });
+  await page.waitForSelector("#play-online", { state: "visible", timeout: 20000 });
+  // The start screen lists no tables now: ask the server for the phone's, then follow its invite link.
+  const phoneTable = await page.evaluate((server) => new Promise((resolve, reject) => {
+    const socket = new WebSocket(server);
+    const timer = setTimeout(() => reject(new Error("no open tables reported")), 10000);
+    socket.onopen = () => {
+      socket.send(`(connect-user "lister-${Date.now()}@game.local" "none")`);
+      setTimeout(() => socket.send("(get-active-rooms)"), 300);
+    };
+    socket.onmessage = ({ data }) => {
+      const name = String(data).match(/\(name \. "((?:[^"\\]|\\.)*)"\)/);
+      if (!String(data).startsWith("(active-rooms") || !name) return;
+      clearTimeout(timer);
+      socket.close();
+      resolve(JSON.parse(`"${name[1]}"`));
+    };
+  }), (() => {
+    const params = new globalThis.URL(URL).searchParams;
+    return params.get("server") ?? `ws://localhost:${params.get("port") ?? 8081}/test`;
+  })());
+  const joinUrl = new globalThis.URL(URL);
+  joinUrl.searchParams.set("join", phoneTable);
+  await page.goto(joinUrl.toString());
+  await page.waitForSelector("#join-link:not(.hidden)", { timeout: 20000 });
   await page.fill("#player-name", "Browser");
-  await page.click("#browse-button");
-  await page.waitForSelector(".room-row button", { timeout: 20000 });
-  await page.click(".room-row button");
+  await page.click("#join-link");
   await page.waitForFunction(() => window.__game.state().phase === "lobby", null, { timeout: 15000 });
   console.log("ok: the browser joined the phone's table");
 
@@ -216,9 +287,11 @@ try {
   await tapTag("add-bot");
   await sleep(1500);
   await tapTag("start-game");
+  }
 
-  let dropped = false;
-  let backgrounded = false;
+  // The online scenario plays straight through: the drop and the background are the friends table's.
+  let dropped = ONLINE;
+  let backgrounded = ONLINE;
   let handsSeen = 0;
   const started = Date.now();
   let phase = "";
@@ -290,7 +363,7 @@ try {
   check(phone.winner !== "null" && web.winner !== null, "both saw a winner");
   check(hasTag("match-over"), "the phone shows the match-over screen");
   check(phoneCardsPlayed > 0, `the phone played ${phoneCardsPlayed} cards by touch`);
-  check(dropped && backgrounded, "the drop and the background both happened");
+  if (!ONLINE) check(dropped && backgrounded, "the drop and the background both happened");
 
   check(adb("shell", "pidof", APP).trim() === pid, "the app stayed one process throughout");
   const crash = adb("logcat", "-d", "-b", "crash");

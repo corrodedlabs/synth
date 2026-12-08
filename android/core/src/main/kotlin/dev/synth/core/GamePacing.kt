@@ -14,6 +14,11 @@ data class GamePacingProfile(
     val cardPauseMs: Long,
     val dealCardStaggerMs: Long,
     val dealCompleteMs: Long,
+    // The dealer gathers, shuffles and cuts before a hand's first packets go
+    // out, then each round of four packets flies to the seats. Our own cards
+    // are revealed only once their packet has landed.
+    val shuffleMs: Long,
+    val dealRoundMs: Long,
     val trickReadMs: Long,
     val trickResolveMs: Long,
     // Individual presentation milestones.
@@ -46,6 +51,9 @@ fun gamePacing(speed: GameSpeed = GameSpeed.STANDARD, reducedMotion: Boolean = f
             cardPauseMs = 160,
             dealCardStaggerMs = 0,
             dealCompleteMs = 0,
+            // No shuffle or flying packets: the cards simply arrive.
+            shuffleMs = 0,
+            dealRoundMs = 0,
             trickReadMs = 900,
             trickResolveMs = 920,
             cardTravelMs = 0,
@@ -72,6 +80,10 @@ fun gamePacing(speed: GameSpeed = GameSpeed.STANDARD, reducedMotion: Boolean = f
         // next auction or trump event is presented.
         dealCardStaggerMs = dealCardStaggerMs,
         dealCompleteMs = dealCardStaggerMs * 3 + round(430 * scale),
+        // Gather, two overhand shuffles and a cut, then four packets of four:
+        // about two seconds in all at standard speed.
+        shuffleMs = round(3_600 * scale),
+        dealRoundMs = round(1_000 * scale),
         // All four cards remain readable before the winner is announced.
         trickReadMs = round(1_200 * scale),
         // Winner reveal plus collection must finish before the next lead.

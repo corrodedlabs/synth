@@ -228,6 +228,17 @@ static void draw_card(App *app, int card, const TablePose *pose, bool dimmed)
     simple_draw(&app->simple, &app->simple.quad, &clip, app->atlas_slot, &material);
 }
 
+/* A card back's edge, in the paper's own colour darkened, under the card itself. */
+static void draw_back_edge(App *app, const TablePose *pose)
+{
+    Table *t = &app->table;
+    mat4 clip = table_card_matrix(t, pose, CARD_W, CARD_H);
+    SimpleMaterial material = {.corner = 0.08f, .aspect = CARD_W / CARD_H};
+    table_atlas_uv(TABLE_BACK, material.uv);
+    material.tint = (SimpleColour){0.52f, 0.48f, 0.43f, 1};
+    simple_draw(&app->simple, &app->simple.quad, &clip, app->atlas_slot, &material);
+}
+
 static void draw_names(App *app)
 {
     Table *t = &app->table;
@@ -246,6 +257,46 @@ static void draw_names(App *app)
         bool active = t->active == seat;
         SimpleColour ink = active ? (SimpleColour){0.55f, 0.13f, 0.08f, 1} : (SimpleColour){0.10f, 0.09f, 0.08f, 0.85f};
         simple_text(&app->simple, &app->font, left, y, px, ink, name);
+    }
+}
+
+/* The dealer's face-down cards, lowest first: there's no depth buffer, so a pile is drawn from the table up. */
+static void draw_dealer_deck(App *app)
+{
+    Table *t = &app->table;
+    TablePose poses[TABLE_DECK];
+    int n = 0;
+    for (int i = 0; i < TABLE_DECK; i++)
+        if (table_back_pose(t, i, &poses[n]))
+            n++;
+    for (int i = 1; i < n; i++) {
+        TablePose p = poses[i];
+        int j = i - 1;
+        while (j >= 0 && poses[j].position.y > p.position.y) {
+            poses[j + 1] = poses[j];
+            j--;
+        }
+        poses[j + 1] = p;
+    }
+    /* A pile casts one shadow, not one per card: only a card with nothing lying on it casts. */
+    for (int i = 0; i < n; i++) {
+        bool covered = false;
+        for (int j = i + 1; j < n && !covered; j++) {
+            float dx = poses[j].position.x - poses[i].position.x, dz = poses[j].position.z - poses[i].position.z;
+            covered = dx * dx + dz * dz < 0.15f * 0.15f;
+        }
+        if (!covered)
+            draw_shadow(app, &poses[i], NULL, false);
+    }
+    /* Each card shows its edge: a darker rim just round it, deeper on the side towards us, so a pile reads
+     * as a stack of cards and not one sheet. Drawn with the card, so the card above covers all but the rim. */
+    for (int i = 0; i < n; i++) {
+        TablePose edge = poses[i];
+        edge.scale *= 1.035f;
+        edge.position.z += 0.012f * poses[i].scale;
+        edge.position.y -= 0.001f;
+        draw_back_edge(app, &edge);
+        draw_card(app, TABLE_BACK, &poses[i], false);
     }
 }
 
@@ -273,6 +324,7 @@ static void draw_table(App *app)
         draw_shadow(app, &pose, covered ? &next : NULL, in_fan);
     }
     draw_names(app);
+    draw_dealer_deck(app);
     bool any_legal = false;
     for (int i = 0; i < t->hand_count; i++)
         any_legal = any_legal || t->legal[t->hand[i]];
@@ -291,22 +343,24 @@ static const struct {
     const char *command;
 } DEMO[] = {
     {0.2, "seats You|Asha|Ravi|Meera"},
-    {0.3, "deal hearts-J spades-9 clubs-A diamonds-10"},
-    {0.31, "sound deal"},
-    {1.2, "deal spades-K hearts-Q clubs-8 diamonds-7"},
-    {1.21, "sound deal"},
-    {2.2, "active 1"},
-    {2.3, "play 1 hearts-9"},
-    {2.31, "sound card"},
-    {3.0, "active 2"},
-    {3.1, "play 2 hearts-A"},
-    {3.11, "sound card"},
-    {3.8, "active 3"},
-    {3.9, "play 3 hearts-7"},
-    {3.91, "sound card"},
-    {4.6, "active 0"},
-    {4.61, "sound turn"},
-    {4.7, "legal hearts-J hearts-Q"},
+    {0.3, "shuffle 0 3600 1000"},
+    {2.4, "deal hearts-J spades-9 clubs-A diamonds-10"},
+    {2.41, "sound deal"},
+    {3.2, "dealround 0 650"},
+    {3.85, "deal spades-K hearts-Q clubs-8 diamonds-7"},
+    {3.86, "sound deal"},
+    {4.8, "active 1"},
+    {4.9, "play 1 hearts-9"},
+    {4.91, "sound card"},
+    {5.6, "active 2"},
+    {5.7, "play 2 hearts-A"},
+    {5.71, "sound card"},
+    {6.4, "active 3"},
+    {6.5, "play 3 hearts-7"},
+    {6.51, "sound card"},
+    {7.2, "active 0"},
+    {7.21, "sound turn"},
+    {7.3, "legal hearts-J hearts-Q"},
 };
 
 int main(int argc, char **argv)
