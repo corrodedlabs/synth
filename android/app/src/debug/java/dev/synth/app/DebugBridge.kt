@@ -19,12 +19,12 @@ class DebugBridge : BroadcastReceiver() {
             "dump" -> TableBridge.command("dump")
             "drop" -> controller.dropSocket()
             "update-available", "update-ready" -> {
-                controller.updateDismissed = false
                 controller.updateOffer =
                     if (intent.getStringExtra("cmd") == "update-ready") UpdateOffer.READY else UpdateOffer.AVAILABLE
                 controller.startUpdate = { android.util.Log.i("synth", "update: start") }
                 controller.finishUpdate = { android.util.Log.i("synth", "update: restart") }
             }
+            "review" -> controller.requestReview?.invoke()
         }
     }
 }

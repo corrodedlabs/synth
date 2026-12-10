@@ -308,8 +308,10 @@ private fun StartScreen(controller: GameController, name: String, onName: (Strin
                 }
             } else {
                 val short = height < 600.dp
+                val updateVisible = controller.updateOffer != UpdateOffer.NONE
                 val rest = START_REST_HEIGHT - (if (friends) 0.dp else HOME_STEP_SAVING) +
-                    (if (short) 0.dp else 24.dp) + (if (invite != null) 98.dp else 0.dp)
+                    (if (short) 0.dp else 24.dp) + (if (invite != null) 98.dp else 0.dp) +
+                    (if (updateVisible) 116.dp else 0.dp)
                 val scale = minOf(
                     ((height - rest) / HOME_TABLE_HEIGHT).coerceIn(0.5f, 1f),
                     (maxWidth - 8.dp) / HOME_TABLE_WIDTH,
@@ -844,30 +846,101 @@ private fun ReconnectingScreen(controller: GameController) {
 }
 
 /**
- * A newer version on the Play Store, offered under the ways to play: never in a match, and "later" puts it away
- * until the app next starts. Once downloaded, a restart installs it.
+ * A newer version on the Play Store, shown as a clear elevated paper card with a filled primary button
+ * so players immediately notice it's tappable. Never shown in a match; stays visible on the start screen
+ * until updated. Once downloaded, a green "Restart to update" button installs it.
  */
 @Composable
 private fun UpdateNote(controller: GameController, compact: Boolean) {
     val offer = controller.updateOffer
-    if (offer == UpdateOffer.NONE || (controller.updateDismissed && offer != UpdateOffer.READY)) return
-    Spacer(Modifier.size(if (compact) 6.dp else 14.dp))
-    Stack(Modifier.testTag("update-note").padding(horizontal = 24.dp).widthIn(max = 340.dp), gap = 2.dp) {
+    if (offer == UpdateOffer.NONE) return
+    val accent = if (offer == UpdateOffer.READY) Green else Red
+    val pulse = if (offer == UpdateOffer.DOWNLOADING) {
+        val transition = rememberInfiniteTransition(label = "update-download")
+        transition.animateFloat(
+            initialValue = 0.35f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(700), RepeatMode.Reverse),
+            label = "dot",
+        ).value
+    } else 1f
+
+    Spacer(Modifier.size(if (compact) 8.dp else 14.dp))
+    Panel(
+        Modifier
+            .testTag("update-note")
+            .padding(horizontal = if (compact) 16.dp else 24.dp)
+            .widthIn(max = 360.dp)
+            .fillMaxWidth(),
+        borderColor = accent.copy(alpha = 0.42f),
+        padding = if (compact) 12.dp else 16.dp,
+        entering = true,
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(8.dp).alpha(pulse).background(accent, CircleShape))
+            Txt(
+                when (offer) {
+                    UpdateOffer.READY -> "Update ready to install"
+                    UpdateOffer.DOWNLOADING -> "Downloading update…"
+                    else -> "New update available"
+                },
+                size = if (compact) 17 else 19,
+                weight = FontWeight.W600,
+                color = accent,
+            )
+        }
+        Spacer(Modifier.size(4.dp))
         Txt(
             when (offer) {
-                UpdateOffer.READY -> "The new version is ready."
-                UpdateOffer.DOWNLOADING -> "Downloading the new version…"
-                else -> "A new version of 28 is out."
+                UpdateOffer.READY -> "Restart now to switch to the new version."
+                UpdateOffer.DOWNLOADING -> "You can keep playing while it finishes."
+                else -> "Tap below to get the latest version of 28."
             },
-            size = if (compact) 16 else 18,
-            italic = true,
+            size = if (compact) 15 else 16,
+            opacity = 0.78f,
         )
         when (offer) {
-            UpdateOffer.AVAILABLE -> Row(horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.CenterVertically) {
-                LinkButton("update", { controller.startUpdate?.invoke() }, Modifier.testTag("update-now"), size = 18)
-                LinkButton("later", { controller.updateDismissed = true }, Modifier.testTag("update-later"), size = 16)
+            UpdateOffer.AVAILABLE -> {
+                Spacer(Modifier.size(if (compact) 10.dp else 12.dp))
+                Pressable(
+                    onClick = { controller.startUpdate?.invoke() },
+                    modifier = Modifier.testTag("update-now").heightIn(min = 44.dp),
+                    shape = RoundedCornerShape(8.dp),
+                    fill = Red,
+                    border = Color(0xFF7C2C21),
+                ) {
+                    Txt(
+                        "Update now",
+                        Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                        size = if (compact) 17 else 18,
+                        weight = FontWeight.W600,
+                        color = PaperLight,
+                        spacing = 0.6f,
+                    )
+                }
             }
-            UpdateOffer.READY -> LinkButton("restart to update", { controller.finishUpdate?.invoke() }, Modifier.testTag("update-restart"), size = 18)
+            UpdateOffer.READY -> {
+                Spacer(Modifier.size(if (compact) 10.dp else 12.dp))
+                Pressable(
+                    onClick = { controller.finishUpdate?.invoke() },
+                    modifier = Modifier.testTag("update-restart").heightIn(min = 44.dp),
+                    shape = RoundedCornerShape(8.dp),
+                    fill = Green,
+                    border = Green,
+                ) {
+                    Txt(
+                        "Restart to update",
+                        Modifier.padding(horizontal = 22.dp, vertical = 8.dp),
+                        size = if (compact) 17 else 18,
+                        weight = FontWeight.W600,
+                        color = PaperLight,
+                        spacing = 0.6f,
+                    )
+                }
+            }
             else -> {}
         }
     }

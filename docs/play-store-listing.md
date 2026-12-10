@@ -1,197 +1,302 @@
-# Google Play listing: Jack & Nine: 28 Card Game
+# Google Play listing: 28 Card Game - Twenty Eight
 
-Copy for the store listing (Play Console → Grow → Store presence → Main store listing). Limits: app name 30
-characters, short description 80, full description 4000. The Hindi and Malayalam versions go in as translations
-(Store presence → Store listings → Add translation). Have a native speaker read them before publishing.
+Copy and asset playbook for `com.respawnfi.twentyeight` (Play Console → Grow users → Store presence → Main store
+listing). Limits: app name 30 characters, short description 80, full description 4000.
 
-Store settings (Play Console → Grow → Store presence → Store settings, and App content → Privacy policy):
-website `https://28.corrodedlabs.com`, privacy policy `https://28.corrodedlabs.com/privacy/`. Both were on
-respawnfi.com until 0.2.
+Store settings (Play Console → Grow users → Store presence → Store settings, and App content → Privacy policy):
+- **Category:** Games → Card
+- **Game Tags (5):** `Card`, `Casual`, `Strategy`, `Table game`, `Trick-taking` *(play-mode and art-style badges like `Multiplayer` / `Stylized` are auto-assigned by Google Play)*
+- **Website:** `https://28.corrodedlabs.com`
+- **Privacy policy:** `https://28.corrodedlabs.com/privacy/`
 
-Keywords people search for, used naturally below: 28 card game, twenty eight, 28 game online, play with
-friends, card game with bots, trump card game, Indian card game.
+Target keywords woven naturally into metadata: `28 card game`, `twenty eight`, `thuruppu`, `28 online`,
+`multiplayer`, `trick-taking`, `play with friends`, `card game with bots`, `trump card game`, `no ads`,
+`irupathiyettu`, `Indian card game`, `taash`.
 
-## English (en-IN, also en-US)
+---
+
+## English — United States (`en-US`, default listing)
 
 **App name** (27/30)
 
 > 28 Card Game - Twenty Eight
 
-Every 28 app that ranks puts both "28" and "Twenty Eight" in its name, and "Jack & Nine" is not something anyone
-searches for. If you want to keep the brand, use "Twenty Eight 28: Jack & Nine" (28/30).
-
 **Short description** (80/80)
 
-> Play 28 (Twenty-Eight) online with friends or bots. Bid, hide trump, win tricks.
+> Play 28 (Twenty-Eight) online multiplayer with friends or bots. Bid, hide trump.
 
 **Full description**
 
-> Play 28, the card game families and friends play across India, on your phone. Press Play online and sit
-> down with other players in seconds, bring three friends wherever they are, or play against bots any time.
+> Play 28 (Twenty-Eight), the classic 4-player trick-taking card game loved across India, right on your phone —
+> completely ad-free with no signup required. Tap Play online to sit down with other players in seconds, invite
+> friends on WhatsApp to a private table, or practice anytime against smart bots.
 >
-> HOW 28 PLAYS
-> • Four players, two teams. Your partner sits opposite you.
-> • Everyone gets four cards, then the auction: bid how many of the 28 points your team will take. Bids start at 16.
-> • The highest bidder picks the trump suit in secret. It stays hidden until someone can't follow suit and asks to
->   see it.
-> • Eight tricks. Jacks are worth 3, nines 2, aces and tens 1. Make your bid and your team scores; fall short and
->   you're set.
+> WHY PLAYERS LOVE THIS 28 CARD GAME
+> • No ads, no popups, no coin paywalls, and no account signup.
+> • Hand-drawn brush-ink cards on warm paper, shuffled, cut, and dealt four at a time like a real table.
+> • Authentic 28 rules: J 9 A 10 point order, hidden trump (Thuruppu), asking to reveal trump, and bids from 16 to 28.
+> • Fast 30-second turn timer and automatic reconnect so matches keep moving smoothly.
 >
-> PLAY ONLINE
-> • One tap finds other players. Bots fill any empty seat, so a game starts within seconds.
-> • The first two people a search brings together sit as partners.
+> PLAY ONLINE MULTIPLAYER
+> • One tap matches you with live online players; smart bots fill any open seats so a full table starts in seconds.
+> • The first two human players matched together sit opposite each other as partners.
 >
-> PLAY WITH FRIENDS
-> • Open a table and send the link on WhatsApp. Friends tap it and join your table.
-> • A link to a table that's full or finished says so, instead of leaving you waiting.
-> • Empty seats? Add bots and start right away.
-> • Send emotes across the table while you play.
+> PLAY WITH FRIENDS ON WHATSAPP
+> • Open a private table and share the link on WhatsApp or any messenger — friends tap once to join.
+> • Empty seats? Add bots and start immediately.
+> • Send quick emotes across the table during play.
 >
-> PLAY WITH BOTS
-> • Bots that bid, pick trump and play by the rules, ready whenever you are.
-> • Quick matches (first to 2) for a short game, Classic (first to 6) for a long one.
+> PLAY WITH SMART BOTS
+> • Play solo anytime against bots that bid, pick trump, and follow authentic 28 strategy.
+> • Choose Quick matches (first to 2) for a 5-minute break or Classic (first to 6) for a full session.
 >
-> MADE FOR 28
-> • Hand-drawn brush-ink cards on warm paper, shuffled and dealt the way a real table does it: four at a time.
-> • Simple scoring: make your bid for +1 (+2 from 20), fall short for −1 (−2 from 20).
-> • The real rules: J 9 A 10 order, the hidden trump, asking for the trump, bids from 16 to 28.
-> • Free to play. No signup needed.
+> HOW 28 (TWENTY-EIGHT) PLAYS
+> • 4 players in 2 partnerships; your partner sits opposite you.
+> • Everyone is dealt 4 cards for the auction: bid how many of the 28 points your team will capture (bids 16–28).
+> • The highest bidder picks the trump suit in secret. It stays hidden until a player cannot follow suit and asks to
+>   reveal trump.
+> • 8 tricks total. Card points: Jack = 3, Nine = 2, Ace = 1, Ten = 1 (K, Q, 8, 7 = 0). Make your bid for +1 (+2 on
+>   bids of 20+); fall short and you are set for −1 (−2 on 20+).
 >
-> Also playable in any browser at 28.corrodedlabs.com.
+> Also playable in any web browser at 28.corrodedlabs.com.
 >
-> Known as Twenty-Eight, 28 or Irupathiyettu (ഇരുപത്തിയെട്ട്), the trump game, and a close cousin of 29 and 56.
+> Known as Twenty-Eight, 28, Thuruppu, or Irupathiyettu (ഇരുപത്തിയെട്ട്) — the classic South Asian trump card game
+> and close cousin of 29 (Twenty-Nine) and 56.
 
-## Hindi (hi-IN)
+---
 
-**App name** (25/30)
-
-> 28 कार्ड गेम: Jack & Nine
-
-**Short description** (71/80)
-
-> दोस्तों या बॉट्स के साथ 28 खेलें। बोली लगाएँ, ट्रम्प छुपाएँ, हाथ जीतें।
-
-**Full description**
-
-> 28, वह ताश का खेल जो पूरे भारत में परिवार और दोस्त खेलते हैं, अब आपके फ़ोन पर। ऑनलाइन खेलें दबाइए और सेकंडों में
-> दूसरे खिलाड़ियों के साथ बैठिए, दोस्त कहीं भी हों उनके साथ एक टेबल पर बैठिए, या जब मन करे बॉट्स के साथ खेलिए।
->
-> 28 कैसे खेलते हैं
-> • चार खिलाड़ी, दो टीमें। आपका साथी आपके सामने बैठता है।
-> • सबको चार पत्ते मिलते हैं, फिर बोली: आपकी टीम 28 में से कितने अंक लेगी। बोली 16 से शुरू होती है।
-> • सबसे ऊँची बोली वाला चुपचाप ट्रम्प चुनता है। जब तक कोई रंग न मिला पाए और ट्रम्प न माँगे, वह छुपा रहता है।
-> • आठ हाथ। गुलाम 3 अंक, नहला 2, इक्का और दहला 1-1। बोली पूरी करें तो टीम को अंक मिलते हैं, कम रहें तो अंक कटते हैं।
->
-> ऑनलाइन खेलें
-> • एक टैप में दूसरे खिलाड़ी मिलते हैं। खाली सीटों पर बॉट बैठते हैं, इसलिए खेल सेकंडों में शुरू।
->
-> दोस्तों के साथ खेलें
-> • टेबल खोलिए और लिंक WhatsApp पर भेजिए। दोस्त टैप करके आपकी टेबल पर आ जाते हैं।
-> • भरी हुई या ख़त्म हो चुकी टेबल का लिंक यह बता देता है।
-> • सीट खाली है? बॉट जोड़िए और तुरंत शुरू कीजिए।
->
-> बॉट्स के साथ खेलें
-> • बॉट्स नियमों से बोली लगाते हैं, ट्रम्प चुनते हैं और खेलते हैं, जब चाहें।
-> • छोटा खेल (2 तक) या क्लासिक (6 तक)।
->
-> • हाथ से बने ब्रश-इंक पत्ते, असली खेल की तरह फेंटे और चार-चार बाँटे जाते हैं।
-> • आसान अंक: बोली पूरी करें तो +1 (20 से +2), कम रहें तो −1 (20 से −2)।
-> • असली नियम: J 9 A 10 का क्रम, छुपा ट्रम्प, 16 से 28 तक बोली।
-> • मुफ़्त। साइन-अप की ज़रूरत नहीं।
->
-> ब्राउज़र में भी खेलें: 28.corrodedlabs.com
-
-## Malayalam (ml-IN)
+## English — India (`en-IN`, add translation — #1 device language)
 
 **App name** (27/30)
 
-> 28 കാർഡ് ഗെയിം: Jack & Nine
+> 28 Card Game - Twenty Eight
 
-**Short description** (73/80)
+**Short description** (79/80)
 
-> കൂട്ടുകാരോടോ ബോട്ടുകളോടോ 28 കളിക്കൂ. ലേലം വിളിക്കൂ, തുറുപ്പ് ഒളിപ്പിക്കൂ.
+> Play 28 (Thuruppu) online multiplayer with friends or bots. No ads, real rules.
 
 **Full description**
 
-> കുടുംബവും കൂട്ടുകാരും ഒത്തുകൂടുമ്പോൾ കളിക്കുന്ന 28 ഇനി നിങ്ങളുടെ ഫോണിൽ. ഓൺലൈനായി കളിക്കൂ അമർത്തി നിമിഷങ്ങൾക്കകം
-> മറ്റ് കളിക്കാരോടൊപ്പം ഇരിക്കാം, കൂട്ടുകാർ എവിടെയായാലും അവരോടൊപ്പം ഒരു മേശയിൽ ഇരിക്കാം, അല്ലെങ്കിൽ എപ്പോൾ
-> വേണമെങ്കിലും ബോട്ടുകളോട് കളിക്കാം.
+> Play 28 (Twenty-Eight / Thuruppu), the classic 4-player Indian trick-taking card game families and friends play
+> together — now on your phone with zero ads and no signup. Tap Play online to join a multiplayer table in seconds,
+> share a table link on WhatsApp with friends, or play anytime against smart bots.
+>
+> MADE FOR REAL 28 PLAYERS
+> • Zero ads, zero coin shops, and no login or signup needed.
+> • Hand-drawn brush-ink cards on warm paper, shuffled and dealt four at a time just like a real table.
+> • Authentic 28 / Thuruppu rules: J 9 A 10 ranking, secret hidden trump, asking to reveal trump, and bids 16–28.
+> • Simple match scoring: make your bid for +1 (+2 from 20), fall short for −1 (−2 from 20).
+> • Built-in 30-second turn timer and quick reconnect on mobile data drops.
+>
+> PLAY ONLINE MULTIPLAYER
+> • One tap finds other 28 players online. Bots fill any empty seat so your match starts in seconds.
+> • The first two people matched together sit opposite each other as partners.
+>
+> PLAY WITH FRIENDS ON WHATSAPP
+> • Create a private table and drop the invite link in your WhatsApp group — friends tap and join directly.
+> • Short on players? Add bots to empty seats and start right away.
+> • React with emotes across the table while you play.
+>
+> PLAY WITH BOTS ANYTIME
+> • Smart bots that bid, hide trump, and play by the real rules whenever you want a quick game.
+> • Quick match (first to 2) or Classic match (first to 6).
+>
+> HOW 28 PLAYS
+> • Four players, two teams; your partner sits across from you.
+> • Four cards dealt first, then bid 16 to 28 on how many points your team will take.
+> • The highest bidder selects the hidden trump (Thuruppu) in secret. It remains face-down until someone cannot follow
+>   suit and asks to see it.
+> • Eight tricks: Jacks = 3, Nines = 2, Aces = 1, Tens = 1.
+>
+> Also playable in any browser at 28.corrodedlabs.com.
+>
+> Known across India as 28, Twenty-Eight, Thuruppu, Irupathiyettu (ഇരുപത്തിയെട്ട്), and Taash — a close cousin of 29
+> (Twenty-Nine) and 56.
+
+---
+
+## English — United Kingdom (`en-GB`, add translation — #2 device language, Gulf/UK diaspora)
+
+**App name** (27/30)
+
+> 28 Card Game - Twenty Eight
+
+**Short description** (79/80)
+
+> Play 28 (Twenty-Eight / Thuruppu) online with friends or bots. Bid, hide trump.
+
+**Full description**
+
+> Same as `en-IN` above (copy-paste into `en-GB` so UK, UAE, Qatar, and Kuwait diaspora players on `en_GB` devices
+> see Thuruppu, multiplayer, WhatsApp invites, and ad-free messaging).
+
+---
+
+## Malayalam (`ml-IN`)
+
+Have a native speaker review before publishing.
+
+**App name** (23/30)
+
+> 28 ചീട്ടുകളി - തുറുപ്പ്
+
+**Short description** (67/80)
+
+> കൂട്ടുകാരോടോ ബോട്ടുകളോടോ 28 ഓൺലൈനായി കളിക്കൂ. ലേലം, രഹസ്യ തുറുപ്പ്.
+
+**Full description**
+
+> കുടുംബവും കൂട്ടുകാരും ഒത്തുകൂടുമ്പോൾ കളിക്കുന്ന 28 (ഇരുപത്തിയെട്ട് / തുറുപ്പ്) ഇനി നിങ്ങളുടെ ഫോണിൽ — പരസ്യങ്ങളില്ല,
+> സൈൻ-അപ്പ് വേണ്ട. ഓൺലൈനായി കളിക്കൂ അമർത്തി നിമിഷങ്ങൾക്കകം മറ്റ് കളിക്കാരോടൊപ്പം ഇരിക്കാം, WhatsApp ലിങ്ക് വഴി
+> കൂട്ടുകാരെ മേശയിലേക്ക് ക്ഷണിക്കാം, അല്ലെങ്കിൽ എപ്പോൾ വേണമെങ്കിലും സ്മാർട്ട് ബോട്ടുകളോട് കളിക്കാം.
+>
+> എന്തുകൊണ്ട് ഈ 28 ചീട്ടുകളി?
+> • പരസ്യങ്ങളില്ല, സൈൻ-അപ്പ് വേണ്ട, പൂർണ്ണമായും സൗജന്യം.
+> • കൈകൊണ്ട് വരച്ച ബ്രഷ്-മഷി ചീട്ടുകൾ, യഥാർത്ഥ കളി പോലെ കശക്കി നാലെണ്ണം വീതം വിളമ്പും.
+> • യഥാർത്ഥ 28 / തുറുപ്പ് നിയമങ്ങൾ: J 9 A 10 ക്രമം, മറഞ്ഞ തുറുപ്പ്, 16 മുതൽ 28 വരെ ലേലം.
+> • ലളിതമായ പോയിന്റ്: ലേലം നേടിയാൽ +1 (20 മുതൽ +2), കുറഞ്ഞാൽ −1 (20 മുതൽ −2).
+>
+> ഓൺലൈൻ മൾട്ടിപ്ലെയർ
+> • ഒറ്റ ടാപ്പിൽ മറ്റ് കളിക്കാരെ കണ്ടെത്താം. ഒഴിഞ്ഞ സീറ്റുകളിൽ ബോട്ടുകൾ ഇരിക്കും, കളി നിമിഷങ്ങൾക്കകം തുടങ്ങും.
+> • ഒരുമിച്ച് ലഭിക്കുന്ന ആദ്യ രണ്ട് കളിക്കാർ പങ്കാളികളായി എതിർവശത്ത് ഇരിക്കും.
+>
+> കൂട്ടുകാരോടൊപ്പം (WhatsApp)
+> • ഒരു മേശ തുറന്ന് ലിങ്ക് WhatsApp-ൽ അയയ്ക്കൂ. കൂട്ടുകാർ ടാപ്പ് ചെയ്ത് നിങ്ങളുടെ മേശയിൽ ചേരും.
+> • ആളില്ലേ? ബോട്ടുകളെ ചേർത്ത് ഉടനെ തുടങ്ങാം.
+> • കളിക്കിടെ ഇമോട്ടുകൾ അയയ്ക്കാം.
+>
+> ബോട്ടുകളോടൊപ്പം
+> • നിയമപ്രകാരം ലേലം വിളിക്കുന്ന, തുറുപ്പ് പിടിക്കുന്ന ബോട്ടുകൾ എപ്പോഴും തയ്യാർ.
+> • ചെറിയ കളി (2 വരെ) അല്ലെങ്കിൽ ക്ലാസിക് (6 വരെ).
 >
 > 28 എങ്ങനെ കളിക്കാം
 > • നാല് കളിക്കാർ, രണ്ട് ടീമുകൾ. നിങ്ങളുടെ പങ്കാളി എതിർവശത്ത് ഇരിക്കും.
-> • എല്ലാവർക്കും നാല് ചീട്ട്, പിന്നെ ലേലം: 28-ൽ എത്ര പോയിന്റ് നിങ്ങളുടെ ടീം നേടുമെന്ന് വിളിക്കുക. ലേലം 16-ൽ തുടങ്ങും.
-> • ഏറ്റവും ഉയർന്ന ലേലക്കാരൻ രഹസ്യമായി തുറുപ്പ് തിരഞ്ഞെടുക്കും. ആർക്കെങ്കിലും ഇറക്കാൻ നിറമില്ലാതെ തുറുപ്പ് ചോദിക്കും വരെ
->   അത് മറഞ്ഞിരിക്കും.
-> • എട്ട് കൈ. ഗുലാന് 3, ഒമ്പതിന് 2, ആസിനും പത്തിനും 1 വീതം. ലേലം നേടിയാൽ ടീമിന് പോയിന്റ്, കുറഞ്ഞാൽ പോയിന്റ് പോകും.
->
-> ഓൺലൈനായി
-> • ഒറ്റ ടാപ്പിൽ മറ്റ് കളിക്കാരെ കണ്ടെത്താം. ഒഴിഞ്ഞ സീറ്റുകളിൽ ബോട്ടുകൾ ഇരിക്കും, കളി നിമിഷങ്ങൾക്കകം തുടങ്ങും.
->
-> കൂട്ടുകാരോടൊപ്പം
-> • ഒരു മേശ തുറന്ന് ലിങ്ക് WhatsApp-ൽ അയയ്ക്കൂ. കൂട്ടുകാർ ടാപ്പ് ചെയ്ത് നിങ്ങളുടെ മേശയിൽ ചേരും.
-> • നിറഞ്ഞതോ കഴിഞ്ഞതോ ആയ മേശയുടെ ലിങ്ക് അത് പറയും.
-> • ആളില്ലേ? ബോട്ടുകളെ ചേർത്ത് ഉടനെ തുടങ്ങാം.
->
-> ബോട്ടുകളോടൊപ്പം
-> • നിയമപ്രകാരം ലേലം വിളിക്കുന്ന, തുറുപ്പ് പിടിക്കുന്ന ബോട്ടുകൾ, എപ്പോഴും തയ്യാർ.
-> • ചെറിയ കളി (2 വരെ) അല്ലെങ്കിൽ ക്ലാസിക് (6 വരെ).
->
-> • കൈകൊണ്ട് വരച്ച ബ്രഷ്-മഷി ചീട്ടുകൾ, യഥാർത്ഥ കളി പോലെ കശക്കി നാലെണ്ണം വീതം വിളമ്പും.
-> • ലളിതമായ പോയിന്റ്: ലേലം നേടിയാൽ +1 (20 മുതൽ +2), കുറഞ്ഞാൽ −1 (20 മുതൽ −2).
-> • യഥാർത്ഥ നിയമങ്ങൾ: J 9 A 10 ക്രമം, മറഞ്ഞ തുറുപ്പ്, 16 മുതൽ 28 വരെ ലേലം.
-> • സൗജന്യം. സൈൻ-അപ്പ് വേണ്ട.
+> • എല്ലാവർക്കും നാല് ചീട്ട്, പിന്നെ ലേലം: 28-ൽ എത്ര പോയിന്റ് നിങ്ങളുടെ ടീം നേടുമെന്ന് വിളിക്കുക (16 മുതൽ 28 വരെ).
+> • ഏറ്റവും ഉയർന്ന ലേലക്കാരൻ രഹസ്യമായി തുറുപ്പ് തിരഞ്ഞെടുക്കും. ആർക്കെങ്കിലും ഇറക്കാൻ നിറമില്ലാതെ തുറുപ്പ് ചോദിക്കും
+>   വരെ അത് മറഞ്ഞിരിക്കും.
+> • എട്ട് കൈ. ഗുലാന് 3, ഒമ്പതിന് 2, ആസിനും പത്തിനും 1 വീതം.
 >
 > ബ്രൗസറിലും കളിക്കാം: 28.corrodedlabs.com
 
-## Screenshots, in this order
+---
 
-Made by `app/scripts/bake-store.mjs` from real screenshots of the app, and kept in `android/icon/store/`:
-`screenshot-1.png` to `screenshot-5.png` (1080 × 1920) and `feature-graphic-1024x500.png`. Upload them in
-this order. The captions are English; for the Hindi and Malayalam listings, translate the captions in the
-script and bake again.
+## Hindi (`hi-IN`)
 
-1. The table mid-trick: "Play 28 online"
-2. Play online finding players: "A full table in seconds"
-3. The auction: "Bid from 16 to 28"
-4. Choosing trump: "Pick trump in secret"
-5. MADE result: "Make your bid"
+Have a native speaker review before publishing.
 
-Tablets take the same five, from the app on a 16:9 tablet in landscape (Play allows only 16:9 or 9:16 there):
-`tablet-7in-1.png` … `tablet-7in-5.png` (1920 × 1080) for 7-inch, and `tablet-10in-1.png` …
-`tablet-10in-5.png` (2560 × 1440) for 10-inch. Bake them with `node scripts/bake-store.mjs --tablet <folder of
-tablet screenshots>`, named like the phone ones.
+**App name** (25/30)
 
-A sixth, the lobby with the WhatsApp invite ("Invite friends on WhatsApp"), is worth adding when it can be
-captured: put `lobby.png` back in the script's list before the result.
+> 28 ताश कार्ड गेम - ऑनलाइन
+
+**Short description** (72/80)
+
+> दोस्तों या बॉट्स के साथ 28 ताश ऑनलाइन खेलें। बोली लगाएँ, ट्रम्प छुपाएँ।
+
+**Full description**
+
+> 28 (ट्वेंटी-एट), वह क्लासिक ताश का खेल जो पूरे भारत में परिवार और दोस्त खेलते हैं, अब आपके फ़ोन पर — बिना किसी
+> विज्ञापन और बिना साइन-अप के। ऑनलाइन खेलें दबाइए और सेकंडों में दूसरे खिलाड़ियों के साथ बैठिए, WhatsApp पर लिंक
+> भेजकर दोस्तों को बुलाइए, या जब मन करे स्मार्ट बॉट्स के साथ खेलिए।
+>
+> इस 28 कार्ड गेम की ख़ासियत
+> • कोई विज्ञापन नहीं, कोई साइन-अप नहीं, पूरी तरह मुफ़्त।
+> • हाथ से बने ब्रश-इंक पत्ते, असली खेल की तरह फेंटे और चार-चार बाँटे जाते हैं।
+> • असली 28 नियम: J 9 A 10 का क्रम, छुपा हुआ ट्रम्प (तुरुप), 16 से 28 तक बोली।
+> • आसान अंक: बोली पूरी करें तो +1 (20 से +2), कम रहें तो −1 (20 से −2)।
+>
+> ऑनलाइन मल्टीप्लेयर
+> • एक टैप में दूसरे खिलाड़ी मिलते हैं। खाली सीटों पर बॉट बैठते हैं, इसलिए खेल सेकंडों में शुरू होता है।
+> • एक साथ मिलने वाले पहले दो खिलाड़ी पार्टनर बनकर आमने-सामने बैठते हैं।
+>
+> दोस्तों के साथ खेलें (WhatsApp)
+> • टेबल खोलिए और लिंक WhatsApp पर भेजिए। दोस्त टैप करके सीधे आपकी टेबल पर आ जाते हैं।
+> • सीट खाली है? बॉट जोड़िए और तुरंत शुरू कीजिए।
+> • खेल के दौरान टेबल पर इमोट भेजें।
+>
+> बॉट्स के साथ खेलें
+> • स्मार्ट बॉट्स नियमों से बोली लगाते हैं, ट्रम्प चुनते हैं और खेलते हैं।
+> • छोटा खेल (2 तक) या क्लासिक (6 तक)।
+>
+> 28 कैसे खेलते हैं
+> • चार खिलाड़ी, दो टीमें। आपका साथी आपके सामने बैठता है।
+> • सबको चार पत्ते मिलते हैं, फिर बोली: आपकी टीम 28 में से कितने अंक लेगी (बोली 16 से 28)।
+> • सबसे ऊँची बोली वाला चुपचाप ट्रम्प चुनता है। जब तक कोई रंग न मिला पाए और ट्रम्प न माँगे, वह छुपा रहता है।
+> • आठ हाथ। गुलाम 3 अंक, नहला 2, इक्का और दहला 1-1।
+>
+> ब्राउज़र में भी खेलें: 28.corrodedlabs.com
+
+---
+
+## Visual Assets & Store Listing Experiments
+
+All Play Store art lives in `android/icon/store/` and is baked by `app/scripts/bake-store.mjs` (with the Vite dev
+server up: `cd app && npm run dev -- --port 5179`):
+
+```sh
+cd app
+node scripts/bake-store.mjs <raw screenshots dir>                  # en screenshots + icon variants + feature graphic
+node scripts/bake-store.mjs --lang=hi <raw screenshots dir>        # android/icon/store/hi-IN/screenshot-1..5.png
+node scripts/bake-store.mjs --lang=ml <raw screenshots dir>        # android/icon/store/ml-IN/screenshot-1..5.png
+node scripts/bake-store.mjs --icons-only                           # only icon variants + feature graphic
+node scripts/bake-store.mjs --tablet <tablet screenshots dir>      # 7-inch & 10-inch landscape tablet screenshots
+```
+
+### App Icon Store Listing Experiment
+Keep `play-icon-512.png` as the Control and A/B test the two card-forward variants (Play Console → Grow users →
+Store presence → Store listing experiments, 7–14 days, target 90% confidence):
+- **Control:** `android/icon/store/play-icon-512.png` (current red ensō + `28` on paper)
+- **Variant A (recommended):** `android/icon/store/play-icon-variant-ink.png` (sumi-ink backdrop, fanned `J♥` & `9♠`
+  brush-ink cards + bold crimson `28` seal — high contrast against Play's white search grid)
+- **Variant B:** `android/icon/store/play-icon-variant-crimson.png` (vermilion backdrop, fanned `J♥` & `9♠` cards +
+  bold ivory `28` seal)
+
+### Screenshots, in listing order (high-contrast dark sumi-ink frames)
+Upload `android/icon/store/screenshot-1.png` … `screenshot-5.png` for `en-US` / `en-IN` / `en-GB`, and the matching
+localized sets from `android/icon/store/hi-IN/` and `android/icon/store/ml-IN/`:
+
+1. `screenshot-1.png` — **Play 28 Online** (`NO ADS · NO SIGNUP`, full 8-card hand mid-trick with revealed trump)
+2. `screenshot-2.png` — **Play With Friends** (`WHATSAPP INVITE`, private table lobby with share link & bots)
+3. `screenshot-3.png` — **Bid 16 to 28** (`CLASSIC AUCTION`, real Android bidding grid)
+4. `screenshot-4.png` — **Hide the Trump** (`HIDDEN THURUPPU`, secret 4-suit trump picker)
+5. `screenshot-5.png` — **Instant 28 Tables** (`HAND-DRAWN CARDS`, start screen with online & friends entry)
+
+### Promo Video
+Upload a tight 20–30 s gameplay clip (cards shuffling, dealing 4-at-a-time, trump reveal — action in the first 3
+seconds, no slow intro) to YouTube and paste its URL into the listing's Promo Video field.
+
+---
 
 ## What's new (release notes)
 
-Play Console → the release → Release notes. At most 500 characters per language. Have a native speaker read
-the Hindi and Malayalam before publishing.
+Play Console → the release → Release notes. At most 500 characters per language.
 
 ```
+<en-US>
+• Play online: one tap finds other players, and bots fill any empty seat so you start in seconds.
+• 30 seconds a turn: the last ten count down beside "Your turn", and if time runs out a card is played for you.
+• Faster reconnects when mobile data drops briefly.
+• The dealer shuffles, cuts and deals four at a time, like a real table.
+• Simpler scoring: make your bid for +1 (+2 from 20), fall short for −1 (−2 from 20).
+</en-US>
 <en-IN>
 • Play online: one tap finds other players, and bots fill any empty seat so you start in seconds.
-• The dealer now shuffles and cuts in the middle of the table, then deals four at a time, like a real game.
+• 30 seconds a turn: the last ten count down beside "Your turn", and if time runs out a card is played for you.
+• Faster reconnects when mobile data drops briefly.
+• The dealer shuffles, cuts and deals four at a time, like a real table.
 • Simpler scoring: make your bid for +1 (+2 from 20), fall short for −1 (−2 from 20).
-• Invite links say when a table is full or finished.
-• Each card lands in front of the player who threw it.
-• Clearer card backs, and a second tap to confirm a high bid.
 </en-IN>
 <hi-IN>
 • ऑनलाइन खेलें: एक टैप में दूसरे खिलाड़ी मिलते हैं, खाली सीटों पर बॉट बैठते हैं, और खेल सेकंडों में शुरू।
-• डीलर अब टेबल के बीच में पत्ते फेंटता और काटता है, फिर असली खेल की तरह चार-चार बाँटता है।
+• हर चाल के लिए 30 सेकंड: आख़िरी दस "आपकी बारी" के पास गिने जाते हैं, समय ख़त्म होने पर आपकी ओर से पत्ता चल दिया जाता है।
+• टूटा कनेक्शन ऐप सेकंडों में पहचानकर आपको टेबल पर वापस ले आता है।
+• डीलर असली खेल की तरह पत्ते फेंटता, काटता और चार-चार बाँटता है।
 • आसान अंक: बोली पूरी करें तो +1 (20 से +2), कम रहें तो −1 (20 से −2)।
-• भरी हुई या ख़त्म हो चुकी टेबल का लिंक अब यह बताता है।
-• हर पत्ता फेंकने वाले खिलाड़ी के सामने गिरता है।
 </hi-IN>
 <ml-IN>
 • ഓൺലൈനായി കളിക്കൂ: ഒറ്റ ടാപ്പിൽ മറ്റ് കളിക്കാരെ കണ്ടെത്താം, ഒഴിഞ്ഞ സീറ്റുകളിൽ ബോട്ടുകൾ, കളി നിമിഷങ്ങൾക്കകം.
-• ഡീലർ ഇപ്പോൾ മേശയുടെ നടുവിൽ ചീട്ട് കശക്കി മുറിച്ച്, യഥാർത്ഥ കളി പോലെ നാലെണ്ണം വീതം വിളമ്പും.
+• ഓരോ നീക്കത്തിനും 30 സെക്കൻഡ്: അവസാന പത്ത് സെക്കൻഡ് കൗണ്ട്ഡൗൺ കാണാം.
+• നെറ്റ്‌വർക്ക് വിച്ഛേദിച്ചാൽ നിമിഷങ്ങൾക്കകം വീണ്ടും മേശയിലേക്ക് തിരിച്ചെത്താം.
+• ഡീലർ ഇപ്പോൾ മേശയുടെ നടുവിൽ ചീട്ട് കശക്കി മുറിച്ച് നാലെണ്ണം വീതം വിളമ്പും.
 • ലളിതമായ പോയിന്റ്: ലേലം നേടിയാൽ +1 (20 മുതൽ +2), കുറഞ്ഞാൽ −1 (20 മുതൽ −2).
-• നിറഞ്ഞതോ കഴിഞ്ഞതോ ആയ മേശയുടെ ലിങ്ക് ഇനി അത് പറയും.
-• ഓരോ ചീട്ടും ഇറക്കിയ ആളുടെ മുന്നിൽ വീഴും.
 </ml-IN>
 ```
-
-Use the narrated video (`28-twitter-hq.mp4`) as the promo video once it is on YouTube.

@@ -48,6 +48,7 @@ class GameActivity : SDLActivity(), LifecycleOwner, SavedStateRegistryOwner {
     private var gpuProblem: String? = null
 
     private val updates by lazy { AppUpdates(this, controller) }
+    private val reviews by lazy { AppReviews(this) }
 
     /** The table an invite link asked for, for "Play in browser" on a phone that can't run it. */
     private var inviteRoom: String? = null
@@ -116,6 +117,8 @@ class GameActivity : SDLActivity(), LifecycleOwner, SavedStateRegistryOwner {
         // By then the table has drawn and measured its frame rate.
         window.decorView.postDelayed({ diagnostics.send("start", settings = settings()) }, 20_000)
         controller.onHandFinished = { diagnostics.send("hand", settings = settings()) }
+        controller.onMatchFinished = reviews::onMatchFinished
+        controller.requestReview = reviews::requestNow
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -156,6 +159,9 @@ class GameActivity : SDLActivity(), LifecycleOwner, SavedStateRegistryOwner {
         registry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
         if (gpuProblem == null) {
             controller.onHandFinished = null
+            controller.onMatchFinished = null
+            controller.requestReview = null
+            reviews.stop()
             updates.stop()
         }
         super.onDestroy()
