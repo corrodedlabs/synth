@@ -111,9 +111,9 @@ once an updated app has been out long enough.
 ## Asking players to update
 
 From 0.2 the start screen offers a newer version when the Play Store has one (`AppUpdates.kt`, Play's
-in-app updates, flexible): "A new version of 28 is out", with "update" and "later". "update" opens Play's
-own sheet, the download runs while they play, and the start screen then offers "restart to update". It's
-never shown in a match, and "later" hides it until the app next starts. Nothing needs doing on a release:
+in-app updates, flexible): an elevated card with "Update now" (no "Later" dismiss). "Update now" opens Play's
+own sheet, the download runs while they play, and the card then switches to a green "Restart to update"
+button. It's never shown in a match. Nothing needs doing on a release:
 Play tells the app. Only a copy installed from Play hears of updates, so test it through internal
 testing or internal app sharing. In a debug build, `--es cmd update-available` or `update-ready` on the
 debug broadcast shows the offer, and its buttons only log. The 0.1 app predates this; to stop old apps
@@ -122,6 +122,14 @@ altogether, use the protocol version above.
 Play online (`find-match`, `search-status` and the rest) was added without a bump, at version 1: it only adds
 messages, so apps without it keep their private tables. The server ships first: one without it answers
 `find-match` with `invalid-request`, and the app would wait on its search screen until Cancel.
+
+## In-app reviews
+
+`AppReviews.kt` asks Google Play to show its native in-app review sheet 1.5 seconds after a match finishes,
+once the player has either completed at least two matches or won at least one match (`ReviewPolicy.kt` in
+`android/core`), with a 15-day client-side cooldown on top of Play's own quota. It never prompts mid-hand or
+on a disconnect, and silently does nothing on sideloaded or debug builds. In a debug build,
+`--es cmd review` on the debug broadcast exercises the request.
 
 ## The icon
 

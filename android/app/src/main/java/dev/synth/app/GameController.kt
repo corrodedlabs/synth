@@ -81,9 +81,8 @@ class GameController(context: Context) : SessionCallbacks {
         private set
     var standings by mutableStateOf<List<LeaderboardRow>?>(null)
         private set
-    // A newer version on the Play Store (AppUpdates), offered on the start screen until the player says later.
+    // A newer version on the Play Store (AppUpdates), shown on the start screen until updated.
     var updateOffer by mutableStateOf(UpdateOffer.NONE)
-    var updateDismissed by mutableStateOf(false)
     var startUpdate: (() -> Unit)? = null
     var finishUpdate: (() -> Unit)? = null
     var isReconnecting by mutableStateOf(false)
@@ -130,6 +129,9 @@ class GameController(context: Context) : SessionCallbacks {
         private set
     // Each finished hand, for diagnostics (GameActivity).
     var onHandFinished: (() -> Unit)? = null
+    // Each completed match, for Play's in-app review flow (AppReviews).
+    var onMatchFinished: ((won: Boolean) -> Unit)? = null
+    var requestReview: (() -> Unit)? = null
     // A short vibration each time this ticks.
     var thumps by mutableStateOf(0)
         private set
@@ -463,7 +465,9 @@ class GameController(context: Context) : SessionCallbacks {
             }
             is GameAction.MatchOver -> {
                 matchHands = action.hands
-                command(if (action.winner == MatchSide.US) "sound fanfare_win" else "sound fanfare_lose")
+                val won = action.winner == MatchSide.US
+                command(if (won) "sound fanfare_win" else "sound fanfare_lose")
+                onMatchFinished?.invoke(won)
             }
             is GameAction.SnapshotRestored -> {
                 handResult = null

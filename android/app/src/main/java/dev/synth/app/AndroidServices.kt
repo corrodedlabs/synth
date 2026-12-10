@@ -44,6 +44,21 @@ class PrefsStore(context: Context) : SessionStore {
     var diagnostics: Boolean
         get() = prefs.getBoolean("diagnostics", true)
         set(value) = prefs.edit().putBoolean("diagnostics", value).apply()
+
+    /** Completed matches (win or loss) on this device, used by AppReviews. */
+    var matchesCompleted: Int
+        get() = prefs.getInt("matches_completed", 0)
+        set(value) = prefs.edit().putInt("matches_completed", value).apply()
+
+    /** Completed match wins on this device, used by AppReviews. */
+    var matchWins: Int
+        get() = prefs.getInt("match_wins", 0)
+        set(value) = prefs.edit().putInt("match_wins", value).apply()
+
+    /** Epoch ms when the in-app review sheet was last requested, for the 15-day cooldown. */
+    var lastReviewPromptMs: Long
+        get() = prefs.getLong("last_review_prompt_ms", 0L)
+        set(value) = prefs.edit().putLong("last_review_prompt_ms", value).apply()
 }
 
 private const val HANDSHAKE_MS = 12_000L

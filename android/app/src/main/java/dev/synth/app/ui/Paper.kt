@@ -156,6 +156,7 @@ private val PANEL_SHADOW = Color(0xFF3B2F2A).copy(alpha = 0.12f)
 internal fun Panel(
     modifier: Modifier = Modifier,
     fill: Color = PaperLight.copy(alpha = 0.96f),
+    borderColor: Color = Ink.copy(alpha = 0.18f),
     padding: Dp = 16.dp,
     entering: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
@@ -179,7 +180,7 @@ internal fun Panel(
                 }
                 drawContext.canvas.nativeCanvas.drawRoundRect(0f, 0f, size.width, size.height, corner, corner, paint)
             }
-            .border(1.dp, Ink.copy(alpha = 0.18f), PanelShape)
+            .border(1.dp, borderColor, PanelShape)
             .takesTouches()
             .padding(padding),
         horizontalAlignment = Alignment.CenterHorizontally,
