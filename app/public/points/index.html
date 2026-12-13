@@ -192,6 +192,9 @@
       <footer>
         <a href="/">Play</a>
         <a href="/rules/">Rules</a>
+        <a href="/kerala-28-thuruppu/">Kerala 28</a>
+        <a href="/play-with-friends/">Play with friends</a>
+        <a href="/6-player-28/">6-player 28</a>
         <a href="/strategy/">Strategy</a>
         <a href="/28-vs-29/">28 vs 29</a>
         <a href="/privacy/">Privacy</a>
@@ -218,7 +221,7 @@
             grid.querySelectorAll('[aria-pressed="true"]').forEach(function (b) { won += +b.dataset.pts; });
             var need = +bid.value, made = won >= need, big = need >= 20;
             out.innerHTML = "Bidding team <b>" + won + "</b>, other team <b>" + (28 - won) + "</b>. " +
-              (made ? "Bid made: <b>+" + (big ? 2 : 1) + "</b>." : "Set, " + (need - won) + " short: <b>−" + (big ? 4 : 2) + "</b>.");
+              (made ? "Bid made: <b>+" + (big ? 2 : 1) + "</b>." : "Set, " + (need - won) + " short: <b>−" + (big ? 2 : 1) + "</b>.");
             out.className = "result " + (made ? "made" : "set");
           }
           bid.addEventListener("change", update);

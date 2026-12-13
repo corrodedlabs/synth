@@ -1,4 +1,3 @@
-import "./sentry";
 import { SceneManager } from "./scene/SceneManager";
 import { GameState } from "./game/GameState";
 import { storedActiveMatch, storedPlayerName } from "./game/GameSession";
@@ -118,3 +117,14 @@ function animate() {
 }
 
 animate();
+
+// Defer error/trace telemetry off the critical startup path so it never competes with LCP or first tap.
+const loadTelemetry = () => {
+  void import("./sentry");
+};
+if ("requestIdleCallback" in window) {
+  (window as Window & { requestIdleCallback: (cb: () => void, opts?: { timeout: number }) => number })
+    .requestIdleCallback(loadTelemetry, { timeout: 2500 });
+} else {
+  setTimeout(loadTelemetry, 1500);
+}

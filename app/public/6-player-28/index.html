@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>6-Player 28 Card Game Rules: 36 Cards, Teams of Three &amp; Scoring</title>
+    <meta name="description" content="How to play the 6-player version of the 28 (Twenty-Eight) card game: adding the four 6s for a 36-card deck, 3v3 seating, 3+3 dealing, bidding and strategy." />
+    <link rel="canonical" href="https://28.corrodedlabs.com/6-player-28/" />
+    <link rel="icon" type="image/png" href="/icons/favicon-64.png" />
+    <meta property="og:type" content="article" />
+    <meta property="og:site_name" content="Twenty-Eight" />
+    <meta property="og:url" content="https://28.corrodedlabs.com/6-player-28/" />
+    <meta property="og:title" content="6-Player 28 Card Game Rules: 36 Cards &amp; Teams of Three" />
+    <meta property="og:description" content="Adding the four 6s, dealing 3 + 3 cards to six players in two teams of three, and how 6-player 28 changes bidding and trump control." />
+    <meta property="og:image" content="https://28.corrodedlabs.com/og.jpg" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preload" href="/fonts/cormorant-garamond.woff2" as="font" type="font/woff2" crossorigin />
+    <style>
+      @font-face { font-family: "Cormorant Garamond"; font-style: normal; font-weight: 300 700; font-display: swap; src: url("/fonts/cormorant-garamond.woff2") format("woff2"); }
+      @font-face { font-family: "Cormorant Garamond"; font-style: italic; font-weight: 300 700; font-display: swap; src: url("/fonts/cormorant-garamond-italic.woff2") format("woff2"); }
+    </style>
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "Article",
+            "inLanguage": "en",
+            "headline": "6-Player 28 Card Game Rules: 36 Cards, Teams of Three & Scoring",
+            "url": "https://28.corrodedlabs.com/6-player-28/",
+            "image": "https://28.corrodedlabs.com/og.jpg",
+            "datePublished": "2026-12-13",
+            "dateModified": "2026-12-13",
+            "author": { "@type": "Organization", "name": "Corroded Labs", "url": "https://corrodedlabs.com/" },
+            "publisher": { "@type": "Organization", "name": "Corroded Labs", "url": "https://corrodedlabs.com/" }
+          },
+          {
+            "@type": "BreadcrumbList",
+            "itemListElement": [
+              { "@type": "ListItem", "position": 1, "name": "28 Card Game", "item": "https://28.corrodedlabs.com/" },
+              { "@type": "ListItem", "position": 2, "name": "6-Player 28 Rules", "item": "https://28.corrodedlabs.com/6-player-28/" }
+            ]
+          },
+          {
+            "@type": "FAQPage",
+            "mainEntity": [
+              {
+                "@type": "Question",
+                "name": "Which cards are used in 6-player 28?",
+                "acceptedAnswer": { "@type": "Answer", "text": "6-player 28 adds the four 6s (6 of Spades, Hearts, Diamonds, and Clubs) to the usual 32-card deck, creating a 36-card pack so every player receives 6 cards. The 6s are worth 0 points, so the deck still totals 28 points." }
+              },
+              {
+                "@type": "Question",
+                "name": "How are cards dealt in 6-player 28?",
+                "acceptedAnswer": { "@type": "Answer", "text": "Each player receives 3 cards before bidding (instead of 4). After the high bidder places the secret trump card face down, each player receives 3 more cards for a 6-card hand and 6 tricks of 6 cards each." }
+              },
+              {
+                "@type": "Question",
+                "name": "How do teams sit in 6-player 28?",
+                "acceptedAnswer": { "@type": "Answer", "text": "Six players form two teams of three seated alternately around the circle (Team A, Team B, Team A, Team B, Team A, Team B), so every player sits between two opponents." }
+              }
+            ]
+          }
+        ]
+      }
+    </script>
+    <style>
+      :root {
+        --paper: #f7f1e7; --paper-hi: #fdfaf3; --paper-lo: #efe5d8;
+        --ink: #241c18; --ink-soft: #3b2f2a; --muted: #6f625b; --line: #ddd0bd;
+        --red: #a33c2e; --red-dark: #7c2c21;
+      }
+      * { box-sizing: border-box; }
+      html { color-scheme: light; }
+      body {
+        margin: 0;
+        background: radial-gradient(ellipse 90% 50% at 50% 0%, var(--paper-hi), transparent 70%), var(--paper);
+        color: var(--ink);
+        font: 500 20px/1.6 "Cormorant Garamond", Georgia, serif;
+        font-variant-numeric: lining-nums;
+        -webkit-font-smoothing: antialiased;
+      }
+      main { max-width: 44rem; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
+      h1 { font-size: clamp(2.3rem, 6.5vw, 3.25rem); line-height: 1.06; margin: 0 0 0.75rem; font-weight: 600; }
+      h2 {
+        font-size: 1.75rem; line-height: 1.15; font-weight: 600;
+        margin: 2.6rem 0 0.75rem; padding-bottom: 0.5rem; border-bottom: 1px solid var(--line);
+      }
+      p, li { color: var(--ink-soft); }
+      p { margin: 0 0 1rem; }
+      ul, ol { padding-left: 1.3rem; margin: 0 0 1rem; }
+      li { margin-bottom: 0.45rem; }
+      a { color: var(--ink); text-decoration-color: color-mix(in srgb, var(--red) 60%, transparent); text-underline-offset: 3px; }
+      a:hover { color: var(--red-dark); }
+      .lead { font-size: 1.25rem; }
+      .top { display: flex; justify-content: space-between; font-style: italic; color: var(--muted); font-size: 1.05rem; margin-bottom: 2rem; }
+      .top a { font-style: normal; text-decoration: none; }
+      .actions { display: flex; flex-wrap: wrap; gap: 0.75rem 1.5rem; align-items: center; margin: 1.5rem 0 0.5rem; }
+      .seal {
+        display: inline-block; padding: 0.45rem 1.2rem 0.55rem; border-radius: 7px;
+        background: var(--red); color: var(--paper-hi); font-weight: 600; text-decoration: none;
+        box-shadow: 0 2px 0 var(--red-dark); transform: rotate(-1.2deg);
+      }
+      .seal:hover { background: var(--red-dark); color: var(--paper-hi); }
+      table { width: 100%; border-collapse: collapse; margin: 0.5rem 0 1rem; }
+      th, td { text-align: left; padding: 0.5rem 0.75rem 0.5rem 0; border-bottom: 1px solid var(--line); }
+      th { font-weight: 600; }
+      .example { background: var(--paper-lo); border-radius: 8px; padding: 0.9rem 1.1rem; margin: 1rem 0; }
+      .example p:last-child { margin: 0; }
+      footer { margin-top: 3rem; padding-top: 1.25rem; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; font-size: 1.05rem; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <nav class="top" aria-label="Site">
+        <a href="/">← Play 28</a>
+        <span>6-Player Rules</span>
+      </nav>
+
+      <h1>How to play 6-player 28</h1>
+      <p class="lead">
+        Classic <a href="/rules/">four-player 28</a> splits 32 cards neatly into four hands of eight. When two more friends
+        pull up chairs, you don't need a second deck — just pull the <b>four 6s</b> back out of the box for a fast, chaotic
+        <b>36-card, three-on-three</b> game.
+      </p>
+
+      <h2>4-player vs. 6-player 28 at a glance</h2>
+      <table>
+        <thead>
+          <tr><th>Rule</th><th>4-Player 28 (Standard)</th><th>6-Player 28</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><b>Teams</b></td><td>2 teams of 2 (partners opposite)</td><td>2 teams of 3 (seated A–B–A–B–A–B)</td></tr>
+          <tr><td><b>Deck size</b></td><td>32 cards (7 to Ace)</td><td>36 cards (<b>6</b> to Ace in every suit)</td></tr>
+          <tr><td><b>Card points</b></td><td>28 total (J 3, 9 2, A 1, 10 1)</td><td>Still 28 total (6s are worth 0 points)</td></tr>
+          <tr><td><b>Deal</b></td><td>4 cards → bid &amp; trump → 4 cards</td><td><b>3 cards</b> → bid &amp; trump → <b>3 cards</b></td></tr>
+          <tr><td><b>Tricks per hand</b></td><td>8 tricks of 4 cards</td><td><b>6 tricks</b> of 6 cards</td></tr>
+        </tbody>
+      </table>
+
+      <h2>What changes tactically with six players</h2>
+      <ul>
+        <li><b>Side suits get ruffed immediately:</b> Because six cards hit the table on every single trick — and there are 9 cards per suit across 6 hands — an off-suit Ace almost never survives a second round, and sometimes gets cut on the very first lead.</li>
+        <li><b>Bidding on 3 cards is sharper:</b> You only see three cards when the auction opens. Holding <b>J–9</b> of one suit in a 3-card packet is gold, while bare off-suit Aces are much riskier than in 4-player 28.</li>
+        <li><b>Feeding points to two partners:</b> With six cards in a trick, a single trick frequently packs 6 to 10 points! Once you know one of your two teammates holds the winning card (or <i>Thuruppu Gulan</i>), both other teammates can dump Tens, Aces, or off-suit Nines onto that single trick.</li>
+      </ul>
+
+      <div class="example">
+        <p>
+          <b>Using the leftover cards for scoring:</b> Because the four 6s are now inside the playing deck, traditional
+          Kerala 6-player tables use the unused <b>4s and 5s</b> (red over black) to mark match points and <i>Kunukku</i>.
+        </p>
+      </div>
+
+      <h2>Practice 4-player 28 online anytime</h2>
+      <p>
+        Our online tables at <a href="/">28.corrodedlabs.com</a> run the classic 4-player partnership rules (the sharpest
+        competitive format of 28) — play solo with bots in seconds or <a href="/play-with-friends/">invite friends via a
+        WhatsApp link</a>.
+      </p>
+
+      <div class="actions">
+        <a class="seal" href="/">Play 28 online free</a>
+        <a href="/kerala-28-thuruppu/">Kerala 28 &amp; Thuruppu guide</a>
+      </div>
+
+      <footer>
+        <a href="/">Play</a>
+        <a href="/rules/">Rules</a>
+        <a href="/kerala-28-thuruppu/">Kerala 28</a>
+        <a href="/play-with-friends/">Play with friends</a>
+        <a href="/strategy/">Strategy</a>
+        <a href="/points/">Points counter</a>
+        <a href="/28-vs-29/">28 vs 29</a>
+        <a href="/privacy/">Privacy</a>
+      </footer>
+    </main>
+  </body>
+</html>

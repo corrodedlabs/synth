@@ -21,7 +21,16 @@ export default defineConfig({
     port: 5173
   },
   build: {
-    sourcemap: 'hidden'
+    sourcemap: 'hidden',
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules/@sentry/')) return 'sentry'
+          if (id.includes('node_modules/three/') || id.includes('node_modules/@tweenjs/')) return 'three'
+          if (id.includes('node_modules/effect/') || id.includes('node_modules/fast-check/')) return 'effect'
+        }
+      }
+    }
   },
   plugins
 })

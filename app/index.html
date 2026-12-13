@@ -43,14 +43,14 @@
     <meta name="theme-color" content="#f7f1e7" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-    <title>28 Card Game Online: play Twenty-Eight with friends or bots</title>
-    <meta name="description" content="Play 28 (Twenty-Eight) card game free online. Bid, pick a secret trump and win tricks with friends via WhatsApp link or against bots. No signup needed." />
+    <title>28 Card Game Online Free: Play Twenty-Eight (Thuruppu) with Friends</title>
+    <meta name="description" content="Play the 28 (Twenty-Eight / Thuruppu) card game free online. Bid, pick a secret trump, and play with friends via WhatsApp link or bots — no signup needed." />
     <link rel="canonical" href="https://28.corrodedlabs.com/" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Twenty-Eight" />
     <meta property="og:url" content="https://28.corrodedlabs.com/" />
-    <meta property="og:title" content="Twenty-Eight: play 28 online with friends" />
-    <meta property="og:description" content="Twenty-Eight, the card game, online. Join the table with friends or play bots, free and with no signup." />
+    <meta property="og:title" content="28 Card Game Online Free — Play Twenty-Eight with Friends" />
+    <meta property="og:description" content="Play 28 (Twenty-Eight / Thuruppu) online in your browser. Invite friends with a WhatsApp link or play smart bots — free, ad-free, no signup." />
     <meta property="og:image" content="https://28.corrodedlabs.com/og.jpg" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
@@ -61,27 +61,64 @@
         "@context": "https://schema.org",
         "@graph": [
           {
-            "@type": "WebSite",
-            "name": "Twenty-Eight (28 Card Game)",
-            "alternateName": ["28 Card Game", "RespawnFi 28"],
-            "url": "https://28.corrodedlabs.com/"
+            "@type": "Organization",
+            "@id": "https://corrodedlabs.com/#org",
+            "name": "Corroded Labs",
+            "url": "https://corrodedlabs.com/",
+            "sameAs": [
+              "https://28.corrodedlabs.com/",
+              "https://play.google.com/store/apps/details?id=com.respawnfi.twentyeight"
+            ]
           },
           {
-            "@type": "VideoGame",
-            "name": "Twenty-Eight (28)",
-            "alternateName": ["28 card game", "Twenty Eight", "28 Card Game - Twenty Eight", "Thuruppu", "Irupathiyettu", "28 Cheettukali", "Jack & Nine"],
+            "@type": "WebSite",
+            "@id": "https://28.corrodedlabs.com/#website",
+            "name": "Twenty-Eight (28 Card Game Online)",
+            "alternateName": ["28 Card Game", "Twenty Eight Card Game", "Thuruppu", "Irupathiyettu", "28 Tash Game", "RespawnFi 28"],
             "url": "https://28.corrodedlabs.com/",
-            "description": "The trick-taking card game 28 for four players in two teams, online with friends or bots.",
-            "genre": ["Card game", "Trick-taking"],
+            "publisher": { "@id": "https://corrodedlabs.com/#org" }
+          },
+          {
+            "@type": ["VideoGame", "WebApplication"],
+            "name": "Twenty-Eight (28 Card Game)",
+            "alternateName": ["28 card game", "Twenty Eight", "28 Card Game - Twenty Eight", "Thuruppu", "Thuruppu Gulan", "Irupathiyettu", "28 Cheettukali", "28 Tash Game", "Jack & Nine"],
+            "url": "https://28.corrodedlabs.com/",
+            "description": "Play the classic Indian trick-taking card game 28 (Twenty-Eight / Thuruppu) for four players in two teams free online in your browser with friends or bots.",
+            "inLanguage": ["en", "hi", "ml"],
+            "genre": ["Card game", "Trick-taking", "Multiplayer"],
             "numberOfPlayers": { "@type": "QuantitativeValue", "value": 4 },
-            "playMode": ["MultiPlayer", "SinglePlayer"],
-            "gamePlatform": ["Web browser", "Android"],
-            "applicationCategory": "Game",
+            "playMode": ["MultiPlayer", "CoOp", "SinglePlayer"],
+            "gamePlatform": ["Web browser", "Mobile web", "Android"],
+            "applicationCategory": "GameApplication",
             "operatingSystem": "Any",
-            "publisher": { "@type": "Organization", "name": "Corroded Labs", "url": "https://28.corrodedlabs.com/" },
-            "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+            "browserRequirements": "Requires HTML5 and WebGL",
+            "publisher": { "@id": "https://corrodedlabs.com/#org" },
+            "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD", "availability": "https://schema.org/InStock" },
             "image": "https://28.corrodedlabs.com/og.jpg",
-            "sameAs": ["https://play.google.com/store/apps/details?id=com.respawnfi.twentyeight"]
+            "sameAs": [
+              "https://corrodedlabs.com/",
+              "https://play.google.com/store/apps/details?id=com.respawnfi.twentyeight"
+            ]
+          },
+          {
+            "@type": "FAQPage",
+            "mainEntity": [
+              {
+                "@type": "Question",
+                "name": "How do I play the 28 card game online with friends?",
+                "acceptedAnswer": { "@type": "Answer", "text": "Enter your name at 28.corrodedlabs.com, tap Play with friends, open a Quick (to 2) or Classic (to 6) table, and share the invite link on WhatsApp. Friends join directly in their browser or Android app with no signup, and bots can fill any open seats." }
+              },
+              {
+                "@type": "Question",
+                "name": "What are the card points and ranks in 28 (Twenty-Eight)?",
+                "acceptedAnswer": { "@type": "Answer", "text": "28 uses 32 cards (7 through Ace in all four suits). From highest to lowest rank: Jack (3 points), Nine (2 points), Ace (1 point), Ten (1 point), followed by King, Queen, 8, and 7 (0 points each). There are 7 points per suit and 28 total points in the deck." }
+              },
+              {
+                "@type": "Question",
+                "name": "Is 28 the same game as Kerala Thuruppu or Irupathiyettu?",
+                "acceptedAnswer": { "@type": "Answer", "text": "Yes. In Kerala, Twenty-Eight is famously played as Irupathiyettu (ഇരുപത്തിയെട്ട്), 28 Cheettukali, or Thuruppu — named after the secret face-down trump card and the powerful Jack of trumps (Thuruppu Gulan)." }
+              }
+            ]
           }
         ]
       }
@@ -1078,42 +1115,51 @@
             <button id="standings-button" type="button">Standings</button>
           </div>
           <p id="start-status" role="status"></p>
-          <a id="get-app" href="https://play.google.com/store/apps/details?id=com.respawnfi.twentyeight&amp;referrer=utm_source%3Drespawnfi%26utm_medium%3Dstart_screen" target="_blank" rel="noopener">
+          <a id="get-app" href="https://play.google.com/store/apps/details?id=com.respawnfi.twentyeight&amp;referrer=utm_source%3D28.corrodedlabs.com%26utm_medium%3Dstart_screen" target="_blank" rel="noopener">
             <svg viewBox="0 0 16 18" aria-hidden="true"><path d="M2 1.6v14.8c0 .8.9 1.3 1.6.9l12-7.4c.6-.4.6-1.3 0-1.7l-12-7.4C2.9.3 2 .8 2 1.6Z" /></svg>
             Get the app on Google Play
           </a>
           <nav id="home-links" aria-label="Learn the game">
-            <a href="/rules/">How to play 28</a>
-            <a href="/strategy/">Bidding tips</a>
+            <a href="/rules/">Rules</a>
+            <a href="/kerala-28-thuruppu/">Kerala 28</a>
+            <a href="/strategy/">Strategy</a>
           </nav>
           <section id="home-about" aria-labelledby="home-about-title">
-            <h2 id="home-about-title">Play the 28 card game online, free</h2>
+            <h2 id="home-about-title">Play the 28 card game (Twenty-Eight) online, free</h2>
             <p>
-              28, or Twenty-Eight, is the trick-taking card game for four players in two teams, played by families and
-              friends across India. Bid on your first four cards, choose a trump in secret, and win the tricks that hold the jacks
-              and nines.
+              <strong>28</strong> — also known as <strong>Twenty-Eight</strong>, <strong>Irupathiyettu</strong>,
+              <strong>Thuruppu</strong>, <strong>28 Cheettukali</strong>, or <strong>28 Tash</strong> — is India's classic
+              partnership trick-taking card game for four players in two teams. Bid on your first four cards, choose a secret
+              face-down trump suit, and capture the tricks holding the high-scoring Jacks (<em>Gulan</em>) and Nines.
             </p>
             <p>
-              Play it here in your browser, with no signup and no download. Open a table and send the link to friends on
-              WhatsApp, or fill the empty seats with bots and start right away. Quick matches play to 2 points, Classic to 6.
+              Play free right in your mobile or desktop browser with no signup, no ads, and no download. Tap
+              <a href="/play-with-friends/">Play with friends</a> to open a private table and send a one-tap invite link on
+              WhatsApp, or jump straight into a live match and fill any empty seats with smart bots. Choose Quick matches
+              (first to 2) or Classic matches (first to 6), and climb the weekly Standings.
             </p>
             <p>
-              The 28 card game uses 32 cards, from 7 up to ace in each suit. Jacks are worth 3 points, nines 2, aces and
-              tens 1 each, which makes 28 points in the deck and gives the game its name. Bids start at 16. Read the full
-              <a href="/rules/">rules of the 28 card game</a>, or work out a hand's score with the
-              <a href="/points/">28 points counter</a>.
+              The 28 card game uses a 32-card pack (7 through Ace in all four suits). Jacks are worth 3 points, Nines 2, and
+              Aces and Tens 1 each — 28 total points across the deck. Bids open at 16, and bids of 20 or higher double the
+              match stakes. New to the table? Read the <a href="/rules/">complete 28 card game rules</a>, explore
+              <a href="/kerala-28-thuruppu/">Kerala 28 &amp; Thuruppu Gulan traditions</a>, check the
+              <a href="/points/">28 points counter</a>, or compare <a href="/28-vs-29/">28 vs 29</a> and
+              <a href="/6-player-28/">6-player 28 rules</a>.
             </p>
             <nav aria-label="Learn 28">
               <a href="/rules/">How to play 28</a>
-              <a href="/hi/rules/" lang="hi">हिन्दी में नियम</a>
-              <a href="/ml/rules/" lang="ml">മലയാളത്തിൽ നിയമങ്ങൾ</a>
+              <a href="/kerala-28-thuruppu/">Kerala 28 (Thuruppu)</a>
+              <a href="/play-with-friends/">Play with friends</a>
+              <a href="/6-player-28/">6-player 28</a>
               <a href="/strategy/">Bidding tips</a>
               <a href="/points/">Points counter</a>
               <a href="/28-vs-29/">28 vs 29</a>
+              <a href="/hi/rules/" lang="hi">हिन्दी में नियम</a>
+              <a href="/ml/rules/" lang="ml">മലയാളത്തിൽ നിയമങ്ങൾ</a>
               <a href="/privacy/">Privacy</a>
             </nav>
             <!-- So a search for the old name finds the game here, and a returning player knows it's the same one. -->
-            <p>Made by Corroded Labs. Twenty-Eight used to be at respawnfi.com, which now brings you here.</p>
+            <p>Made by <a href="https://corrodedlabs.com/">Corroded Labs</a>. Twenty-Eight used to be at respawnfi.com, which now brings you here.</p>
           </section>
         </div>
       </div>
