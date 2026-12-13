@@ -157,7 +157,16 @@ static void on_pointer(void *user, const PointerEvent *e)
     };
     double now = (SDL_GetTicksNS() - app->start_ns) / 1e9;
     touch_log_event(&app->touches, actions[e->action], e->id, e->x, e->y, e->touch, now);
-    if (e->action == POINTER_TAP) {
+    if (e->action == POINTER_DOWN) {
+        table_pointer_down(&app->table, e->id, e->x, e->y);
+    } else if (e->action == POINTER_MOVE) {
+        table_pointer_move(&app->table, e->id, e->x, e->y, PLATFORM_TAP_SLOP * app->platform->density);
+    } else if (e->action == POINTER_UP) {
+        if (table_pointer_up(&app->table, e->id, e->x, e->y))
+            app->taps[app->tap_total++ % DIAGNOSTIC_TAPS] = app->table.last_tap;
+    } else if (e->action == POINTER_CANCEL) {
+        table_pointer_cancel(&app->table, e->id);
+    } else if (e->action == POINTER_TAP) {
         table_tap(&app->table, e->x, e->y, e->touch);
         app->taps[app->tap_total++ % DIAGNOSTIC_TAPS] = app->table.last_tap;
     }
@@ -311,7 +320,10 @@ static void draw_table(App *app)
     for (int i = 0; i < t->trick_count; i++)
         order[n++] = t->trick[i];
     for (int i = 0; i < t->hand_count; i++)
-        order[n++] = t->hand[i];
+        if (!t->dragging || t->hand[i] != t->drag_card)
+            order[n++] = t->hand[i];
+    if (t->dragging && t->drag_card >= 0)
+        order[n++] = t->drag_card;
 
     /* A fan's shadows are trimmed where the next card covers them, so they lay down one even band. */
     int fan_start = n - t->hand_count;

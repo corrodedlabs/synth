@@ -302,6 +302,60 @@ static void test_tap(void)
     CHECK(!strcmp(played, "hearts-J"));
 }
 
+static void test_drag_to_play(void)
+{
+    Table t;
+    table_init(&t);
+    table_resize(&t, 1080, 2340, 3);
+    t.on_play = on_play;
+    table_update(&t, 1);
+    table_command(&t, "hand hearts-J spades-9 clubs-A");
+    table_command(&t, "legal spades-9 hearts-J");
+    table_update(&t, 2);
+
+    /* Dragging an illegal card does nothing. */
+    played[0] = 0;
+    TablePoint illegal = centre_of(&t, "clubs-A");
+    table_pointer_down(&t, 1, illegal.x, illegal.y);
+    table_pointer_move(&t, 1, illegal.x, illegal.y - 300, 36);
+    CHECK(!t.dragging);
+    CHECK(!table_pointer_up(&t, 1, illegal.x, illegal.y - 300));
+    CHECK(!played[0]);
+
+    /* Dragging a legal card upward and releasing above threshold plays it. */
+    TablePoint c = centre_of(&t, "spades-9");
+    table_pointer_down(&t, 2, c.x, c.y);
+    table_pointer_move(&t, 2, c.x, c.y - 100, 36);
+    CHECK(t.dragging && t.drag_card == table_card_index("spades-9"));
+    CHECK(table_busy(&t, 2));
+    TablePoint lifted = centre_of(&t, "spades-9");
+    CHECK(lifted.y < c.y - 40);
+    CHECK(table_pointer_up(&t, 2, c.x, c.y - 240));
+    CHECK(!strcmp(played, "spades-9"));
+    CHECK(t.last_tap.result == TABLE_TAP_PLAYED);
+    CHECK(!t.dragging && t.drag_card == -1);
+
+    /* Pulling a dragged card back down cancels cleanly without playing. */
+    played[0] = 0;
+    table_update(&t, 3);
+    TablePoint h = centre_of(&t, "hearts-J");
+    table_pointer_down(&t, 3, h.x, h.y);
+    table_pointer_move(&t, 3, h.x, h.y - 120, 36);
+    CHECK(t.dragging);
+    CHECK(!table_pointer_up(&t, 3, h.x, h.y - 30));
+    CHECK(!played[0]);
+    CHECK(!t.dragging && t.drag_card == -1);
+
+    /* Pointer cancel returns the card without playing. */
+    table_update(&t, 4);
+    h = centre_of(&t, "hearts-J");
+    table_pointer_down(&t, 4, h.x, h.y);
+    table_pointer_move(&t, 4, h.x, h.y - 180, 36);
+    CHECK(t.dragging);
+    table_pointer_cancel(&t, 4);
+    CHECK(!played[0] && !t.dragging && t.drag_card == -1);
+}
+
 static void test_order_and_snapshot(void)
 {
     Table t;
@@ -564,6 +618,7 @@ int main(void)
     test_projection();
     test_deal_and_trick();
     test_tap();
+    test_drag_to_play();
     test_touch_log();
     test_order_and_snapshot();
     printf(failures ? "%d failed\n" : "all passed\n", failures);

@@ -199,6 +199,28 @@ describe("decodeServerEvent", () => {
     expect(encodeCommand({ _tag: "GetLeaderboard" })).toBe("(get-leaderboard)");
   });
 
+  it("decodes and encodes standings", () => {
+    expect(
+      encodeCommand({ _tag: "GetStandings", email: "asha-aaaaaa@game.local", window: "week" })
+    ).toBe('(get-standings "asha-aaaaaa@game.local" week)');
+    expect(
+      encodeCommand({ _tag: "GetStandings", email: "asha-aaaaaa@game.local", window: "all" })
+    ).toBe('(get-standings "asha-aaaaaa@game.local" all)');
+    expect(
+      decodeServerEvent(
+        '(standings ((window . week) (you (rank . 1) (name . "Asha") (named . #t) (points . 20) (played . 1) (won . 1) (hands-played . 6) (hands-won . 5)) (rows ((rank . 1) (name . "Asha") (points . 20) (played . 1) (won . 1) (hands-won . 5) (is-you . #t)))))'
+      )
+    ).toEqual({
+      _tag: "Standings",
+      standings: {
+        window: "week",
+        you: { rank: 1, name: "Asha", named: true, points: 20, played: 1, won: 1, handsPlayed: 6, handsWon: 5 },
+        rows: [{ rank: 1, name: "Asha", points: 20, played: 1, won: 1, handsWon: 5, isYou: true }],
+      },
+    });
+    expect(decodeServerEvent("(standings ())")).toEqual({ _tag: "Ignored", raw: "(standings ())" });
+  });
+
   it("decodes the abandonment flow", () => {
     expect(decodeServerEvent('(seat-abandoned 2 "a@x")')).toEqual({
       _tag: "SeatAbandoned",

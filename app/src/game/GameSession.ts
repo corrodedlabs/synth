@@ -1,5 +1,13 @@
 import { Effect, Fiber, Queue } from "effect";
-import { cardPoints, decodeServerEvent, encodeCommand, ServerEvent, TableState } from "../net/protocol";
+import {
+  cardPoints,
+  decodeServerEvent,
+  encodeCommand,
+  ServerEvent,
+  StandingsData,
+  StandingsWindow,
+  TableState,
+} from "../net/protocol";
 import { connectSocket, GameSocket, SocketError } from "../net/SocketService";
 import { memberDisplayName } from "../ui/PlayerProfile";
 import {
@@ -34,7 +42,9 @@ export interface SessionCallbacks {
   // the abandoned seat got a bot (or the decision resolved elsewhere)
   readonly seatResolved: () => void;
   // the standings arrived
-  readonly leaderboard: (
+  readonly standings: (data: StandingsData) => void;
+  // legacy leaderboard fallback
+  readonly leaderboard?: (
     rows: ReadonlyArray<{ name: string; played: number; won: number }>
   ) => void;
   // a table we asked to join turned us away (gone or full since the link was opened)
@@ -76,9 +86,21 @@ export function storedActiveMatch(): { email: string; name: string } | null {
 
 export function storedPlayerName(): string | null {
   try {
-    return localStorage.getItem(PLAYER_NAME_KEY);
+    const saved = localStorage.getItem(PLAYER_NAME_KEY)?.trim() ?? "";
+    if (!saved || saved.toLowerCase() === "player") return null;
+    return saved;
   } catch {
     return null;
+  }
+}
+
+export function savePlayerName(name: string) {
+  const clean = name.trim();
+  if (!clean || clean.toLowerCase() === "player") return;
+  try {
+    localStorage.setItem(PLAYER_NAME_KEY, clean);
+  } catch {
+    // storage unavailable
   }
 }
 
@@ -188,6 +210,7 @@ export class GameSession {
   readonly roomName: string;
   // game points the table we create will play to (quick 2 / classic 6)
   tableTarget = 6;
+  standingsWindow: StandingsWindow = "week";
 
   constructor(private callbacks: SessionCallbacks, playerName: string, rejoinEmail?: string) {
     const id = persistentPlayerId();
@@ -198,10 +221,13 @@ export class GameSession {
     // a rejoining page must present exactly the email that holds the seat
     this.email = rejoinEmail ?? `${slug}-${id}@game.local`;
     this.roomName = `${this.displayName}'s table #${id.slice(0, 3)}`;
-    try {
-      localStorage.setItem(PLAYER_NAME_KEY, this.displayName);
-    } catch {
-      // fine — the name just won't be prefilled next time
+    const clean = playerName.trim();
+    if (clean && clean.toLowerCase() !== "player") {
+      try {
+        localStorage.setItem(PLAYER_NAME_KEY, clean);
+      } catch {
+        // fine — the name just won't be prefilled next time
+      }
     }
   }
 
@@ -366,6 +392,28 @@ export class GameSession {
     this.socket?.send({ _tag: "GetLeaderboard" });
   }
 
+  requestStandings(window: StandingsWindow = this.standingsWindow) {
+    this.standingsWindow = window;
+    this.socket?.send({ _tag: "GetStandings", email: this.email, window });
+  }
+
+  // Persist a claimed display name locally and register it with the server's
+  // standings table under the same persistent player id.
+  claimName(playerName: string) {
+    const clean = playerName.trim();
+    const low = clean.toLowerCase();
+    if (!clean || low === "player" || low === "guest") return;
+    try {
+      localStorage.setItem(PLAYER_NAME_KEY, clean);
+    } catch {
+      // ignore storage failure
+    }
+    const id = persistentPlayerId();
+    const slug =
+      clean.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "player";
+    this.socket?.send({ _tag: "GetStandings", email: `${slug}-${id}@game.local`, window: this.standingsWindow });
+  }
+
   // Answer the abandon gate: keep playing with a bot, or end the match.
   resolveAbandon(choice: "replace" | "close") {
     if (!this.socket) return;
@@ -520,7 +568,7 @@ export class GameSession {
         this.join(joinRoom);
       } else if (intent === "standings") {
         this.callbacks.status("");
-        this.requestLeaderboard();
+        this.requestStandings(this.standingsWindow);
       } else if (intent === "find-match") {
         this.findMatch();
       }
@@ -857,7 +905,11 @@ export class GameSession {
         }
 
         case "Leaderboard":
-          this.callbacks.leaderboard(event.rows);
+          this.callbacks.leaderboard?.(event.rows);
+          return false;
+
+        case "Standings":
+          this.callbacks.standings(event.standings);
           return false;
 
         case "NoRunningGame":

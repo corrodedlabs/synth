@@ -111,6 +111,35 @@ export interface MatchSnapshot {
 export type TableState = "open" | "full" | "playing" | "finished" | "closed" | "gone";
 const TABLE_STATES: readonly TableState[] = ["open", "full", "playing", "finished", "closed", "gone"];
 
+export type StandingsWindow = "week" | "all";
+
+export interface StandingsYou {
+  readonly rank: number; // 0 when unranked
+  readonly name: string;
+  readonly named: boolean;
+  readonly points: number;
+  readonly played: number;
+  readonly won: number;
+  readonly handsPlayed: number;
+  readonly handsWon: number;
+}
+
+export interface StandingsRow {
+  readonly rank: number;
+  readonly name: string;
+  readonly points: number;
+  readonly played: number;
+  readonly won: number;
+  readonly handsWon: number;
+  readonly isYou: boolean;
+}
+
+export interface StandingsData {
+  readonly window: StandingsWindow;
+  readonly you: StandingsYou;
+  readonly rows: readonly StandingsRow[];
+}
+
 export type ServerEvent =
   | { readonly _tag: "RoomCreated" }
   | { readonly _tag: "RoomJoined" }
@@ -195,6 +224,7 @@ export type ServerEvent =
         readonly won: number;
       }>;
     }
+  | { readonly _tag: "Standings"; readonly standings: StandingsData }
   | {
       // Play online: the forming group, pushed whenever it changes
       readonly _tag: "SearchStatus";
@@ -452,6 +482,11 @@ export function decodeServerExpr(expr: SExpr, trimmed = writeSExpr(expr)): Serve
       return { _tag: "Leaderboard", rows };
     }
 
+    case "standings": {
+      const standings = decodeStandings(rest[0]);
+      return standings ? { _tag: "Standings", standings } : { _tag: "Ignored", raw: trimmed };
+    }
+
     case "emote-played": {
       const seat = rest[0];
       const emote = rest[1];
@@ -646,6 +681,79 @@ function decodeSnapshot(body: SExpr | undefined): MatchSnapshot | null {
   };
 }
 
+function decodeStandings(body: SExpr | undefined): StandingsData | null {
+  if (!Array.isArray(body)) return null;
+  const windowExpr = assocValue(body, "window");
+  const windowName = windowExpr instanceof Sym ? windowExpr.name : "";
+  if (windowName !== "week" && windowName !== "all") return null;
+
+  const youRaw = assocValue(body, "you");
+  if (!Array.isArray(youRaw)) return null;
+  const youNum = (key: string): number | null => {
+    const value = assocValue(youRaw, key);
+    return typeof value === "number" ? value : null;
+  };
+  const youName = assocValue(youRaw, "name");
+  const youRank = youNum("rank");
+  const youPoints = youNum("points");
+  const youPlayed = youNum("played");
+  const youWon = youNum("won");
+  const youHandsPlayed = youNum("hands-played");
+  const youHandsWon = youNum("hands-won");
+  if (
+    !(typeof youName === "string" || youName instanceof Sym) ||
+    youRank === null || youPoints === null || youPlayed === null ||
+    youWon === null || youHandsPlayed === null || youHandsWon === null
+  ) {
+    return null;
+  }
+
+  const rowsRaw = assocValue(body, "rows");
+  if (!Array.isArray(rowsRaw)) return null;
+  const rows: StandingsRow[] = [];
+  for (const entry of rowsRaw) {
+    if (!Array.isArray(entry)) continue;
+    const rank = assocValue(entry, "rank");
+    const name = assocValue(entry, "name");
+    const points = assocValue(entry, "points");
+    const played = assocValue(entry, "played");
+    const won = assocValue(entry, "won");
+    const handsWon = assocValue(entry, "hands-won");
+    if (
+      typeof rank !== "number" ||
+      !(typeof name === "string" || name instanceof Sym) ||
+      typeof points !== "number" || typeof played !== "number" ||
+      typeof won !== "number" || typeof handsWon !== "number"
+    ) {
+      continue;
+    }
+    rows.push({
+      rank,
+      name: memberName(name),
+      points,
+      played,
+      won,
+      handsWon,
+      isYou: assocValue(entry, "is-you") === true,
+    });
+  }
+
+  return {
+    window: windowName,
+    you: {
+      rank: youRank,
+      name: memberName(youName),
+      named: assocValue(youRaw, "named") === true,
+      points: youPoints,
+      played: youPlayed,
+      won: youWon,
+      handsPlayed: youHandsPlayed,
+      handsWon: youHandsWon,
+    },
+    rows,
+  };
+}
+
 // --- client commands ---
 
 export type ClientCommand =
@@ -683,6 +791,7 @@ export type ClientCommand =
   | { readonly _tag: "ReplaceWithBot"; readonly email: string }
   | { readonly _tag: "CloseGame"; readonly email: string }
   | { readonly _tag: "GetLeaderboard" }
+  | { readonly _tag: "GetStandings"; readonly email: string; readonly window: StandingsWindow }
   // Play online: search, give up, or stop waiting and fill the group with bots
   | { readonly _tag: "FindMatch"; readonly email: string }
   | { readonly _tag: "CancelSearch"; readonly email: string }
@@ -749,6 +858,8 @@ export function encodeCommand(command: ClientCommand): string {
       return writeSExpr([sym("close-game"), command.email]);
     case "GetLeaderboard":
       return writeSExpr([sym("get-leaderboard")]);
+    case "GetStandings":
+      return writeSExpr([sym("get-standings"), command.email, sym(command.window)]);
     case "FindMatch":
       return writeSExpr([sym("find-match"), command.email]);
     case "CancelSearch":

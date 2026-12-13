@@ -1,5 +1,5 @@
 import type { Suit } from "../game/GameModel";
-import { bidOwnerLabel, lineFraction, pipRow, progressLabel, scoreText, type PipRow } from "./HudModel";
+import { bidOwnerLabel, handProgress, lineFraction, pipRow, scoreText, type PipRow } from "./HudModel";
 
 const SUIT_GLYPHS: Record<Suit, string> = {
   hearts: "♥︎",
@@ -39,8 +39,10 @@ export class ScoreHud {
   private themRow = document.getElementById("pips-them") as HTMLElement;
   private progress = document.getElementById("hand-progress") as HTMLElement;
   private fill = document.getElementById("brush-fill") as unknown as SVGPathElement;
+  private fillThem = document.getElementById("brush-fill-them") as unknown as SVGPathElement;
   private notch = document.getElementById("brush-notch") as unknown as SVGPathElement;
-  private label = document.getElementById("hand-progress-label") as HTMLElement;
+  private hpUs = document.getElementById("hp-us") as HTMLElement;
+  private hpThem = document.getElementById("hp-them") as HTMLElement;
   private contract = document.getElementById("contract") as HTMLElement;
   private seal = document.getElementById("bid-seal") as HTMLElement;
   private whose = document.getElementById("contract-whose") as HTMLElement;
@@ -52,25 +54,47 @@ export class ScoreHud {
 
     const bidIsOurs = view.bidder === 0 || view.bidder === 2;
     const hasBid = view.bid !== null;
-    this.progress.classList.toggle("hidden", !hasBid);
-    if (hasBid) {
-      const fraction = lineFraction(view.ourPoints);
-      this.fill.setAttribute("stroke-dasharray", `${fraction} 1`);
-      this.fill.classList.toggle("empty", fraction === 0);
-      this.notch.style.visibility = bidIsOurs ? "visible" : "hidden";
-      this.notch.setAttribute("d", `M${2 + lineFraction(view.bid ?? 0) * 172} 1v13`);
-      this.label.textContent = progressLabel(view.ourPoints, view.theirPoints, view.bid, bidIsOurs);
+    const progress = handProgress(view.ourPoints, view.theirPoints, view.bid, bidIsOurs);
+    this.progress.classList.toggle("hidden", progress === null);
+    if (progress !== null) {
+      const ourFraction = lineFraction(view.ourPoints);
+      const theirFraction = lineFraction(view.theirPoints);
+      this.fill.setAttribute("stroke-dasharray", `${ourFraction} 1`);
+      this.fill.classList.toggle("empty", ourFraction === 0);
+      this.fillThem.setAttribute("stroke-dasharray", `${theirFraction} 1`);
+      this.fillThem.classList.toggle("empty", theirFraction === 0);
+      this.notch.style.visibility = "visible";
+      this.notch.setAttribute("stroke", bidIsOurs ? "#a33c2e" : "#2f5878");
+      this.notch.setAttribute("d", `M${2 + progress.notchFraction * 172} 1v13`);
+
+      const renderSide = (el: HTMLElement, pts: number, bidGoal: number | null, clinched: boolean) => {
+        el.classList.toggle("bidder", bidGoal !== null);
+        el.classList.toggle("clinched", clinched);
+        if (bidGoal !== null) {
+          const goal = document.createElement("span");
+          goal.className = "hp-goal";
+          goal.textContent = `/${bidGoal}`;
+          el.replaceChildren(String(pts), goal);
+        } else {
+          el.textContent = String(pts);
+        }
+      };
+      renderSide(this.hpUs, view.ourPoints, bidIsOurs ? view.bid : null, progress.ourClinched);
+      renderSide(this.hpThem, view.theirPoints, bidIsOurs ? null : view.bid, progress.theirClinched);
     }
 
     this.root.setAttribute(
       "aria-label",
       `Match: you ${scoreText(view.matchUs)}, them ${scoreText(view.matchThem)}, first to ${view.target}.` +
-        (hasBid ? ` This hand: you ${view.ourPoints}, them ${view.theirPoints}.` : "")
+        (progress !== null
+          ? ` This hand: you ${view.ourPoints} of ${progress.ourGoal}, them ${view.theirPoints} of ${progress.theirGoal}.`
+          : "")
     );
 
     this.contract.classList.toggle("empty", !hasBid);
     this.seal.textContent = view.bid === null ? "" : String(view.bid);
     this.whose.textContent = bidOwnerLabel(view.bidder, view.bidderName);
+    this.whose.classList.toggle("ours", hasBid && bidIsOurs);
     this.renderTrump(view.trump);
   }
 

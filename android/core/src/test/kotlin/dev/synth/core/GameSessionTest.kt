@@ -65,6 +65,7 @@ private class Harness(scope: CoroutineScope) : SessionCallbacks {
     val abandoned = mutableListOf<String>()
     var resolved = 0
     val boards = mutableListOf<List<LeaderboardRow>>()
+    val standingsList = mutableListOf<StandingsData>()
     val reconnectStates = mutableListOf<Boolean>()
     val updates = mutableListOf<Int>()
     val profile = gamePacing()
@@ -101,6 +102,7 @@ private class Harness(scope: CoroutineScope) : SessionCallbacks {
     override fun seatAbandoned(name: String) { abandoned.add(name) }
     override fun seatResolved() { resolved++ }
     override fun leaderboard(rows: List<LeaderboardRow>) { boards.add(rows) }
+    override fun standings(data: StandingsData) { standingsList.add(data) }
     override fun reconnecting(active: Boolean) { reconnectStates.add(active) }
     override fun updateRequired(minVersion: Int) { updates.add(minVersion) }
 }
@@ -443,13 +445,25 @@ class GameSessionTest {
         val h = harness()
         h.session.showStandings("Asha")
         settle(CONNECT_BEAT_MS)
-        assertEquals("(get-leaderboard)", h.socket.sent.last())
-        h.socket.receive("(leaderboard ((\"asha\" 3 2)))")
+        assertEquals("(get-standings \"$ME\" week)", h.socket.sent.last())
+        h.socket.receive(
+            "(standings ((window . week) (you (rank . 1) (name . \"Asha\") (named . #t) (points . 20) (played . 1) (won . 1) (hands-played . 6) (hands-won . 5)) (rows ((rank . 1) (name . \"Asha\") (points . 20) (played . 1) (won . 1) (hands-won . 5) (is-you . #t)))))"
+        )
         settle()
-        assertEquals(listOf(LeaderboardRow("asha", 3, 2)), h.boards.last())
-        h.session.showStandings("Asha")
+        assertEquals(20, h.standingsList.last().you.points)
+        assertEquals(StandingsWindow.WEEK, h.standingsList.last().window)
+        h.session.showStandings("Asha", StandingsWindow.ALL)
         assertEquals(1, h.sockets.size)
-        assertEquals(2, h.socket.sent.count { it == "(get-leaderboard)" })
+        assertEquals("(get-standings \"$ME\" all)", h.socket.sent.last())
+        // renaming on the home screen reconnects with the new name
+        h.session.showStandings("Kabir", StandingsWindow.WEEK)
+        settle(CONNECT_BEAT_MS)
+        assertEquals(2, h.sockets.size)
+        assertEquals("(get-standings \"kabir-abc123@game.local\" week)", h.socket.sent.last())
+        // claiming a name over an active socket persists it and registers it with the server
+        h.session.claimName("Meera")
+        assertEquals("Meera", h.store.playerName)
+        assertEquals("(get-standings \"meera-abc123@game.local\" week)", h.socket.sent.last())
     }
 
     // --- emotes ---

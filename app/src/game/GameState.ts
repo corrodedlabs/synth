@@ -30,6 +30,7 @@ import {
 } from "./GameModel";
 import { checkTable, forgetActiveMatch, GameSession, storedActiveMatch } from "./GameSession";
 import type { SessionIntent } from "./GameSession";
+import type { StandingsWindow } from "../net/protocol";
 import { Hand } from "./Hand";
 import { mockGameProgram } from "./MockGameProgram";
 import { GamePacing } from "./GamePacing";
@@ -48,6 +49,8 @@ export class GameState {
   private turnClockTick: number | null = null;
   // our time ran out, and the card the server plays for us is on its way
   private playedForUs = false;
+  // true when the player opened Standings and expects the reply on screen
+  private standingsPending = false;
   private lighting: Lighting;
   private table: Table;
   private hand: Hand;
@@ -136,7 +139,8 @@ export class GameState {
       onJoinLink: (name, roomName) => this.joinTable(name, roomName),
       onEmote: (emote) => this.session?.sendEmote(emote),
       fanTop: () => this.hand.fanScreenTop(this.sceneManager.domElement),
-      onStandings: (name) => this.showStandings(name),
+      onStandings: (name, window) => this.showStandings(name, window),
+      onClaimName: (name, openStandings) => this.claimPlayerName(name, openStandings),
       onAddBot: (seat) => this.session?.addBot(seat),
       onStartGame: () => this.session?.startGame(),
       onLeave: () => this.session?.leaveRoom(),
@@ -591,9 +595,21 @@ export class GameState {
   }
 
   // The standings panel: ask over the live session, or connect for it.
-  public showStandings(playerName: string) {
-    if (this.session) this.session.requestLeaderboard();
-    else this.startSession(playerName, "standings");
+  public showStandings(playerName: string, window: StandingsWindow = "week") {
+    this.standingsPending = true;
+    this.startSession(playerName, "standings", undefined, undefined, undefined, window);
+  }
+
+  private claimPlayerName(playerName: string, openStandings: boolean) {
+    const clean = playerName.trim();
+    const low = clean.toLowerCase();
+    if (!clean || low === "player" || low === "guest") return;
+    if (openStandings) {
+      this.showStandings(clean, this.session?.standingsWindow ?? "week");
+    } else {
+      this.standingsPending = false;
+      this.session?.claimName(clean);
+    }
   }
 
   private startSession(
@@ -601,13 +617,14 @@ export class GameState {
     intent: SessionIntent,
     joinRoom?: string,
     rejoinEmail?: string,
-    tableTarget?: number
+    tableTarget?: number,
+    standingsWindow: StandingsWindow = "week"
   ) {
     // The name was fixed when this connection was made: one edited since then
     // (after the standings, or after leaving a table) needs a connection of its own.
     if (
       this.session?.canRename() &&
-      (intent === "create-room" || intent === "join" || intent === "find-match") &&
+      (intent === "create-room" || intent === "join" || intent === "find-match" || intent === "standings") &&
       (playerName.trim() || "Player") !== this.session.displayName
     ) {
       this.session.destroy();
@@ -620,7 +637,7 @@ export class GameState {
         this.session.createRoom();
       } else if (intent === "join" && joinRoom) this.session.join(joinRoom);
       else if (intent === "find-match") this.session.findMatch();
-      else if (intent === "standings") this.session.requestLeaderboard();
+      else if (intent === "standings") this.session.requestStandings(standingsWindow);
       return;
     }
     this.mockMode = false;
@@ -636,6 +653,11 @@ export class GameState {
         // said once the server's card for us is down: a card being played clears the table's notes
         timedOut: (seat) => {
           if (seat === 0) this.playedForUs = true;
+        },
+        standings: (data) => {
+          if (!this.standingsPending) return;
+          this.ui.clearStatus("Connecting…");
+          this.ui.showStandings(data);
         },
         leaderboard: (rows) => {
           this.ui.clearStatus("Connecting…");
@@ -657,6 +679,7 @@ export class GameState {
       rejoinEmail
     );
     if (tableTarget !== undefined) this.session.tableTarget = tableTarget;
+    this.session.standingsWindow = standingsWindow;
 
     const session = this.session;
     Effect.runFork(
@@ -1346,7 +1369,11 @@ export class GameState {
         switch (action.request.kind) {
           case "bid":
             this.ui.clearStatus("Reconnected — back at the table."); // the panel says so now
-            this.ui.showBidPanel(action.request.minBid, this.model.bidsPlaced === 0, this.bidHolder());
+            this.ui.showBidPanel(action.request.minBid, this.model.bidsPlaced === 0, this.bidHolder(), {
+              us: this.model.matchUs,
+              them: this.model.matchThem,
+              target: this.model.matchTarget,
+            });
             this.placeTableMessage(document.querySelector<HTMLElement>("#table-moment.visible"));
             break;
           case "trump":
@@ -1453,11 +1480,11 @@ export class GameState {
           this.finalHandLine = `${copy.seal === "MADE" ? "Made" : "Set"}: ${copy.detail}`;
           break;
         }
-        const note =
-          `This hand ${this.model.score} – ${this.model.theirScore} · ` +
-          `match ${scoreText(this.model.matchUs)} – ${scoreText(this.model.matchThem)}, ` +
-          `first to ${this.model.matchTarget}`;
-        this.sound.result(bidderOurs ? action.made : !action.made);
+        const handWon = bidderOurs ? action.made : !action.made;
+        const pointsLeft = this.model.matchTarget - this.model.matchUs;
+        const goalNote = pointsLeft === 1 ? "1 to win" : `First to ${this.model.matchTarget}`;
+        const note = `You ${scoreText(this.model.matchUs)} · Them ${scoreText(this.model.matchThem)} · ${goalNote}`;
+        this.sound.result(handWon);
         this.ui.status("");
         const parts = this.ui.showHandResult(
           copy,
@@ -1518,6 +1545,8 @@ export class GameState {
               .filter((member) => member)
               .map((member) => playerProfile(member, members))
           : [];
+        const rawName = (this.session?.displayName ?? "").trim().toLowerCase();
+        const unnamed = rawName === "" || rawName === "player" || rawName === "guest";
         this.feel.matchOver(
           action.winner === "us",
           this.ui.showMatchOver(
@@ -1528,7 +1557,8 @@ export class GameState {
             this.model.matchTarget,
             this.model.handResults,
             team,
-            this.finalHandLine
+            this.finalHandLine,
+            unnamed
           )
         );
         break;

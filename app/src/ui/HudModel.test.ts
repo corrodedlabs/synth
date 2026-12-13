@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   bidderDelta,
   bidOwnerLabel,
+  handProgress,
   handResultCopy,
   lineFraction,
   lobbySeats,
@@ -84,11 +85,29 @@ describe("hand progress", () => {
     expect(lineFraction(-3)).toBe(0);
   });
 
-  it("speaks to the bid only when it is ours", () => {
+  it("tracks both teams' progress toward their respective targets", () => {
     expect(progressLabel(9, 3, null, false)).toBe("");
-    expect(progressLabel(9, 3, 18, true)).toBe("9 of 18");
-    expect(progressLabel(19, 3, 18, true)).toBe("Bid made with 19");
-    expect(progressLabel(9, 3, 18, false)).toBe("You 9 · Them 3");
+    expect(handProgress(9, 3, null, false)).toBeNull();
+    expect(progressLabel(9, 3, 18, true)).toBe("You 9/18 · Them 3/11");
+    expect(progressLabel(9, 7, 18, false)).toBe("You 9/11 · Them 7/18");
+
+    const ours = handProgress(18, 4, 18, true);
+    expect(ours).toEqual({
+      ourGoal: 18,
+      theirGoal: 11,
+      ourClinched: true,
+      theirClinched: false,
+      notchFraction: 18 / 28,
+    });
+
+    const theirs = handProgress(11, 7, 18, false);
+    expect(theirs).toEqual({
+      ourGoal: 11,
+      theirGoal: 18,
+      ourClinched: true,
+      theirClinched: false,
+      notchFraction: 10 / 28,
+    });
   });
 
   it("names the owner of the bid", () => {

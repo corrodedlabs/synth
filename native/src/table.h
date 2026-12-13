@@ -128,6 +128,11 @@ typedef struct {
     TableTap last_tap;
     unsigned taps;         /* counts them, so a reader can tell a new one */
 
+    int drag_card;         /* legal hand card grabbed by a pointer, or -1 */
+    int drag_pointer;      /* pointer id holding drag_card */
+    float drag_x0, drag_y0;/* down position in view pixels */
+    bool dragging;         /* moved past slop and lifting drag_card */
+
     TableEventFn *on_play; /* "<suit>-<rank>" when a play is committed */
     TableEventFn *on_log;  /* test output */
     void *user;
@@ -147,6 +152,11 @@ void table_update(Table *t, double now);
 bool table_busy(const Table *t, double now);
 /* touch: a finger asks for two steps, raising the card first, so a stray tap can't play it. */
 void table_tap(Table *t, float x, float y, bool touch);
+/* Drag / flick-up-to-play: works alongside two-tap so players who swipe a card upward play it naturally. */
+void table_pointer_down(Table *t, int id, float x, float y);
+void table_pointer_move(Table *t, int id, float x, float y, float slop_px);
+bool table_pointer_up(Table *t, int id, float x, float y);
+void table_pointer_cancel(Table *t, int id);
 
 int table_card_index(const char *name);   /* -1 if it isn't a card */
 void table_card_name(int index, char out[16]);

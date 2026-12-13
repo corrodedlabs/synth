@@ -163,6 +163,41 @@ class SharedProtocolCasesTest {
                 }
             ),
         )
+        is ServerEvent.Standings -> tagged(
+            "Standings",
+            "standings" to JsonObject(
+                mapOf(
+                    "window" to str(event.standings.window.wire),
+                    "you" to JsonObject(
+                        mapOf(
+                            "rank" to num(event.standings.you.rank),
+                            "name" to str(event.standings.you.name),
+                            "named" to JsonPrimitive(event.standings.you.named),
+                            "points" to num(event.standings.you.points),
+                            "played" to num(event.standings.you.played),
+                            "won" to num(event.standings.you.won),
+                            "handsPlayed" to num(event.standings.you.handsPlayed),
+                            "handsWon" to num(event.standings.you.handsWon),
+                        )
+                    ),
+                    "rows" to JsonArray(
+                        event.standings.rows.map {
+                            JsonObject(
+                                mapOf(
+                                    "rank" to num(it.rank),
+                                    "name" to str(it.name),
+                                    "points" to num(it.points),
+                                    "played" to num(it.played),
+                                    "won" to num(it.won),
+                                    "handsWon" to num(it.handsWon),
+                                    "isYou" to JsonPrimitive(it.isYou),
+                                )
+                            )
+                        }
+                    ),
+                )
+            ),
+        )
         is ServerEvent.SearchStatus -> tagged(
             "SearchStatus",
             "found" to num(event.found),
