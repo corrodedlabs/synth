@@ -36,7 +36,7 @@ describe("invitePreview", () => {
     const strip = (text: string) =>
       text.replace(/\s*<meta (property|name)="(og|twitter):[^>]*>/g, "");
     expect(strip(html)).toEqual(strip(page));
-    expect(html).toContain("<title>28 Card Game Online: play Twenty-Eight with friends or bots</title>");
+    expect(html).toContain("<title>28 Card Game Online Free: Play Twenty-Eight (Thuruppu) with Friends</title>");
   });
 
   it("escapes a hostile room name", () => {

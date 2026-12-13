@@ -18,21 +18,20 @@ describe("domain move", () => {
     expect(move("https://respawnfi.com/points/?x=1")).toEqual({ redirect: "https://28.corrodedlabs.com/points/?x=1" });
   });
 
-  it("gives a person the old home page, whose script carries their settings over", () => {
-    expect(move("https://respawnfi.com/")).toBe("pass");
-    expect(move("https://respawnfi.com/?join=Diwali%20night")).toBe("pass");
-  });
-
-  it("redirects search engines and link previews from the old home page", () => {
+  it("unconditionally 301-redirects browsers, crawlers and link previews from the old home page", () => {
+    expect(move("https://respawnfi.com/")).toEqual({ redirect: "https://28.corrodedlabs.com/" });
+    expect(move("https://www.respawnfi.com/")).toEqual({ redirect: "https://28.corrodedlabs.com/" });
+    expect(move("https://respawnfi.com/?join=Diwali%20night")).toEqual({
+      redirect: "https://28.corrodedlabs.com/?join=Diwali%20night",
+    });
     expect(move("https://respawnfi.com/", GOOGLEBOT)).toEqual({ redirect: "https://28.corrodedlabs.com/" });
     expect(move("https://respawnfi.com/?join=Diwali%20night", WHATSAPP)).toEqual({
       redirect: "https://28.corrodedlabs.com/?join=Diwali%20night",
     });
   });
 
-  it("keeps the Android link check and the page's own files on the old name", () => {
+  it("keeps the Android assetlinks check answering directly on the old name", () => {
     expect(move("https://respawnfi.com/.well-known/assetlinks.json", GOOGLEBOT)).toBe("pass");
-    expect(move("https://respawnfi.com/assets/index-abc.js")).toBe("pass");
-    expect(move("https://respawnfi.com/fonts/cormorant-garamond.woff2")).toBe("pass");
+    expect(move("https://respawnfi.com/.well-known/assetlinks.json", CHROME)).toBe("pass");
   });
 });
