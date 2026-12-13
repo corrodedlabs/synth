@@ -91,6 +91,38 @@ data class TrickPlay(val seat: Int, val card: CardModel)
 
 data class LeaderboardRow(val name: String, val played: Int, val won: Int)
 
+enum class StandingsWindow(val wire: String) {
+    WEEK("week"),
+    ALL("all"),
+}
+
+data class StandingsYou(
+    val rank: Int, // 0 when unranked
+    val name: String,
+    val named: Boolean,
+    val points: Int,
+    val played: Int,
+    val won: Int,
+    val handsPlayed: Int,
+    val handsWon: Int,
+)
+
+data class StandingsRow(
+    val rank: Int,
+    val name: String,
+    val points: Int,
+    val played: Int,
+    val won: Int,
+    val handsWon: Int,
+    val isYou: Boolean,
+)
+
+data class StandingsData(
+    val window: StandingsWindow,
+    val you: StandingsYou,
+    val rows: List<StandingsRow>,
+)
+
 enum class SnapshotStage(val id: String) {
     BIDDING("bidding"),
     CHOOSING_TRUMP("choosing-trump"),
@@ -194,6 +226,7 @@ sealed interface ServerEvent {
     data class GameSnapshot(val snapshot: MatchSnapshot) : ServerEvent
     data object NoRunningGame : ServerEvent
     data class Leaderboard(val rows: List<LeaderboardRow>) : ServerEvent
+    data class Standings(val standings: StandingsData) : ServerEvent
 
     // Play online: the forming group, pushed whenever it changes
     data class SearchStatus(
@@ -409,6 +442,11 @@ fun decodeServerExpr(expr: SExpr, trimmed: String = writeSExpr(expr)): ServerEve
             return ServerEvent.Leaderboard(rows)
         }
 
+        "standings" -> {
+            val standings = decodeStandings(rest.getOrNull(0)) ?: return ignored
+            return ServerEvent.Standings(standings)
+        }
+
         "emote-played" -> {
             val seat = asInt(rest.getOrNull(0)) ?: return ignored
             val emote = rest.getOrNull(1) as? Sym ?: return ignored
@@ -546,6 +584,50 @@ private fun decodeSnapshot(body: SExpr?): MatchSnapshot? {
     )
 }
 
+private fun decodeStandings(body: SExpr?): StandingsData? {
+    if (body !is SList) return null
+    val windowName = (assocValue(body, "window") as? Sym)?.name
+    val window = StandingsWindow.entries.firstOrNull { it.wire == windowName } ?: return null
+
+    val youRaw = assocValue(body, "you") as? SList ?: return null
+    fun youNum(key: String) = asInt(assocValue(youRaw, key))
+    val youName = assocValue(youRaw, "name")
+    if (!isName(youName)) return null
+    val you = StandingsYou(
+        rank = youNum("rank") ?: return null,
+        name = memberName(youName),
+        named = assocValue(youRaw, "named") == SBool(true),
+        points = youNum("points") ?: return null,
+        played = youNum("played") ?: return null,
+        won = youNum("won") ?: return null,
+        handsPlayed = youNum("hands-played") ?: return null,
+        handsWon = youNum("hands-won") ?: return null,
+    )
+
+    val rowsRaw = assocValue(body, "rows") as? SList ?: return null
+    val rows = rowsRaw.items.mapNotNull { entry ->
+        if (entry !is SList) return@mapNotNull null
+        val rank = asInt(assocValue(entry, "rank")) ?: return@mapNotNull null
+        val name = assocValue(entry, "name")
+        if (!isName(name)) return@mapNotNull null
+        val points = asInt(assocValue(entry, "points")) ?: return@mapNotNull null
+        val played = asInt(assocValue(entry, "played")) ?: return@mapNotNull null
+        val won = asInt(assocValue(entry, "won")) ?: return@mapNotNull null
+        val handsWon = asInt(assocValue(entry, "hands-won")) ?: return@mapNotNull null
+        StandingsRow(
+            rank = rank,
+            name = memberName(name),
+            points = points,
+            played = played,
+            won = won,
+            handsWon = handsWon,
+            isYou = assocValue(entry, "is-you") == SBool(true),
+        )
+    }
+
+    return StandingsData(window, you, rows)
+}
+
 // --- client commands ---
 
 sealed interface ClientCommand {
@@ -574,6 +656,7 @@ sealed interface ClientCommand {
     data class ReplaceWithBot(val email: String) : ClientCommand
     data class CloseGame(val email: String) : ClientCommand
     data object GetLeaderboard : ClientCommand
+    data class GetStandings(val email: String, val window: StandingsWindow = StandingsWindow.WEEK) : ClientCommand
 
     // Play online: search, give up, or stop waiting and fill the group with bots
     data class FindMatch(val email: String) : ClientCommand
@@ -624,6 +707,7 @@ fun encodeCommand(command: ClientCommand): String = when (command) {
     is ClientCommand.ReplaceWithBot -> message("replace-with-bot", SStr(command.email))
     is ClientCommand.CloseGame -> message("close-game", SStr(command.email))
     ClientCommand.GetLeaderboard -> message("get-leaderboard")
+    is ClientCommand.GetStandings -> message("get-standings", SStr(command.email), sym(command.window.wire))
     is ClientCommand.FindMatch -> message("find-match", SStr(command.email))
     is ClientCommand.CancelSearch -> message("cancel-search", SStr(command.email))
     is ClientCommand.PlayBotsNow -> message("play-bots-now", SStr(command.email))

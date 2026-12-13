@@ -187,6 +187,8 @@ static void move_card(TableCard *c, vec3 p, float rx, float rz, float scale, dou
 static void arrange_hand(Table *t, float seconds)
 {
     for (int i = 0; i < t->hand_count; i++) {
+        if (t->dragging && t->hand[i] == t->drag_card)
+            continue;
         vec3 p;
         float rx, rz;
         fan_slot(t, i, t->hand_count, &p, &rx, &rz);
@@ -321,6 +323,8 @@ void table_init(Table *t)
     t->stagger_ms = 82;
     t->active = -1;
     t->pending_winner = -1;
+    t->drag_card = -1;
+    t->dragging = false;
     table_resize(t, 1080, 2340, 3);
 }
 
@@ -335,6 +339,10 @@ void table_resize(Table *t, float view_w, float view_h, float density)
 
 static void remove_from_hand(Table *t, int card)
 {
+    if (card == t->drag_card) {
+        t->drag_card = -1;
+        t->dragging = false;
+    }
     for (int i = 0; i < t->hand_count; i++) {
         if (t->hand[i] == card) {
             memmove(&t->hand[i], &t->hand[i + 1], (size_t)(t->hand_count - i - 1) * sizeof *t->hand);
@@ -353,6 +361,8 @@ static void reset_table(Table *t)
     }
     t->hand_count = t->trick_count = 0;
     t->active = -1;
+    t->drag_card = -1;
+    t->dragging = false;
     t->pending_winner = -1;
 }
 
@@ -905,6 +915,10 @@ void table_command(Table *t, const char *text)
             if (c->armed && !t->legal[t->hand[i]])
                 c->armed = false;
         }
+        if (t->drag_card >= 0 && !t->legal[t->drag_card]) {
+            t->drag_card = -1;
+            t->dragging = false;
+        }
         /* Always: the lift follows what's legal. */
         arrange_hand(t, 0.18f);
     } else if (!strcmp(word, "play") || !strcmp(word, "place")) {
@@ -981,6 +995,8 @@ void table_update(Table *t, double now)
 
 bool table_busy(const Table *t, double now)
 {
+    if (t->dragging)
+        return true;
     if (t->pending_winner >= 0)
         return true;
     if (now >= t->backs_at && now <= t->backs_until)
@@ -1210,4 +1226,107 @@ void table_tap(Table *t, float x, float y, bool touch)
         tap->result = TABLE_TAP_LOWERED;
         arrange_hand(t, 0.15f);
     }
+}
+
+/* Minimum upward drag distance (in CSS pixels) to commit a card play. */
+#define DRAG_PLAY_LIFT_CSS 56.0f
+
+static int hit_hand_card(const Table *t, float x, float y)
+{
+    for (int i = t->hand_count - 1; i >= 0; i--) {
+        int card = t->hand[i];
+        TablePose pose;
+        if (!table_pose(t, card, &pose))
+            continue;
+        TablePoint q[4];
+        table_card_corners(t, &pose, q);
+        if (inside(q, x, y))
+            return card;
+    }
+    return -1;
+}
+
+void table_pointer_down(Table *t, int id, float x, float y)
+{
+    if (t->drag_card >= 0)
+        return;
+    int card = hit_hand_card(t, x, y);
+    if (card < 0 || !t->legal[card] || t->cards[card].state != CARD_HAND)
+        return;
+    t->drag_card = card;
+    t->drag_pointer = id;
+    t->drag_x0 = x;
+    t->drag_y0 = y;
+    t->dragging = false;
+}
+
+void table_pointer_move(Table *t, int id, float x, float y, float slop_px)
+{
+    if (t->drag_card < 0 || t->drag_pointer != id)
+        return;
+    int card = t->drag_card;
+    if (!t->legal[card] || t->cards[card].state != CARD_HAND) {
+        t->drag_card = -1;
+        t->dragging = false;
+        arrange_hand(t, 0.15f);
+        return;
+    }
+    float dx = x - t->drag_x0, dy = y - t->drag_y0;
+    if (!t->dragging) {
+        if (dx * dx + dy * dy <= slop_px * slop_px || dy >= -slop_px * 0.4f)
+            return;
+        t->dragging = true;
+        for (int j = 0; j < t->hand_count; j++)
+            t->cards[t->hand[j]].armed = false;
+        arrange_hand(t, 0.12f);
+    }
+    float density = t->css_w > 0 ? t->view_w / t->css_w : 1.0f;
+    TablePoint css = {x / density, y / density};
+    vec3 p = screen_on_plane(t, css, HAND_Y + 0.35f);
+    float rx = face_camera_rx(t, p);
+    move_card(&t->cards[card], p, rx, 0, t->layout.hand_card_scale * 1.04f, t->now, 0, 0);
+}
+
+bool table_pointer_up(Table *t, int id, float x, float y)
+{
+    if (t->drag_card < 0 || t->drag_pointer != id)
+        return false;
+    int card = t->drag_card;
+    bool was_dragging = t->dragging;
+    float y0 = t->drag_y0;
+    t->drag_card = -1;
+    t->dragging = false;
+    if (!was_dragging)
+        return false;
+    float density = t->css_w > 0 ? t->view_w / t->css_w : 1.0f;
+    float lift_css = (y0 - y) / density;
+    float fan[4];
+    hand_bounds(t, fan);
+    bool above_fan = fan[3] > fan[1] && y < fan[1] - 12.0f * density;
+    if (t->legal[card] && t->cards[card].state == CARD_HAND && (lift_css >= DRAG_PLAY_LIFT_CSS || above_fan)) {
+        TableTap *tap = &t->last_tap;
+        *tap = (TableTap){.at = t->now, .x = x, .y = y, .result = TABLE_TAP_PLAYED, .card = card};
+        memcpy(tap->fan, fan, sizeof fan);
+        t->taps++;
+        for (int j = 0; j < t->hand_count; j++)
+            t->cards[t->hand[j]].armed = false;
+        char name[16];
+        table_card_name(card, name);
+        if (t->on_play)
+            t->on_play(t->user, name);
+        return true;
+    }
+    arrange_hand(t, 0.16f);
+    return false;
+}
+
+void table_pointer_cancel(Table *t, int id)
+{
+    if (t->drag_card < 0 || t->drag_pointer != id)
+        return;
+    bool was_dragging = t->dragging;
+    t->drag_card = -1;
+    t->dragging = false;
+    if (was_dragging)
+        arrange_hand(t, 0.16f);
 }

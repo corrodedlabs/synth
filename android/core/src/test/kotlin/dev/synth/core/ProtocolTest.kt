@@ -177,6 +177,31 @@ class ProtocolTest {
     }
 
     @Test
+    fun `decodes and encodes standings`() {
+        assertEquals(
+            "(get-standings \"asha-aaaaaa@game.local\" week)",
+            encodeCommand(ClientCommand.GetStandings("asha-aaaaaa@game.local", StandingsWindow.WEEK)),
+        )
+        assertEquals(
+            "(get-standings \"asha-aaaaaa@game.local\" all)",
+            encodeCommand(ClientCommand.GetStandings("asha-aaaaaa@game.local", StandingsWindow.ALL)),
+        )
+        assertEquals(
+            ServerEvent.Standings(
+                StandingsData(
+                    window = StandingsWindow.WEEK,
+                    you = StandingsYou(1, "Asha", true, 20, 1, 1, 6, 5),
+                    rows = listOf(StandingsRow(1, "Asha", 20, 1, 1, 5, true)),
+                )
+            ),
+            decodeServerEvent(
+                "(standings ((window . week) (you (rank . 1) (name . \"Asha\") (named . #t) (points . 20) (played . 1) (won . 1) (hands-played . 6) (hands-won . 5)) (rows ((rank . 1) (name . \"Asha\") (points . 20) (played . 1) (won . 1) (hands-won . 5) (is-you . #t)))))"
+            ),
+        )
+        assertEquals(ServerEvent.Ignored("(standings ())"), decodeServerEvent("(standings ())"))
+    }
+
+    @Test
     fun `decodes the abandonment flow`() {
         assertEquals(ServerEvent.SeatAbandoned(2, "a@x"), decodeServerEvent("(seat-abandoned 2 \"a@x\")"))
         assertEquals(

@@ -52,6 +52,7 @@ import dev.synth.app.R
 // The web overlay's palette and shapes (app/index.html), kept as one small kit so no screen reaches for Material.
 internal val Ink = Color(0xFF3B2F2A)
 internal val Red = Color(0xFFA33C2E)
+internal val Indigo = Color(0xFF2F5878)
 internal val Green = Color(0xFF2F6035)
 internal val PassBrown = Color(0xFF765C35)
 internal val PaperLight = Color(0xFFFDFAF3)
@@ -84,6 +85,43 @@ internal fun serif(
     fontFeatureSettings = "lnum",
     textAlign = align,
 )
+
+internal fun sans(
+    size: Int,
+    weight: FontWeight = FontWeight.W500,
+    color: Color = Ink,
+    spacing: Float = 0.2f,
+    align: TextAlign = TextAlign.Center,
+) = TextStyle(
+    fontFamily = FontFamily.SansSerif,
+    fontSize = size.sp,
+    fontWeight = weight,
+    color = color,
+    letterSpacing = spacing.sp,
+    fontFeatureSettings = "tnum",
+    textAlign = align,
+)
+
+@Composable
+internal fun SansTxt(
+    text: String,
+    modifier: Modifier = Modifier,
+    size: Int = 13,
+    weight: FontWeight = FontWeight.W500,
+    color: Color = Ink,
+    opacity: Float = 1f,
+    spacing: Float = 0.2f,
+    align: TextAlign = TextAlign.Center,
+    maxLines: Int = Int.MAX_VALUE,
+) {
+    BasicText(
+        text = text,
+        modifier = modifier,
+        style = sans(size, weight, color.copy(alpha = color.alpha * opacity), spacing, align),
+        maxLines = maxLines,
+        overflow = if (maxLines == Int.MAX_VALUE) TextOverflow.Clip else TextOverflow.Ellipsis,
+    )
+}
 
 @Composable
 internal fun Txt(

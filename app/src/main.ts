@@ -96,7 +96,7 @@ document.addEventListener('visibilitychange', () => {
   doneArranging: () => gameState.finishArranging(),
   emote: (id: string) => gameState.getSession()?.sendEmote(id),
   resolveAbandon: (choice: 'replace' | 'close') => gameState.getSession()?.resolveAbandon(choice),
-  standings: (name: string) => gameState.showStandings(name ?? 'viewer'),
+  standings: (name: string, window?: "week" | "all") => gameState.showStandings(name ?? 'viewer', window),
   joinByLink: (name: string, roomName: string) => gameState.joinTable(name, roomName),
   // sever the websocket as a backgrounded phone's OS would (tests the
   // disconnected → reconnecting-screen → auto-rejoin path)

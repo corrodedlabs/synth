@@ -89,18 +89,14 @@
 
 ;; Shuffling like a person
 ;;
-;; At a real table the cards are gathered trick by trick, so cards of one
-;; suit sit together, and a dealer's quick hand shuffle and a cut don't
-;; break every run up. From the second hand of a match on, the deck is the
-;; last hand's tricks gathered up, overhand-shuffled +casual-shuffles+ times
-;; and cut, so hands come out a little lumpier than a random deal.
+;; From the second hand of a match on, the deck is the last hand's tricks
+;; gathered up, riffle-shuffled +casual-shuffles+ times and cut.
 ;;
-;; Overhand, not riffle: dealt four at a time, two riffles already leave
-;; hands as even as a random deck, while overhand shuffles move small
-;; packets whole. Measured on gathered decks (average longest suit in an
-;; eight-card hand): random 3.32, no shuffle 4.54, one overhand 3.81, two
-;; 3.63, three 3.53. Raise it for more mixing.
-(define +casual-shuffles+ 2)
+;; Three riffles + cut breaks up both 4-card suit runs and the 16-card
+;; spacing between the two teams' piles so the same suit/cards don't repeat
+;; back-to-back across hands (same-trick 3+ card stickiness drops from ~31%
+;; with 1 overhand+1 riffle down to ~15.6%, matching a fresh pack at ~16%).
+(define +casual-shuffles+ 3)
 
 ;; one overhand shuffle: small packets of 2–6 cards slide off the top onto
 ;; a new pile, so each packet keeps its order and the packets reverse
@@ -135,10 +131,10 @@
     (let-values (((top bottom) (split-at deck at)))
       (append bottom top))))
 
-;; the dealer's shuffle and the cut, done for them
+;; the dealer's shuffle and the cut, done for them: 3 riffles + cut
 (define (casual-shuffle deck #:shuffles (shuffles +casual-shuffles+))
   (cut-deck (for/fold ((deck deck)) ((_ (in-range shuffles)))
-              (overhand-shuffle deck))))
+              (riffle-shuffle deck))))
 
 ;; the deck as the table gathers it after a hand: each team stacks its won
 ;; tricks in the order it won them, cards in the order they were played,
@@ -484,22 +480,28 @@
                                       (cddr initial-deck))))
     (check-false (valid-deck? 'deck)))
 
-  (test-case "after a casual shuffle, gathered tricks still make lumpier hands"
-    ;; a gathered deck where every trick followed suit: runs of four of a suit
-    (define (gathered)
-      (let* ((by-suit (group-by card-suit (shuffle initial-deck)))
-             (tricks (append* (map (λ (g) (list (take g 4) (drop g 4))) by-suit))))
-        (append* (shuffle tricks))))
-    (define (longest hand) (apply max (map length (group-by card-suit hand))))
-    (define (avg-longest make-deck)
-      (/ (for/sum ((_ (in-range 1500)))
-           (let*-values (((first rest) (deal-packets (make-deck) 4))
-                         ((second _) (deal-packets rest 4)))
-             (for/sum ((a first) (b second)) (longest (append a b)))))
-         6000.0))
-    ;; about 3.32 for a random deck and 3.63 after two overhand shuffles
-    (check-true (< (avg-longest fresh-deck) 3.45))
-    (check-true (> (avg-longest (λ () (casual-shuffle (gathered)))) 3.5)))
+  (test-case "casual-shuffle breaks suit clumping and prevents same-trick repeats"
+    ;; two 4-heart tricks sitting 16 cards apart (a typical 4-4 trick split)
+    (define hearts (filter (λ (k) (eq? (card-suit k) 'heart)) initial-deck))
+    (define others (filter (λ (k) (not (eq? (card-suit k) 'heart))) initial-deck))
+    (define split-deck (append (take hearts 4) (take others 12) (drop hearts 4) (drop others 12)))
+    (define trick-hearts (take hearts 4))
+    (define trials 2000)
+    (define-values (six-plus sticky-three)
+      (for/fold ((six 0) (sticky 0)) ((_ (in-range trials)))
+        (let*-values (((first rest) (deal-packets (casual-shuffle split-deck) 4))
+                      ((second _) (deal-packets rest 4)))
+          (define hands (map append first second))
+          (define mx-suit (apply max (for/list ((h hands))
+                                       (count (λ (k) (eq? (card-suit k) 'heart)) h))))
+          (define mx-trick (apply max (for/list ((h hands))
+                                        (count (λ (k) (member k trick-hearts)) h))))
+          (values (+ six (if (>= mx-suit 6) 1 0))
+                  (+ sticky (if (>= mx-trick 3) 1 0))))))
+    ;; 6+ hearts stays rare (~0.3% like a fresh pack, vs ~8% under old 2-overhand)
+    (check-true (< (/ six-plus (* 1.0 trials)) 0.015))
+    ;; >=3 cards from the same trick staying together matches uniform random (~16%, vs ~31% under 1 riffle)
+    (check-true (< (/ sticky-three (* 1.0 trials)) 0.21)))
 
   (test-case "gather-tricks stacks each team's tricks whole, in order"
     (define tricks

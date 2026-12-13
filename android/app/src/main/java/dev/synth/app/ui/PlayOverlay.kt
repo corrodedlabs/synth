@@ -198,7 +198,7 @@ internal fun PlayOverlay(controller: GameController) {
         // the handle itself: dropping it the caption bar's full height would push it into the partner's seat.
         val handle = if (WindowInsets.captionBar.asPaddingValues().calculateTopPadding() > 0.dp) HANDLE_CLEARANCE else 0.dp
         Box(safe) {
-            TopBar(model, landscape, Modifier.align(Alignment.TopCenter).padding(top = handle), onMenu = { toggle(Popover.MENU) })
+            TopBar(model, landscape, width < 360.dp, Modifier.align(Alignment.TopCenter).padding(top = handle), onMenu = { toggle(Popover.MENU) })
             BottomBar(controller, landscape, Modifier.align(Alignment.BottomCenter), onSort = { toggle(Popover.SORT) }, onEmote = { toggle(Popover.EMOTE) })
         }
 
@@ -238,6 +238,9 @@ internal fun PlayOverlay(controller: GameController) {
                 minBid = pending.minBid,
                 opening = model.bidsPlaced == 0,
                 holder = model.highBidder?.takeIf { it != 0 }?.let { model.seatNames?.getOrNull(it) },
+                matchUs = model.matchUs,
+                matchThem = model.matchThem,
+                matchTarget = model.matchTarget,
                 landscape = landscape,
                 rowHeight = when {
                     landscape -> if (width < BID_ONE_ROW) 40.dp else 42.dp
@@ -319,41 +322,45 @@ internal fun PlayOverlay(controller: GameController) {
 // --- the HUD ---
 
 @Composable
-private fun TopBar(model: GameModel, landscape: Boolean, modifier: Modifier, onMenu: () -> Unit) {
-    Row(modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.Top) {
+private fun TopBar(model: GameModel, landscape: Boolean, narrow: Boolean, modifier: Modifier, onMenu: () -> Unit) {
+    val compact = landscape || narrow
+    Row(modifier.fillMaxWidth().padding(horizontal = if (narrow) 8.dp else 12.dp, vertical = 6.dp), verticalAlignment = Alignment.Top) {
         if (landscape) {
             // A landscape table seats the partner high up in the top centre, so the score moves over beside the menu.
             RoundButton(onMenu, "Menu", "menu") { MenuIcon() }
             Spacer(Modifier.size(10.dp))
-            ScoreBoard(model)
+            ScoreBoard(model, compact)
             Spacer(Modifier.weight(1f))
             Contract(model)
         } else {
             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                 RoundButton(onMenu, "Menu", "menu") { MenuIcon() }
             }
-            ScoreBoard(model)
+            ScoreBoard(model, compact)
             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) { Contract(model) }
         }
     }
 }
 
-/** Match pips for each side, then this hand's points as a stroke of ink that has the number to reach marked on it. */
+/** Match pips for each side, then both teams' card points racing from opposite ends toward the bid line. */
 @Composable
-private fun ScoreBoard(model: GameModel) {
+private fun ScoreBoard(model: GameModel, compact: Boolean) {
     val ours = model.bidWinner == 0 || model.bidWinner == 2
     val bid = model.finalBid
-    // The bidders need their bid. The others need enough that the bidders can't reach it.
-    val goal = bid?.let { if (ours) it else 29 - it }
+    val ourGoal = bid?.let { if (ours) it else 29 - it }
+    val theirGoal = bid?.let { if (ours) 29 - it else it }
+    val ourClinched = ourGoal != null && model.score >= ourGoal
+    val theirClinched = theirGoal != null && model.theirScore >= theirGoal
     val words = when {
-        goal == null -> "${model.score} – ${model.theirScore} this hand"
-        ours && model.score >= goal -> "bid made with ${model.score}"
-        !ours && model.score >= goal -> "bid set with ${model.score}"
-        ours -> "${model.score} of $goal to make your bid"
-        else -> "${model.score} of $goal to set them"
+        bid == null -> "${model.score} – ${model.theirScore} this hand"
+        ours && ourClinched -> "you made your bid with ${model.score}"
+        !ours && ourClinched -> "you set their bid with ${model.score}"
+        ours -> "you ${model.score} of $ourGoal, them ${model.theirScore} of $theirGoal"
+        else -> "you ${model.score} of $ourGoal to set, them ${model.theirScore} of $theirGoal"
     }
-    // On screen it's only numbers, with the stroke to read them against.
-    val short = if (goal == null) "${model.score} – ${model.theirScore}" else "${model.score} / $goal"
+    val numSize = if (compact) 12 else 13
+    val goalSize = if (compact) 10 else 11
+    val barWidth = if (compact) 84.dp else 104.dp
     Column(
         Modifier.semantics(mergeDescendants = true) {
             contentDescription = "Match ${model.matchUs} to ${model.matchThem}, first to ${model.matchTarget}. $words"
@@ -363,11 +370,54 @@ private fun ScoreBoard(model: GameModel) {
     ) {
         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Pips("You", model.matchUs, model.matchTarget, Red)
-            Pips("Them", model.matchThem, model.matchTarget, Ink)
+            Pips("Them", model.matchThem, model.matchTarget, Indigo)
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            BrushLine(model.score, goal, Modifier.size(width = 104.dp, height = 11.dp))
-            Txt(short, Modifier.testTag("hand-score"), size = 15, weight = FontWeight.W600, spacing = 0f, maxLines = 1)
+        Row(
+            Modifier.testTag("hand-score"),
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            HandSideNumber(
+                points = model.score,
+                bidGoal = if (bid != null && ours) bid else null,
+                color = if (ourClinched) Green else Red,
+                bold = (bid != null && ours) || ourClinched,
+                numSize = numSize,
+                goalSize = goalSize,
+            )
+            BrushLine(model.score, model.theirScore, bid, ours, Modifier.size(width = barWidth, height = 10.dp))
+            HandSideNumber(
+                points = model.theirScore,
+                bidGoal = if (bid != null && !ours) bid else null,
+                color = Indigo,
+                bold = (bid != null && !ours) || theirClinched,
+                numSize = numSize,
+                goalSize = goalSize,
+            )
+        }
+    }
+}
+
+@Composable
+private fun HandSideNumber(points: Int, bidGoal: Int?, color: Color, bold: Boolean, numSize: Int, goalSize: Int) {
+    Row(verticalAlignment = Alignment.Bottom) {
+        SansTxt(
+            text = "$points",
+            size = numSize,
+            weight = if (bold) FontWeight.W700 else FontWeight.W600,
+            color = if (bold) color else color.copy(alpha = 0.72f),
+            spacing = 0f,
+            maxLines = 1,
+        )
+        if (bidGoal != null) {
+            SansTxt(
+                text = "/$bidGoal",
+                size = goalSize,
+                weight = FontWeight.W500,
+                color = color.copy(alpha = 0.58f),
+                spacing = 0f,
+                maxLines = 1,
+            )
         }
     }
 }
@@ -377,10 +427,17 @@ private fun ScoreBoard(model: GameModel) {
 private fun Contract(model: GameModel) {
     val bid = model.finalBid ?: return
     val suit = model.trumpSuit
+    val ours = model.bidWinner == 0 || model.bidWinner == 2
     val whose = when (val winner = model.bidWinner) {
         null -> "bid"
         0 -> "your bid"
         else -> (model.seatNames?.getOrNull(winner) ?: "their") + "'s bid"
+    }
+    val ownerTag = when (val winner = model.bidWinner) {
+        null -> null
+        0 -> "Your bid"
+        2 -> "Partner"
+        else -> model.seatNames?.getOrNull(winner) ?: "Their bid"
     }
     val trumpWords = when {
         suit == null -> "Trump hidden"
@@ -390,9 +447,20 @@ private fun Contract(model: GameModel) {
     Column(
         Modifier.testTag("contract").semantics(mergeDescendants = true) { contentDescription = "Bid $bid, $whose. $trumpWords" },
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         Seal("$bid", size = 17, horizontal = 7.dp, vertical = 3.dp, thump = false)
+        if (ownerTag != null) {
+            SansTxt(
+                ownerTag,
+                Modifier.widthIn(max = 64.dp),
+                size = 10,
+                weight = FontWeight.W600,
+                color = if (ours) Red else Indigo,
+                spacing = 0f,
+                maxLines = 1,
+            )
+        }
         Box(contentAlignment = Alignment.Center) {
             SuitCard(suit ?: Suit.SPADES, if (suit != null && model.trumpExposed) 0f else 1f, Modifier.size(width = 26.dp, height = 38.dp), glyphSize = 17)
             // A hidden trump we chose: the back says it's hidden, and the suit on it reminds us what it is.
@@ -781,7 +849,9 @@ private val SealEdgeInk = Color(0xFF241C18)
 private val SealEdgeRed = Color(0xFF7C2C21)
 private val InkSoft = Color(0xFF6F625B)
 
-private fun stakes(bid: Int) = if (bid >= BOLD_BID) "made +2 · failed −2" else "made +1 · failed −1"
+private fun stakes(bid: Int) = if (bid >= BOLD_BID) "made +2, failed −2" else "made +1, failed −1"
+private fun stakesBadge(bid: Int) = if (bid >= BOLD_BID) "±2 pts" else "±1 pt"
+private fun fmtScore(n: Int) = if (n < 0) "−${-n}" else "$n"
 
 /** How bold a bid is: 0 up to 19, rising to 1 at 28. */
 private fun heat(bid: Int) = ((bid - (BOLD_BID - 1)).coerceAtLeast(0)).toFloat() / (MAX_BID - (BOLD_BID - 1))
@@ -796,10 +866,46 @@ private fun tone(bid: Int) = lerp(Ink, Red, heat(bid))
  * the thumb can't bid 28 and the lowest bid is still one touch.
  */
 @Composable
+private fun MatchScorePill(
+    matchUs: Int,
+    matchThem: Int,
+    matchTarget: Int,
+    compact: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    val pointsLeft = matchTarget - matchUs
+    val labelSize = if (compact) 11 else 12
+    val scoreSize = if (compact) 12 else 13
+    Row(
+        modifier
+            .background(if (compact) Ink.copy(alpha = 0.055f) else PaperLight.copy(alpha = 0.78f), RoundedCornerShape(999.dp))
+            .border(1.dp, Ink.copy(alpha = if (compact) 0.12f else 0.16f), RoundedCornerShape(999.dp))
+            .padding(horizontal = if (compact) 9.dp else 12.dp, vertical = if (compact) 3.dp else 5.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 5.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SansTxt("You", size = labelSize, weight = FontWeight.W500, color = InkSoft, maxLines = 1)
+        SansTxt(fmtScore(matchUs), size = scoreSize, weight = FontWeight.W600, color = Red, maxLines = 1)
+        SansTxt("·", size = labelSize, weight = FontWeight.W500, color = InkSoft.copy(alpha = 0.6f), maxLines = 1)
+        SansTxt("Them", size = labelSize, weight = FontWeight.W500, color = InkSoft, maxLines = 1)
+        SansTxt(fmtScore(matchThem), size = scoreSize, weight = FontWeight.W600, color = Indigo, maxLines = 1)
+        SansTxt("·", size = labelSize, weight = FontWeight.W500, color = InkSoft.copy(alpha = 0.6f), maxLines = 1)
+        if (pointsLeft == 1) {
+            SansTxt("1 to win", size = labelSize, weight = FontWeight.W600, color = Red, maxLines = 1)
+        } else {
+            SansTxt("First to $matchTarget", size = labelSize, weight = FontWeight.W500, color = InkSoft, maxLines = 1)
+        }
+    }
+}
+
+@Composable
 private fun BidPanel(
     minBid: Int,
     opening: Boolean,
     holder: String?,
+    matchUs: Int,
+    matchThem: Int,
+    matchTarget: Int,
     landscape: Boolean,
     rowHeight: Dp,
     modifier: Modifier,
@@ -815,12 +921,12 @@ private fun BidPanel(
     val bid = { value: Int -> if (!answered) { answered = true; onBid(value) } }
     val pass = { if (!answered) { answered = true; onPass() } }
     val label = when {
-        opening -> "Opening bid"
-        holder != null -> "$holder holds ${minBid - 1}"
+        opening -> "Bid"
+        holder != null -> "$holder · ${minBid - 1}"
         else -> "Beat ${minBid - 1}"
     }
     val short = rowHeight < 42.dp
-    val padding = if (short) 5.dp else 8.dp
+    val padding = if (short) 6.dp else 9.dp
     val panelWidth = if (landscape) minOf(maxWidth - 240.dp, 660.dp) else minOf(maxWidth - 24.dp, 440.dp)
 
     @Composable
@@ -831,11 +937,62 @@ private fun BidPanel(
     }
 
     @Composable
+    fun StakesPill(bidValue: Int) {
+        val bold = bidValue >= BOLD_BID
+        val tone = if (bold) Red else InkSoft
+        Box(
+            Modifier
+                .background(tone.copy(alpha = if (bold) 0.12f else 0.08f), RoundedCornerShape(999.dp))
+                .border(1.dp, tone.copy(alpha = if (bold) 0.35f else 0.22f), RoundedCornerShape(999.dp))
+                .padding(horizontal = 8.dp, vertical = 3.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            SansTxt(stakesBadge(bidValue), size = 12, weight = FontWeight.W600, color = tone, spacing = 0.2f, maxLines = 1)
+        }
+    }
+
+    @Composable
+    fun ConfirmBidButton(bidValue: Int, modifier: Modifier = Modifier) {
+        val bold = bidValue >= BOLD_BID
+        Pressable(
+            { bid(bidValue) },
+            modifier.testTag("bid-confirm"),
+            shape = RoundedCornerShape(6.dp),
+            fill = if (bold) Red else Ink,
+            border = if (bold) SealEdgeRed else SealEdgeInk,
+        ) {
+            Txt(
+                "Bid $bidValue",
+                Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                size = 15,
+                weight = FontWeight.W600,
+                color = PaperLight,
+                maxLines = 1,
+            )
+        }
+    }
+
+    @Composable
     fun Context(modifier: Modifier, align: TextAlign) {
-        Column(modifier, horizontalAlignment = if (align == TextAlign.Start) Alignment.Start else Alignment.CenterHorizontally) {
-            Txt(label, size = if (short) 15 else 16, align = align, maxLines = 1, spacing = 0.2f)
-            Txt(stakes(chosen), size = 13, color = if (chosen >= BOLD_BID) Red else InkSoft, align = align, maxLines = 1, spacing = 0.2f)
-            if (picked) Txt("tap $chosen again to bid", size = 12, color = Red, align = align, maxLines = 1, spacing = 0.2f)
+        if (align == TextAlign.Start) {
+            Row(
+                modifier,
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Txt(label, size = if (short) 16 else 17, weight = FontWeight.W500, align = align, maxLines = 1, spacing = 0.2f)
+                StakesPill(chosen)
+            }
+        } else {
+            Column(
+                modifier,
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Txt(label, size = if (short) 15 else 16, weight = FontWeight.W500, align = align, maxLines = 1, spacing = 0.2f)
+                StakesPill(chosen)
+                if (picked) ConfirmBidButton(chosen)
+            }
         }
     }
 
@@ -853,7 +1010,8 @@ private fun BidPanel(
                     Context(Modifier.fillMaxWidth(), TextAlign.Center)
                 }
                 Spacer(Modifier.width(8.dp))
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(BID_GAP)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(BID_GAP), horizontalAlignment = Alignment.CenterHorizontally) {
+                    MatchScorePill(matchUs, matchThem, matchTarget, compact = true)
                     val rows = values.chunked(columns)
                     val passOwnRow = !opening && columns - rows.last().size < 2
                     rows.forEachIndexed { index, row ->
@@ -874,10 +1032,17 @@ private fun BidPanel(
             }
             return@Panel
         }
-        // Upright: who holds the bid and what's at stake, and Pass, over two rows of the scale.
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        // Upright: compact match pill, then a single header row (title + stakes on left, confirm/pass on right) over the tile grid.
+        MatchScorePill(matchUs, matchThem, matchTarget, compact = true)
+        Spacer(Modifier.size(if (short) 4.dp else 6.dp))
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Context(Modifier.weight(1f), TextAlign.Start)
-            if (!opening) PassButton(pass, Modifier.widthIn(min = 68.dp))
+            if (picked) ConfirmBidButton(chosen)
+            if (!opening) PassButton(pass, Modifier.widthIn(min = 64.dp))
         }
         Spacer(Modifier.size(if (short) 4.dp else 7.dp))
         values.chunked(7).forEach { row ->
@@ -1124,7 +1289,9 @@ private fun BoxScope.HandResultPanel(controller: GameController, width: Dp, heig
                 },
             )
             Spacer(Modifier.size(16.dp))
-            Txt("$bidder bid ${result.bid} and took $took", size = 23)
+            Txt("$bidder bid ${result.bid} and took $took", size = 22)
+            Spacer(Modifier.size(10.dp))
+            MatchScorePill(model.matchUs, model.matchThem, model.matchTarget)
             Spacer(Modifier.size(10.dp))
             // The points go to the bidding side, so a made bid by them is +1 to them, and a set one takes points from them.
             val size = kotlin.math.abs(swing)
@@ -1152,14 +1319,15 @@ private fun BoxScope.HandResultPanel(controller: GameController, width: Dp, heig
         } else {
             Txt("${model.score} – ${model.theirScore}", size = 36, weight = FontWeight.W500)
         }
-        Spacer(Modifier.size(16.dp))
+        Spacer(Modifier.size(14.dp))
         when {
             dealing -> WaitingNote("dealing…")
             controller.isActingHost -> PaperButton(
-                "Deal the next hand",
+                "Next hand",
                 { dealing = true; controller.nextHand() },
                 Modifier.testTag("next-hand"),
-                fill = PaperLight,
+                fill = Red,
+                color = PaperLight,
                 size = 20,
             )
             else -> WaitingNote("waiting for the host to deal…")
@@ -1208,7 +1376,7 @@ private fun BoxScope.MatchOverPanel(controller: GameController, width: Dp, heigh
             }
             Txt(if (won) "You win the match" else "Match lost", size = if (tight) 30 else 42, weight = FontWeight.W500)
             Spacer(Modifier.size(if (tight) 4.dp else 10.dp))
-            Seal("${model.matchUs} – ${model.matchThem}", size = if (tight) 25 else 34, horizontal = if (tight) 14.dp else 18.dp, vertical = if (tight) 4.dp else 7.dp, onLand = thump)
+            Seal("${fmtScore(model.matchUs)} – ${fmtScore(model.matchThem)}", size = if (tight) 25 else 34, horizontal = if (tight) 14.dp else 18.dp, vertical = if (tight) 4.dp else 7.dp, onLand = thump)
             Spacer(Modifier.size(if (tight) 2.dp else 6.dp))
             Txt("first to ${model.matchTarget}", size = if (tight) 15 else 17, opacity = 0.7f)
             // Hand-by-hand chips only when we saw every hand: a mid-match reconnect starts the tally over.
@@ -1218,8 +1386,21 @@ private fun BoxScope.MatchOverPanel(controller: GameController, width: Dp, heigh
                     model.handResults.forEach { swing -> HandChip(swing) }
                 }
             }
+            var claimedName by remember { mutableStateOf<String?>(null) }
+            if (claimedName != null) {
+                Spacer(Modifier.size(if (tight) 6.dp else 10.dp))
+                Txt("Saved as $claimedName — you're on Standings!", size = 15, color = Green, italic = true)
+            } else if (controller.isUnnamed) {
+                Spacer(Modifier.size(if (tight) 6.dp else 12.dp))
+                Box(Modifier.widthIn(max = 310.dp).fillMaxWidth()) {
+                    InlineNameClaimRow("Your name for Standings") { claimed ->
+                        claimedName = claimed
+                        controller.claimPlayerName(claimed, refreshStandings = false)
+                    }
+                }
+            }
             Spacer(Modifier.size(if (tight) 7.dp else 16.dp))
-            PaperButton("Back to home", { controller.goHome() }, Modifier.testTag("match-home"), fill = PaperLight, size = 20)
+            PaperButton("Back to home", { controller.goHome() }, Modifier.testTag("match-home"), fill = Red, color = PaperLight, size = 20)
         }
     }
 }
@@ -1227,8 +1408,8 @@ private fun BoxScope.MatchOverPanel(controller: GameController, width: Dp, heigh
 @Composable
 private fun HandChip(swing: Int) {
     val tone = if (swing > 0) Color(0xFF3F6F3F) else Red
-    Box(Modifier.border(1.dp, tone.copy(alpha = 0.5f), RoundedCornerShape(999.dp)).padding(horizontal = 8.dp, vertical = 2.dp)) {
-        Txt(if (swing > 0) "+$swing" else "−${-swing}", size = 14, color = tone)
+    Box(Modifier.border(1.dp, tone.copy(alpha = 0.5f), RoundedCornerShape(999.dp)).padding(horizontal = 9.dp, vertical = 3.dp)) {
+        SansTxt(if (swing > 0) "+$swing" else "−${-swing}", size = 13, weight = FontWeight.W600, color = tone)
     }
 }
 

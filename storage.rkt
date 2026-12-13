@@ -15,10 +15,18 @@
          save-live-match!
          clear-live-match!
          load-live-matches
+         record-hand!
          record-match!
          leaderboard
+         standings
          email->player-id
          email->player-name
+         unnamed-player?
+         display-player-name
+         +hand-win-points+
+         +match-win-quick-points+
+         +match-win-classic-points+
+         +human-opponent-bonus+
          save-report!
          recent-reports
          record-search!
@@ -33,6 +41,7 @@
 (require racket/async-channel)
 (require racket/date)
 (require racket/list)
+(require racket/string)
 
 ;; the worker's job channel, or #f when storage is off
 (define *jobs* (box #f))
@@ -61,6 +70,33 @@
 
 (define (bot-email? email)
   (regexp-match? #rx"^bot-[0-9]+$" (format "~a" email)))
+
+;; Standings scoring constants (server is the sole authority).
+(define +hand-win-points+ 2)
+(define +match-win-quick-points+ 10)
+(define +match-win-classic-points+ 15)
+(define +human-opponent-bonus+ 5)
+(define +standings-week-seconds+ (* 7 86400))
+
+;; Default/anonymous names are tracked privately for the player's own card,
+;; never shown as duplicate "player" rows on the public leaderboard.
+(define (unnamed-player? name)
+  (let ((clean (string-downcase (string-trim (format "~a" (or name ""))))))
+    (or (string=? clean "")
+        (string=? clean "player")
+        (string=? clean "guest"))))
+
+;; Present slugs like "asha" or "two-words" cleanly as "Asha" / "Two words",
+;; while keeping mixed-case names intact.
+(define (display-player-name name)
+  (let ((clean (string-trim (format "~a" (or name "")))))
+    (cond
+      ((string=? clean "") "Player")
+      ((string=? clean (string-downcase clean))
+       (let ((spaced (string-replace clean "-" " ")))
+         (string-append (string-upcase (substring spaced 0 1))
+                        (substring spaced 1))))
+      (else clean))))
 
 ;; ---------------------------------------------------------------------
 ;; worker plumbing: jobs are (cons reply-channel-or-#f proc-of-connection);
@@ -103,6 +139,7 @@
         (query-exec connection "PRAGMA journal_mode=WAL")
         (query-exec connection "PRAGMA busy_timeout=2000")
         (for-each (λ (ddl) (query-exec connection ddl)) +schema+)
+        (backfill-standings-events! connection)
         (set-box! *jobs* jobs)
         (thread (λ ()
                   (let loop ()
@@ -166,7 +203,68 @@
       platform TEXT NOT NULL,
       completed INTEGER NOT NULL DEFAULT 0,
       abandoned INTEGER NOT NULL DEFAULT 0,
-      PRIMARY KEY (day, platform))"))
+      PRIMARY KEY (day, platform))"
+   ;; Latest chosen display name per stable player id (updated on play or rename).
+   "CREATE TABLE IF NOT EXISTS player_names (
+      player_id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      updated_at INTEGER NOT NULL)"
+   ;; Append-only hand and match scoring events for weekly and all-time standings.
+   "CREATE TABLE IF NOT EXISTS standings_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      player_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      at INTEGER NOT NULL,
+      kind TEXT NOT NULL,
+      won INTEGER NOT NULL,
+      points INTEGER NOT NULL,
+      humans INTEGER NOT NULL DEFAULT 1)"
+   "CREATE INDEX IF NOT EXISTS idx_standings_events_at
+      ON standings_events (at)"))
+
+(define (upsert-player-name! c id name now)
+  (unless (or (string=? id "") (unnamed-player? name))
+    (query-exec c
+                "INSERT INTO player_names (player_id, name, updated_at)
+                 VALUES ($1, $2, $3)
+                 ON CONFLICT(player_id) DO UPDATE
+                 SET name = $2, updated_at = $3"
+                id name now)))
+
+;; One-time idempotent backfill so existing completed matches carry into
+;; standings_events and player_names on upgrade.
+(define (backfill-standings-events! c)
+  (when (zero? (query-value c "SELECT COUNT(*) FROM standings_events"))
+    (call-with-transaction
+     c
+     (λ ()
+       (for ([row (query-rows c "SELECT id, name, updated_at FROM players")])
+         (upsert-player-name! c (vector-ref row 0) (vector-ref row 1) (vector-ref row 2)))
+       (for ([row (query-rows c "SELECT ended_at, winner, evens, odds, members FROM matches")])
+         (let* ((ended-at (vector-ref row 0))
+                (winner-s (vector-ref row 1))
+                (evens (vector-ref row 2))
+                (odds (vector-ref row 3))
+                (members-raw (with-handlers ((exn:fail? (λ (_) '())))
+                               (read (open-input-string (vector-ref row 4)))))
+                (members (if (list? members-raw) members-raw '()))
+                (human-count (count (λ (e) (not (bot-email? e))) members))
+                (classic? (>= (max evens odds) 6))
+                (base (if classic? +match-win-classic-points+ +match-win-quick-points+))
+                (bonus (if (>= human-count 2) +human-opponent-bonus+ 0)))
+           (for ([email members]
+                 [seat (in-naturals)]
+                 #:unless (bot-email? email))
+             (let* ((id (email->player-id email))
+                    (name (email->player-name email))
+                    (won? (eq? (even? seat) (string=? winner-s "evens")))
+                    (pts (if won? (+ base bonus) 0)))
+               (upsert-player-name! c id name ended-at)
+               (query-exec c
+                           "INSERT INTO standings_events
+                            (player_id, name, at, kind, won, points, humans)
+                            VALUES ($1, $2, $3, 'match', $4, $5, $6)"
+                           id name ended-at (if won? 1 0) pts human-count)))))))))
 
 ;; ---------------------------------------------------------------------
 ;; live matches: one row per running match, replaced wholesale at match
@@ -199,20 +297,56 @@
                              ORDER BY updated_at ASC")))))
 
 ;; ---------------------------------------------------------------------
-;; history: a finished match credits every human in a FINAL seat (an
-;; abandoned seat belongs to its replacement bot, which earns nothing)
+;; history: every finished hand and match credits every human seated at the
+;; table (bots never earn points). Table Points reward both active hand play
+;; (+2/hand won) and match wins (+10 Quick / +15 Classic, +5 human bonus).
 
-(define (record-match! room started-at hands winner evens odds member-emails)
-  (let ((room-s (format "~a" room))
-        (winner-s (format "~a" winner))
-        (members-s (format "~s" (map (λ (m) (format "~a" m)) member-emails)))
-        (now (current-seconds))
-        (humans (for/list ((email member-emails)
-                           (seat (in-naturals))
-                           #:unless (bot-email? email))
-                  (list (email->player-id email)
-                        (email->player-name email)
-                        (if (eq? (even? seat) (eq? winner 'evens)) 1 0)))))
+(define (record-hand! bid-winner made? member-emails #:at [at (current-seconds)])
+  (let* ((human-count (count (λ (e) (not (bot-email? e))) member-emails))
+         (humans (for/list ((email member-emails)
+                            (seat (in-naturals))
+                            #:unless (bot-email? email))
+                   (let* ((bidder-team? (eq? (even? seat) (even? bid-winner)))
+                          (won? (if bidder-team? made? (not made?))))
+                     (list (email->player-id email)
+                           (email->player-name email)
+                           (if won? 1 0)
+                           (if won? +hand-win-points+ 0))))))
+    (when (pair? humans)
+      (post!
+       (λ (c)
+         (call-with-transaction
+          c
+          (λ ()
+            (for-each
+             (λ (entry)
+               (match entry
+                 ((list id name won pts)
+                  (upsert-player-name! c id name at)
+                  (query-exec c
+                              "INSERT INTO standings_events
+                               (player_id, name, at, kind, won, points, humans)
+                               VALUES ($1, $2, $3, 'hand', $4, $5, $6)"
+                              id name at won pts human-count))))
+             humans))))))))
+
+(define (record-match! room started-at hands winner evens odds member-emails
+                       #:target [target 6]
+                       #:at [now (current-seconds)])
+  (let* ((room-s (format "~a" room))
+         (winner-s (format "~a" winner))
+         (members-s (format "~s" (map (λ (m) (format "~a" m)) member-emails)))
+         (human-count (count (λ (e) (not (bot-email? e))) member-emails))
+         (base (if (>= target 6) +match-win-classic-points+ +match-win-quick-points+))
+         (bonus (if (>= human-count 2) +human-opponent-bonus+ 0))
+         (humans (for/list ((email member-emails)
+                            (seat (in-naturals))
+                            #:unless (bot-email? email))
+                   (let ((won (if (eq? (even? seat) (eq? winner 'evens)) 1 0)))
+                     (list (email->player-id email)
+                           (email->player-name email)
+                           won
+                           (if (= won 1) (+ base bonus) 0))))))
     (post!
      (λ (c)
        (call-with-transaction
@@ -226,7 +360,8 @@
           (for-each
            (λ (entry)
              (match entry
-               ((list id name won)
+               ((list id name won pts)
+                (upsert-player-name! c id name now)
                 (query-exec c
                             "INSERT INTO players (id, name, played, won, updated_at)
                              VALUES ($1, $2, 1, $3, $4)
@@ -235,20 +370,136 @@
                                  played = played + 1,
                                  won = won + $3,
                                  updated_at = $4"
-                            id name won now))))
+                            id name won now)
+                (query-exec c
+                            "INSERT INTO standings_events
+                             (player_id, name, at, kind, won, points, humans)
+                             VALUES ($1, $2, $3, 'match', $4, $5, $6)"
+                            id name now won pts human-count))))
            humans)))))))
 
-;; ((name played won) ...) — most wins first, fewer games breaking ties
+;; Legacy ((name played won) ...) for older apps (v0.1-v0.4): excludes
+;; anonymous default "player"/"guest" names and 0-win entries.
 (define (leaderboard limit)
   (ask '()
        (λ (c)
          (map (λ (row)
-                (list (vector-ref row 0) (vector-ref row 1) (vector-ref row 2)))
+                (list (display-player-name (vector-ref row 0))
+                      (vector-ref row 1)
+                      (vector-ref row 2)))
               (query-rows c
-                          "SELECT name, played, won FROM players
-                           ORDER BY won DESC, played ASC, name ASC
+                          "SELECT COALESCE(pn.name, p.name), p.played, p.won
+                           FROM players p
+                           LEFT JOIN player_names pn ON pn.player_id = p.id
+                           WHERE p.won > 0
+                             AND LOWER(TRIM(COALESCE(pn.name, p.name))) NOT IN ('', 'player', 'guest')
+                           ORDER BY p.won DESC, p.played ASC, LOWER(COALESCE(pn.name, p.name)) ASC
                            LIMIT $1"
                           limit)))))
+
+(define (empty-standings window-sym display-name named?)
+  `((window . ,window-sym)
+    (you . ((rank . 0)
+            (name . ,display-name)
+            (named . ,named?)
+            (points . 0)
+            (played . 0)
+            (won . 0)
+            (hands-played . 0)
+            (hands-won . 0)))
+    (rows . ())))
+
+;; Rich standings for web and Android 0.5+: returns ((window . week|all) (you . alist) (rows . (alist ...))).
+;; Server computes ranking, filters unnamed default accounts from the public board,
+;; and returns the caller's personal stats even if unranked or outside top N.
+(define (standings email [window 'week] [limit 20] #:now [now (current-seconds)])
+  (let* ((window-sym (if (or (eq? window 'all) (equal? window "all")) 'all 'week))
+         (since (if (eq? window-sym 'all) 0 (- now +standings-week-seconds+)))
+         (email-s (if (or (string? email) (symbol? email)) (string-trim (format "~a" email)) ""))
+         (has-viewer? (and (not (string=? email-s "")) (not (bot-email? email-s))))
+         (my-id (and has-viewer? (email->player-id email-s)))
+         (my-raw (if has-viewer? (email->player-name email-s) ""))
+         (fallback (empty-standings window-sym
+                                    (display-player-name my-raw)
+                                    (and has-viewer? (not (unnamed-player? my-raw))))))
+    (ask fallback
+         (λ (c)
+           (when (and my-id (not (unnamed-player? my-raw)))
+             (upsert-player-name! c my-id my-raw now))
+           (define agg (make-hash))
+           (for ([row (query-rows
+                       c
+                       "SELECT e.player_id,
+                               COALESCE(pn.name, MAX(e.name)),
+                               SUM(e.points),
+                               SUM(CASE WHEN e.kind = 'match' THEN 1 ELSE 0 END),
+                               SUM(CASE WHEN e.kind = 'match' AND e.won = 1 THEN 1 ELSE 0 END),
+                               SUM(CASE WHEN e.kind = 'hand' THEN 1 ELSE 0 END),
+                               SUM(CASE WHEN e.kind = 'hand' AND e.won = 1 THEN 1 ELSE 0 END)
+                        FROM standings_events e
+                        LEFT JOIN player_names pn ON pn.player_id = e.player_id
+                        WHERE e.at >= $1
+                        GROUP BY e.player_id"
+                       since)])
+             (hash-set! agg
+                        (vector-ref row 0)
+                        (list (vector-ref row 0)
+                              (vector-ref row 1)
+                              (vector-ref row 2)
+                              (vector-ref row 3)
+                              (vector-ref row 4)
+                              (vector-ref row 5)
+                              (vector-ref row 6))))
+           (define public-eligible
+             (filter (λ (e)
+                       (and (> (third e) 0)
+                            (not (unnamed-player? (second e)))))
+                     (hash-values agg)))
+           (define sorted
+             (sort public-eligible
+                   (λ (a b)
+                     (cond
+                       ((not (= (third a) (third b))) (> (third a) (third b)))
+                       ((not (= (fifth a) (fifth b))) (> (fifth a) (fifth b)))
+                       ((not (= (seventh a) (seventh b))) (> (seventh a) (seventh b)))
+                       (else (string-ci<? (display-player-name (second a))
+                                          (display-player-name (second b))))))))
+           (define rank-by-id (make-hash))
+           (for ([e sorted] [i (in-naturals 1)])
+             (hash-set! rank-by-id (first e) i))
+           (define top-rows
+             (for/list ([e (take sorted (min limit (length sorted)))]
+                        [i (in-naturals 1)])
+               `((rank . ,i)
+                 (name . ,(display-player-name (second e)))
+                 (points . ,(third e))
+                 (played . ,(fourth e))
+                 (won . ,(fifth e))
+                 (hands-won . ,(seventh e))
+                 (is-you . ,(and my-id (string=? (first e) my-id))))))
+           (define my-saved-name
+             (and my-id
+                  (let ((v (query-maybe-value c "SELECT name FROM player_names WHERE player_id = $1" my-id)))
+                    (and v (not (sql-null? v)) v))))
+           (define my-entry (and my-id (hash-ref agg my-id #f)))
+           (define my-effective-raw
+             (cond
+               ((and (not (unnamed-player? my-raw))) my-raw)
+               ((and my-saved-name (not (unnamed-player? my-saved-name))) my-saved-name)
+               (my-entry (second my-entry))
+               (else my-raw)))
+           (define my-named? (and has-viewer? (not (unnamed-player? my-effective-raw))))
+           (define my-rank (if my-id (hash-ref rank-by-id my-id 0) 0))
+           `((window . ,window-sym)
+             (you . ((rank . ,my-rank)
+                     (name . ,(display-player-name my-effective-raw))
+                     (named . ,my-named?)
+                     (points . ,(if my-entry (third my-entry) 0))
+                     (played . ,(if my-entry (fourth my-entry) 0))
+                     (won . ,(if my-entry (fifth my-entry) 0))
+                     (hands-played . ,(if my-entry (sixth my-entry) 0))
+                     (hands-won . ,(if my-entry (seventh my-entry) 0))))
+             (rows . ,top-rows))))))
 
 ;; ---------------------------------------------------------------------
 ;; diagnostics: what the Android app sends so problems on phones we don't
@@ -562,19 +813,77 @@
     (record-match! 'r3 300 7 'odds -4 6
                    '("bot-7" "badri-bbb222@game.local"
                      "asha-aaa111@game.local" "bot-8"))
+    ;; unnamed "player" and 0-win players stay off the public leaderboard
+    (record-match! 'r0 50 2 'evens 2 0
+                   '("player-anon01@game.local" "loser-los001@game.local"
+                     "bot-1" "bot-2")
+                   #:target 2)
     (let ((rows (leaderboard 10)))
       (check-equal? (length rows) 2)
       ;; asha: won r1 (seat 0, evens won) and r2 (seat 0, evens) = 2 of 3
-      (check-equal? (first rows) (list "asha" 3 2))
+      (check-equal? (first rows) (list "Asha" 3 2))
       ;; badri: won r3 (seat 1, odds won) = 1 of 3
-      (check-equal? (second rows) (list "badri" 3 1))
+      (check-equal? (second rows) (list "Badri" 3 1))
       (check-false (findf (λ (r) (regexp-match? #rx"bot" (first r))) rows))))
 
   (test-case "a rename keeps the history under the latest name"
     (record-match! 'r4 400 3 'evens 6 1
                    '("ashes-aaa111@game.local" "bot-9" "bot-10" "bot-11"))
     (let ((top (first (leaderboard 1))))
-      (check-equal? top (list "ashes" 4 3))))
+      (check-equal? top (list "Ashes" 4 3))))
+
+  (test-case "rich standings: table points, hands, weekly window, and unnamed privacy"
+    (let* ((now (current-seconds))
+           (old (- now (* 10 86400)))
+           (recent (- now 60)))
+      ;; Old event (10 days ago): appears in 'all, excluded from 'week
+      (record-hand! 0 #t '("kabir-kab001@game.local" "bot-1" "bot-2" "bot-3") #:at old)
+      (record-match! 'old-1 old 2 'evens 2 0
+                     '("kabir-kab001@game.local" "bot-1" "bot-2" "bot-3")
+                     #:target 2 #:at old)
+      ;; Recent hand wins for unnamed "player" (still tracked privately in `you`)
+      (record-hand! 0 #t '("player-anon02@game.local" "bot-1" "bot-2" "bot-3") #:at recent)
+      (record-hand! 0 #t '("player-anon02@game.local" "bot-1" "bot-2" "bot-3") #:at recent)
+      (record-hand! 0 #f '("player-anon02@game.local" "bot-1" "bot-2" "bot-3") #:at recent)
+      ;; Recent quick match win with another human (10 + 5 = 15 pts)
+      (record-match! 'rec-1 recent 3 'evens 2 0
+                     '("mira-mir001@game.local" "dev-dev001@game.local" "bot-1" "bot-2")
+                     #:target 2 #:at recent)
+      ;; Unnamed player sees own 4 pts / 2 hands won, unranked, named=#f, absent from public rows
+      (let* ((s (standings "player-anon02@game.local" 'week 20 #:now now))
+             (you (cdr (assq 'you s)))
+             (rows (cdr (assq 'rows s))))
+        (check-equal? (cdr (assq 'window s)) 'week)
+        (check-false (cdr (assq 'named you)))
+        (check-equal? (cdr (assq 'rank you)) 0)
+        (check-equal? (cdr (assq 'points you)) 4)
+        (check-equal? (cdr (assq 'hands-played you)) 3)
+        (check-equal? (cdr (assq 'hands-won you)) 2)
+        (check-false (findf (λ (r) (string-ci=? (cdr (assq 'name r)) "Player")) rows))
+        ;; Old kabir event isn't in weekly rows, mira (15 pts) is in weekly rows
+        (check-false (findf (λ (r) (string=? (cdr (assq 'name r)) "Kabir")) rows))
+        (let ((mira (findf (λ (r) (string=? (cdr (assq 'name r)) "Mira")) rows)))
+          (check-not-false mira)
+          (check-equal? (cdr (assq 'points mira)) 15)))
+      ;; Renaming anon02 to "Zoya" immediately unlocks their public ranking!
+      (let* ((s (standings "zoya-anon02@game.local" 'week 20 #:now now))
+             (you (cdr (assq 'you s)))
+             (rows (cdr (assq 'rows s))))
+        (check-true (cdr (assq 'named you)))
+        (check-equal? (cdr (assq 'name you)) "Zoya")
+        (check-true (> (cdr (assq 'rank you)) 0))
+        (let ((zoya (findf (λ (r) (string=? (cdr (assq 'name r)) "Zoya")) rows)))
+          (check-not-false zoya)
+          (check-true (cdr (assq 'is-you zoya)))
+          (check-equal? (cdr (assq 'points zoya)) 4)))
+      ;; All-time includes Kabir's 10-day-old match (10 + 2 = 12 pts)
+      (let* ((s (standings "kabir-kab001@game.local" 'all 20 #:now now))
+             (rows (cdr (assq 'rows s)))
+             (kabir (findf (λ (r) (string=? (cdr (assq 'name r)) "Kabir")) rows)))
+        (check-equal? (cdr (assq 'window s)) 'all)
+        (check-not-false kabir)
+        (check-equal? (cdr (assq 'points kabir)) 12)
+        (check-true (cdr (assq 'is-you kabir))))))
 
   (test-case "diagnostics reports: stored newest first, size-checked"
     (check-true (save-report! "{\"report\":1,\"n\":1}"))

@@ -74,6 +74,8 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -95,8 +97,11 @@ import dev.synth.app.BuildConfig
 import dev.synth.app.GameController
 import dev.synth.app.UpdateOffer
 import dev.synth.core.GamePhase
-import dev.synth.core.LeaderboardRow
 import dev.synth.core.PlayerProfile
+import dev.synth.core.StandingsData
+import dev.synth.core.StandingsRow
+import dev.synth.core.StandingsWindow
+import dev.synth.core.StandingsYou
 import dev.synth.core.memberDisplayName
 import dev.synth.core.searchSeats
 import dev.synth.core.secondsShown
@@ -124,6 +129,11 @@ private val LOBBY_REST = 216.dp        // the lobby's title, button and links, b
 @Composable
 fun GameScreens(controller: GameController, shareInvite: (String) -> Unit) {
     var name by rememberSaveable { mutableStateOf(controller.playerName) }
+    LaunchedEffect(controller.savedPlayerName) {
+        if (controller.savedPlayerName.isNotBlank() && name != controller.savedPlayerName) {
+            name = controller.savedPlayerName
+        }
+    }
     var fetchingStandings by remember { mutableStateOf(false) }
     val phase = controller.uiModel.phase
     val standings = controller.standings
@@ -136,17 +146,31 @@ fun GameScreens(controller: GameController, shareInvite: (String) -> Unit) {
         when {
             controller.updateRequiredVersion != null -> UpdateRequiredScreen()
             controller.isReconnecting -> ReconnectingScreen(controller)
-            standings != null || fetchingStandings -> StandingsScreen(standings) {
-                fetchingStandings = false
-                controller.closeStandings()
-            }
+            standings != null || fetchingStandings -> StandingsScreen(
+                data = standings,
+                window = controller.standingsWindow,
+                loading = controller.standingsLoading,
+                onWindow = { next -> controller.showStandings(name, next) },
+                onClaimName = { claimed ->
+                    name = claimed.take(NAME_LIMIT)
+                    controller.claimPlayerName(name, refreshStandings = true)
+                },
+                onClose = {
+                    fetchingStandings = false
+                    controller.closeStandings()
+                },
+            )
             phase == GamePhase.IDLE -> StartScreen(
                 controller,
                 name,
-                onName = { name = it.take(NAME_LIMIT) },
+                onName = {
+                    val clipped = it.take(NAME_LIMIT)
+                    name = clipped
+                    controller.updatePlayerName(clipped)
+                },
                 onStandings = {
                     fetchingStandings = true
-                    controller.showStandings(name)
+                    controller.showStandings(name, StandingsWindow.WEEK)
                 },
             )
             phase == GamePhase.CONNECTING -> ConnectingScreen(controller)
@@ -194,24 +218,51 @@ private fun StatusNote(text: String, modifier: Modifier = Modifier) {
  * to pick up before opening a table. An invite link joins its table from here. The table gives way when
  * a short phone or the keyboard leaves too little room. A phone on its side has it beside the buttons instead.
  */
+private fun isValidPlayerName(name: String): Boolean = name.trim().isNotEmpty()
+
 @Composable
 private fun StartScreen(controller: GameController, name: String, onName: (String) -> Unit, onStandings: () -> Unit) {
     var target by rememberSaveable { mutableStateOf(2) }
     // The Play with friends step, where the match length is picked.
     var friends by rememberSaveable { mutableStateOf(false) }
+    var nameError by remember { mutableStateOf(false) }
+    val nameFocus = remember { FocusRequester() }
     val focus = LocalFocusManager.current
     val invite = controller.joinTarget
 
+    fun requireName(): Boolean {
+        if (isValidPlayerName(name)) {
+            nameError = false
+            return true
+        }
+        nameError = true
+        runCatching { nameFocus.requestFocus() }
+        return false
+    }
+
     @Composable
     fun controls(compact: Boolean, inset: Dp) {
-        NameField(name, onName, onDone = { focus.clearFocus() })
+        NameField(
+            name = name,
+            onName = {
+                if (isValidPlayerName(it)) nameError = false
+                onName(it)
+            },
+            onDone = { focus.clearFocus() },
+            error = nameError,
+            focusRequester = nameFocus,
+        )
+        if (nameError) {
+            Spacer(Modifier.size(3.dp))
+            Txt("Please enter your name to play", Modifier.testTag("name-error"), size = 14, color = Red)
+        }
         Spacer(Modifier.size(if (compact) 6.dp else 12.dp))
 
         if (invite != null) {
             val checking = controller.joinChecking
             PaperButton(
                 if (checking) "Finding “$invite”…" else "Join “$invite”",
-                { focus.clearFocus(); controller.joinByLink(name, invite) },
+                { if (requireName()) { focus.clearFocus(); controller.joinByLink(name, invite) } },
                 Modifier.testTag("invite-join").padding(horizontal = 12.dp).widthIn(min = 240.dp, max = 330.dp),
                 enabled = !checking,
                 size = 19,
@@ -252,16 +303,20 @@ private fun StartScreen(controller: GameController, name: String, onName: (Strin
             }
             Spacer(Modifier.size(if (squeezed) 6.dp else if (compact) 10.dp else 16.dp))
             BigSealButton("Open a table", Modifier.testTag("create-button").then(buttonModifier), fontSize = buttonFont) {
-                focus.clearFocus()
-                controller.createTable(name, target)
+                if (requireName()) {
+                    focus.clearFocus()
+                    controller.createTable(name, target)
+                }
             }
             Spacer(Modifier.size(if (compact) 4.dp else 12.dp))
             LinkButton("back", { focus.clearFocus(); friends = false }, Modifier.testTag("friends-back"), size = 18)
         } else {
             // Online is the headline: the server finds people, and bots fill the seats it can't.
             BigSealButton("Play online", Modifier.testTag("play-online").then(buttonModifier), fontSize = buttonFont) {
-                focus.clearFocus()
-                controller.playOnline(name)
+                if (requireName()) {
+                    focus.clearFocus()
+                    controller.playOnline(name)
+                }
             }
             // The torn edges and tilts reach past each button's box, so they need a clear gap to look apart.
             Spacer(Modifier.size(if (squeezed) 10.dp else if (compact) 14.dp else 22.dp))
@@ -273,8 +328,10 @@ private fun StartScreen(controller: GameController, name: String, onName: (Strin
                 edge = Color(0xFF241C18),
                 tilt = 1.1f,
             ) {
-                focus.clearFocus()
-                friends = true
+                if (requireName()) {
+                    focus.clearFocus()
+                    friends = true
+                }
             }
             Spacer(Modifier.size(if (compact) 4.dp else 12.dp))
             LinkButton("Standings", { focus.clearFocus(); onStandings() }, Modifier.testTag("standings-button"), size = 18)
@@ -404,9 +461,15 @@ private fun BigSealButton(
     }
 }
 
-/** Text on a brushed line rather than in a form box. A first-time player sees only "Your name". */
+/** Text on a brushed line rather than in a form box. A first-time player sees "Enter your name". */
 @Composable
-private fun NameField(name: String, onName: (String) -> Unit, onDone: () -> Unit) {
+private fun NameField(
+    name: String,
+    onName: (String) -> Unit,
+    onDone: () -> Unit,
+    error: Boolean = false,
+    focusRequester: FocusRequester = remember { FocusRequester() },
+) {
     val style = TextStyle(
         fontFamily = Cormorant,
         fontSize = 23.sp,
@@ -419,7 +482,7 @@ private fun NameField(name: String, onName: (String) -> Unit, onDone: () -> Unit
       BasicTextField(
         value = name,
         onValueChange = onName,
-        modifier = Modifier.testTag("name-input").width(230.dp),
+        modifier = Modifier.testTag("name-input").focusRequester(focusRequester).width(230.dp),
         singleLine = true,
         textStyle = style,
         cursorBrush = SolidColor(Ink),
@@ -431,12 +494,19 @@ private fun NameField(name: String, onName: (String) -> Unit, onDone: () -> Unit
                 Modifier
                     .drawBehind {
                         val y = size.height - 1.dp.toPx()
-                        drawLine(if (focused) Red else Ink.copy(alpha = 0.35f), Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
+                        val stroke = if (focused || error) 1.8.dp.toPx() else 1.2.dp.toPx()
+                        val lineColor = if (focused || error) Red else Ink.copy(alpha = 0.45f)
+                        drawLine(lineColor, Offset(0f, y), Offset(size.width, y), stroke)
                     }
                     .padding(horizontal = 8.dp, vertical = 8.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                if (name.isEmpty()) BasicText("Your name", style = style.copy(color = Ink.copy(alpha = 0.5f)))
+                if (name.isEmpty()) {
+                    BasicText(
+                        "✎  Enter your name",
+                        style = style.copy(color = if (error) Red.copy(alpha = 0.85f) else Ink.copy(alpha = 0.52f)),
+                    )
+                }
                 field()
             }
         },
@@ -616,35 +686,393 @@ private fun WaitingSeat(modifier: Modifier) {
 
 // --- standings ---
 
+private val SilverRank = Color(0xFF6F625B)
+private val BronzeRank = Color(0xFF9E5B3B)
+
 @Composable
-private fun StandingsScreen(rows: List<LeaderboardRow>?, onClose: () -> Unit) {
+private fun StandingsScreen(
+    data: StandingsData?,
+    window: StandingsWindow,
+    loading: Boolean,
+    onWindow: (StandingsWindow) -> Unit,
+    onClaimName: (String) -> Unit,
+    onClose: () -> Unit,
+) {
     PaperScreen {
-        Panel(Modifier.fillMaxWidth(0.86f).widthIn(max = 460.dp).heightIn(max = 620.dp)) {
-            Txt("Standings", size = 26, weight = FontWeight.W500)
+        Panel(Modifier.fillMaxWidth(0.92f).widthIn(max = 460.dp).heightIn(max = 660.dp), padding = 18.dp) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Txt("Standings", size = 26, weight = FontWeight.W500, align = TextAlign.Start)
+                StandingsWindowToggle(window, onWindow)
+            }
             Spacer(Modifier.size(12.dp))
-            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+            if (data != null) {
+                YourStandingCard(data.you, onClaimName)
+                Spacer(Modifier.size(10.dp))
+            }
+            Column(
+                Modifier
+                    .weight(1f, fill = false)
+                    .fillMaxWidth()
+                    .alpha(if (loading && data != null) 0.55f else 1f)
+                    .verticalScroll(rememberScrollState()),
+            ) {
                 when {
-                    rows == null -> Txt("fetching…", Modifier.padding(4.dp), size = 19, opacity = 0.55f, italic = true)
-                    rows.isEmpty() -> Txt("no completed matches yet — finish one!", Modifier.padding(4.dp), size = 19, opacity = 0.55f, italic = true)
-                    else -> rows.forEachIndexed { index, row -> StandingRow(index, row, index == rows.lastIndex) }
+                    data == null -> Txt(
+                        "fetching…",
+                        Modifier.fillMaxWidth().padding(vertical = 22.dp),
+                        size = 19,
+                        opacity = 0.55f,
+                        italic = true,
+                    )
+                    data.rows.isEmpty() -> Txt(
+                        if (data.window == StandingsWindow.WEEK) {
+                            "No ranked games yet this week — finish a match to claim #1."
+                        } else {
+                            "No ranked games yet — finish a match to claim #1."
+                        },
+                        Modifier.fillMaxWidth().padding(vertical = 22.dp, horizontal = 8.dp),
+                        size = 18,
+                        opacity = 0.6f,
+                        italic = true,
+                    )
+                    else -> {
+                        val youInList = data.rows.any { it.isYou }
+                        val showPinnedYou = data.you.rank > 0 && !youInList
+                        data.rows.forEachIndexed { index, row ->
+                            StandingRow(row, last = index == data.rows.lastIndex && !showPinnedYou)
+                        }
+                        if (showPinnedYou) {
+                            Txt(
+                                "· · ·",
+                                Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                                size = 14,
+                                opacity = 0.45f,
+                                spacing = 4f,
+                            )
+                            StandingRow(
+                                StandingsRow(
+                                    rank = data.you.rank,
+                                    name = data.you.name,
+                                    points = data.you.points,
+                                    played = data.you.played,
+                                    won = data.you.won,
+                                    handsWon = data.you.handsWon,
+                                    isYou = true,
+                                ),
+                                last = true,
+                            )
+                        }
+                    }
                 }
             }
-            Spacer(Modifier.size(14.dp))
+            Spacer(Modifier.size(8.dp))
+            Txt(
+                "Points: +2 hand won · +10 quick / +15 classic match · +5 vs players",
+                Modifier.fillMaxWidth(),
+                size = 13,
+                opacity = 0.56f,
+            )
+            Spacer(Modifier.size(10.dp))
             PaperButton("Close", onClose, Modifier.testTag("standings-close"))
         }
     }
 }
 
 @Composable
-private fun StandingRow(index: Int, row: LeaderboardRow, last: Boolean) {
+private fun StandingsWindowToggle(active: StandingsWindow, onSelect: (StandingsWindow) -> Unit) {
+    Row(
+        Modifier
+            .background(Ink.copy(alpha = 0.08f), RoundedCornerShape(999.dp))
+            .border(1.dp, Ink.copy(alpha = 0.14f), RoundedCornerShape(999.dp))
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        StandingsTabButton("This Week", active == StandingsWindow.WEEK, "standings-tab-week") {
+            if (active != StandingsWindow.WEEK) onSelect(StandingsWindow.WEEK)
+        }
+        StandingsTabButton("All Time", active == StandingsWindow.ALL, "standings-tab-all") {
+            if (active != StandingsWindow.ALL) onSelect(StandingsWindow.ALL)
+        }
+    }
+}
+
+@Composable
+private fun StandingsTabButton(label: String, selected: Boolean, tag: String, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .testTag(tag)
+            .semantics { this.selected = selected }
+            .background(if (selected) PaperLight else Color.Transparent, RoundedCornerShape(999.dp))
+            .then(
+                if (selected) Modifier.border(1.dp, Ink.copy(alpha = 0.16f), RoundedCornerShape(999.dp))
+                else Modifier
+            )
+            .clickable(role = Role.Tab, onClick = onClick)
+            .padding(horizontal = 11.dp, vertical = 5.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Txt(
+            label,
+            size = 15,
+            weight = if (selected) FontWeight.W600 else FontWeight.W500,
+            color = if (selected) Red else Ink,
+            opacity = if (selected) 1f else 0.65f,
+        )
+    }
+}
+
+@Composable
+private fun YourStandingCard(you: StandingsYou, onClaimName: (String) -> Unit) {
+    val ranked = you.rank > 0
+    val accent = if (ranked) Red else Gold.copy(alpha = 0.7f)
+    val shape = RoundedCornerShape(6.dp)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(PaperDark.copy(alpha = 0.58f), shape)
+            .border(1.dp, Ink.copy(alpha = 0.15f), shape)
+            .drawBehind {
+                drawRect(accent, topLeft = Offset.Zero, size = Size(3.dp.toPx(), size.height))
+            }
+            .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            StandingsMonogram(you.name, size = 36.dp, isYou = you.named)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Txt(
+                        you.name,
+                        Modifier.weight(1f, fill = false),
+                        size = 19,
+                        weight = FontWeight.W600,
+                        align = TextAlign.Start,
+                        maxLines = 1,
+                    )
+                    Txt(
+                        if (ranked) "#${you.rank}" else "Unranked",
+                        size = 14,
+                        weight = if (ranked) FontWeight.W600 else FontWeight.W500,
+                        color = if (ranked) Red else Ink,
+                        opacity = if (ranked) 1f else 0.6f,
+                    )
+                }
+                val subText = when {
+                    !you.named -> "Set a name below to appear on the board"
+                    you.points == 0 && you.played == 0 && you.handsPlayed == 0 ->
+                        "Finish a hand or match to earn your first points"
+                    else -> formatStandingsMeta(you.played, you.won, you.handsWon)
+                }
+                Txt(
+                    subText,
+                    size = 14,
+                    color = if (!you.named) Red else Ink,
+                    opacity = if (!you.named) 0.9f else 0.65f,
+                    italic = !you.named,
+                    align = TextAlign.Start,
+                )
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                Txt(
+                    "${you.points}",
+                    size = 24,
+                    weight = FontWeight.W600,
+                    color = if (ranked) Red else Ink,
+                )
+                Txt("pts", Modifier.padding(bottom = 2.dp), size = 13, opacity = 0.62f)
+            }
+        }
+        if (!you.named) {
+            InlineNameClaimRow("Pick a name for the board", onClaimName)
+        }
+    }
+}
+
+@Composable
+internal fun InlineNameClaimRow(placeholder: String, onSave: (String) -> Unit) {
+    var draft by rememberSaveable { mutableStateOf("") }
+    val focus = LocalFocusManager.current
+    val submit = {
+        val clean = draft.trim()
+        val low = clean.lowercase()
+        if (clean.isNotEmpty() && low != "player" && low != "guest") {
+            focus.clearFocus()
+            onSave(clean)
+        }
+    }
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val fieldStyle = serif(16, align = TextAlign.Start)
+        Box(
+            Modifier
+                .weight(1f)
+                .height(36.dp)
+                .background(PaperLight, RoundedCornerShape(5.dp))
+                .border(1.dp, Ink.copy(alpha = 0.3f), RoundedCornerShape(5.dp))
+                .padding(horizontal = 10.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            if (draft.isEmpty()) {
+                Txt(placeholder, size = 15, opacity = 0.48f, align = TextAlign.Start, maxLines = 1)
+            }
+            BasicTextField(
+                value = draft,
+                onValueChange = { draft = it.take(NAME_LIMIT) },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                textStyle = fieldStyle,
+                cursorBrush = SolidColor(Ink),
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { submit() }),
+            )
+        }
+        Box(
+            Modifier
+                .height(36.dp)
+                .background(Red, RoundedCornerShape(5.dp))
+                .clickable(role = Role.Button, onClick = submit)
+                .padding(horizontal = 14.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Txt("Save", size = 15, weight = FontWeight.W600, color = PaperLight)
+        }
+    }
+}
+
+@Composable
+private fun StandingRow(row: StandingsRow, last: Boolean) {
     Column {
-        Row(Modifier.fillMaxWidth().padding(vertical = 5.dp, horizontal = 2.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Txt("${index + 1}.", Modifier.widthIn(min = 24.dp), size = 19, opacity = 0.5f, align = TextAlign.Start)
-            Txt(row.name, Modifier.weight(1f), size = 19, align = TextAlign.Start, maxLines = 1)
-            Txt("${row.won} of ${row.played} won", size = 17, opacity = 0.65f)
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .then(
+                    if (row.isYou) {
+                        Modifier
+                            .background(Red.copy(alpha = 0.07f), RoundedCornerShape(4.dp))
+                            .drawBehind {
+                                drawRect(Red, topLeft = Offset.Zero, size = Size(3.dp.toPx(), size.height))
+                            }
+                            .padding(start = 9.dp, end = 6.dp, top = 8.dp, bottom = 8.dp)
+                    } else {
+                        Modifier.padding(horizontal = 6.dp, vertical = 8.dp)
+                    }
+                ),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            StandingsRankBadge(row.rank)
+            StandingsMonogram(row.name, size = 30.dp, isYou = row.isYou)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Txt(
+                        row.name,
+                        Modifier.weight(1f, fill = false),
+                        size = 18,
+                        weight = if (row.rank <= 3 || row.isYou) FontWeight.W600 else FontWeight.W500,
+                        align = TextAlign.Start,
+                        maxLines = 1,
+                    )
+                    if (row.isYou) {
+                        Box(
+                            Modifier
+                                .background(Red.copy(alpha = 0.12f), RoundedCornerShape(999.dp))
+                                .padding(horizontal = 6.dp, vertical = 1.dp),
+                        ) {
+                            Txt("YOU", size = 11, weight = FontWeight.W600, color = Red, spacing = 0.6f)
+                        }
+                    }
+                }
+                Txt(
+                    formatStandingsMeta(row.played, row.won, row.handsWon),
+                    size = 14,
+                    opacity = 0.64f,
+                    align = TextAlign.Start,
+                    maxLines = 1,
+                )
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                Txt("${row.points}", size = 21, weight = FontWeight.W600)
+                Txt("pts", Modifier.padding(bottom = 2.dp), size = 13, opacity = 0.6f)
+            }
         }
         if (!last) Hairline()
     }
+}
+
+@Composable
+private fun StandingsRankBadge(rank: Int) {
+    val (bg, stroke, textColor) = when (rank) {
+        1 -> Triple(Gold.copy(alpha = 0.16f), Gold.copy(alpha = 0.6f), Color(0xFF705421))
+        2 -> Triple(SilverRank.copy(alpha = 0.14f), SilverRank.copy(alpha = 0.45f), Color(0xFF544943))
+        3 -> Triple(BronzeRank.copy(alpha = 0.14f), BronzeRank.copy(alpha = 0.48f), Color(0xFF84492B))
+        else -> Triple(Color.Transparent, Color.Transparent, Ink.copy(alpha = 0.55f))
+    }
+    Box(
+        Modifier
+            .size(26.dp)
+            .background(bg, CircleShape)
+            .then(if (rank in 1..3) Modifier.border(1.dp, stroke, CircleShape) else Modifier),
+        contentAlignment = Alignment.Center,
+    ) {
+        Txt("$rank", size = 15, weight = FontWeight.W600, color = textColor)
+    }
+}
+
+@Composable
+private fun StandingsMonogram(name: String, size: Dp, isYou: Boolean) {
+    val accent = if (isYou) Red else standingsAccentColor(name)
+    val initial = name.firstOrNull()?.uppercaseChar()?.toString() ?: "•"
+    Box(
+        Modifier
+            .size(size)
+            .background(if (isYou) Red.copy(alpha = 0.06f) else PaperLight, CircleShape)
+            .border(1.5.dp, accent, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Txt(initial, size = if (size >= 34.dp) 18 else 15, weight = FontWeight.W600, color = accent)
+    }
+}
+
+private fun standingsAccentColor(name: String): Color {
+    var hash = 0
+    for (ch in name.lowercase()) hash = hash * 31 + ch.code
+    val hue = ((hash and 0x7FFFFFFF) % 360).toFloat()
+    return Color.hsl(hue, 0.28f, 0.40f)
+}
+
+private fun formatStandingsMeta(played: Int, won: Int, handsWon: Int): String {
+    val handsLabel = if (handsWon == 1) "1 hand" else "$handsWon hands"
+    if (played <= 0) {
+        return if (handsWon > 0) "$handsLabel won" else "No matches yet"
+    }
+    val lost = maxOf(0, played - won)
+    val pct = (won * 100 + played / 2) / played
+    return if (handsWon > 0) "$won" + "W – ${lost}L · $pct% · $handsLabel"
+    else "$won" + "W – ${lost}L · $pct%"
 }
 
 @Composable

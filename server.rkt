@@ -1173,6 +1173,7 @@
                    ;; hand-result lands, so anything in there is stale
                    (drain-comm! (acting-host members host))
                    (send-datum-to-all members `(hand-result ,result-body))
+                   (record-hand! bid-winner made? (map user-email members))
                    (cond
                      [(match-winner evens odds #:target target)
                       => (λ (winner)
@@ -1183,7 +1184,8 @@
                                                             (hands . ,hand-number))))
                            ;; the books: who finished the match, who won
                            (record-match! name started-at hand-number winner
-                                          evens odds (map user-email members))
+                                          evens odds (map user-email members)
+                                          #:target target)
                            (record-match-outcome!
                             (for/list ((m members) #:unless (bot-user? m))
                               (user-platform (user-email m)))
@@ -1888,8 +1890,14 @@
 
       ((emote) (broadcast-emote (cadr message) (caddr message)))
 
-      ;; ((name played won) ...) from completed matches, best first
+      ;; Legacy ((name played won) ...) for older Android clients (v0.1-v0.4)
       ((get-leaderboard) `(leaderboard ,(leaderboard 10)))
+
+      ;; Rich standings: (get-standings <email> [week|all]) => (standings <alist>)
+      ((get-standings)
+       (let ((email (if (>= (length message) 2) (cadr message) ""))
+             (window (if (>= (length message) 3) (caddr message) 'week)))
+         `(standings ,(standings email window 20))))
 
       ;; catch all
       (else 'invalid-request)))))

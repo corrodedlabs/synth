@@ -496,45 +496,26 @@
       #leaderboard-panel {
         top: 50%;
         transform: translate(-50%, -50%);
-        min-width: 340px;
+        width: min(440px, calc(100vw - 24px));
+        min-width: 320px;
         z-index: 31; /* above the start overlay */
       }
       #leaderboard-panel .panel-title {
         font-size: 28px;
-        margin-bottom: 12px;
+        margin-bottom: 0;
       }
       #leaderboard-list {
         list-style: none;
-        margin: 0 0 16px;
+        margin: 0 0 12px;
         padding: 0;
         text-align: left;
       }
-      #leaderboard-list li {
-        display: flex;
-        align-items: baseline;
-        gap: 12px;
-        font-size: 20px;
-        padding: 5px 2px;
-        border-bottom: 1px solid rgba(59, 47, 42, 0.12);
-      }
-      #leaderboard-list li:last-child {
-        border-bottom: none;
-      }
-      #leaderboard-list .leaderboard-rank {
-        opacity: 0.5;
-        min-width: 24px;
-      }
-      #leaderboard-list .leaderboard-name {
-        flex: 1;
-        letter-spacing: 0.4px;
-      }
-      #leaderboard-list .leaderboard-score {
-        opacity: 0.65;
-        font-size: 17px;
-      }
       #leaderboard-list .leaderboard-empty {
-        opacity: 0.55;
+        padding: 22px 12px;
+        text-align: center;
+        opacity: 0.6;
         font-style: italic;
+        font-size: 18px;
         border-bottom: none;
       }
       #abandon-panel #abandon-text {
@@ -710,7 +691,7 @@
         }
         #leaderboard-panel {
           min-width: 0;
-          width: 86vw;
+          width: min(440px, calc(100vw - 20px));
           box-sizing: border-box;
         }
         .seat-name-label {
@@ -809,12 +790,14 @@
             <span id="pips-them" class="pip-row them"></span>
           </div>
           <div id="hand-progress" class="hidden">
+            <span id="hp-us" class="hp-num us"></span>
             <svg viewBox="0 0 176 15" preserveAspectRatio="none" aria-hidden="true">
               <path d="M2 8 C40 6 120 10 174 7" fill="none" stroke="currentColor" stroke-opacity=".16" stroke-width="5" stroke-linecap="round" />
               <path id="brush-fill" d="M2 8 C40 6 120 10 174 7" fill="none" stroke="#a33c2e" stroke-width="5" stroke-linecap="round" pathLength="1" stroke-dasharray="0 1" />
+              <path id="brush-fill-them" d="M174 7 C120 10 40 6 2 8" fill="none" stroke="#2f5878" stroke-width="5" stroke-linecap="round" pathLength="1" stroke-dasharray="0 1" />
               <path id="brush-notch" d="M0 1v13" stroke="currentColor" stroke-width="1.4" />
             </svg>
-            <span id="hand-progress-label"></span>
+            <span id="hp-them" class="hp-num them"></span>
           </div>
         </div>
         <div id="contract">
@@ -942,8 +925,16 @@
       </div>
 
       <div id="leaderboard-panel" class="panel hidden">
-        <div class="panel-title">Standings</div>
+        <div class="standings-header">
+          <div class="panel-title">Standings</div>
+          <div id="standings-tabs" class="standings-tabs" role="tablist" aria-label="Standings timeframe">
+            <button type="button" class="standings-tab active" data-window="week" role="tab" aria-selected="true">This Week</button>
+            <button type="button" class="standings-tab" data-window="all" role="tab" aria-selected="false">All Time</button>
+          </div>
+        </div>
+        <div id="standings-you" class="standings-you hidden"></div>
         <ol id="leaderboard-list"></ol>
+        <div class="standings-legend">Points: +2 hand won · +10 quick / +15 classic match · +5 vs players</div>
         <button id="leaderboard-close" type="button">Close</button>
       </div>
 
@@ -965,6 +956,7 @@
 
 
       <div id="bid-panel" class="panel hidden" role="group" aria-labelledby="bid-label">
+        <div id="bid-match" class="bid-match-pill hidden"></div>
         <div id="bid-head">
           <div id="bid-context">
             <div id="bid-label"></div>
@@ -996,8 +988,14 @@
         <div id="result-detail"></div>
         <div id="result-delta" class="hidden"></div>
         <div id="result-note"></div>
+        <div id="result-pts" class="hidden"></div>
         <div id="result-hands" class="hidden"></div>
-        <button id="next-hand" type="button" class="hidden">Deal the next hand</button>
+        <form id="result-claim" class="name-claim hidden">
+          <input id="result-claim-input" type="text" placeholder="Your name for Standings" aria-label="Your name for Standings" maxlength="20" autocomplete="off" />
+          <button type="submit">Save</button>
+        </form>
+        <div id="result-claim-saved" class="name-claim-saved hidden"></div>
+        <button id="next-hand" type="button" class="hidden">Next hand</button>
         <div id="result-wait" class="hidden">waiting for the host to deal…</div>
         <button id="go-home" type="button" class="hidden">Back to home</button>
       </div>
@@ -1055,8 +1053,10 @@
             <div class="home-seat home-seat-you"><span id="home-avatar"></span></div>
           </div>
           <label id="home-name">
-            <input id="player-name" type="text" placeholder="Your name" aria-label="Your name" maxlength="20" autocomplete="off" />
+            <input id="player-name" type="text" placeholder="Enter your name" aria-label="Your name" maxlength="20" autocomplete="off" required />
+            <svg class="name-pencil" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M11.8 1.9a1.5 1.5 0 0 1 2.1 2.1L5.4 12.5 2 13.5l1-3.4 8.8-8.2Zm1.1 1a.2.2 0 0 0-.3 0L4.2 11.3l-.4 1.3 1.3-.4 8.4-8.4a.2.2 0 0 0 0-.3l-.6-.6Z"/></svg>
           </label>
+          <div id="name-error" class="hidden" role="alert">Please enter your name to play</div>
         </div>
         <div id="home-actions">
           <button id="join-link" type="button" class="hidden"></button>

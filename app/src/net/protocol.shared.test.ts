@@ -50,6 +50,7 @@ const WIRE_TAGS: Record<Exclude<ServerEvent["_tag"], "Disconnected">, true> = {
   GameSnapshot: true,
   NoRunningGame: true,
   Leaderboard: true,
+  Standings: true,
   SearchStatus: true,
   SearchCancelled: true,
   ServerError: true,

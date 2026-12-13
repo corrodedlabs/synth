@@ -26,6 +26,10 @@ import dev.synth.core.GamePacingProfile
 import dev.synth.core.GamePhase
 import dev.synth.core.GameSession
 import dev.synth.core.LeaderboardRow
+import dev.synth.core.StandingsData
+import dev.synth.core.StandingsRow
+import dev.synth.core.StandingsWindow
+import dev.synth.core.StandingsYou
 import dev.synth.core.MatchSide
 import dev.synth.core.PendingRequest
 import dev.synth.core.PlayerIndex
@@ -79,8 +83,13 @@ class GameController(context: Context) : SessionCallbacks {
     // When the last search-status arrived, on the uptime clock: the search screen counts down from it.
     var searchHeardAt by mutableStateOf(0L)
         private set
-    var standings by mutableStateOf<List<LeaderboardRow>?>(null)
+    var standings by mutableStateOf<StandingsData?>(null)
         private set
+    var standingsWindow by mutableStateOf(StandingsWindow.WEEK)
+        private set
+    var standingsLoading by mutableStateOf(false)
+        private set
+    private var standingsOpen = false
     // A newer version on the Play Store (AppUpdates), shown on the start screen until updated.
     var updateOffer by mutableStateOf(UpdateOffer.NONE)
     var startUpdate: (() -> Unit)? = null
@@ -143,8 +152,22 @@ class GameController(context: Context) : SessionCallbacks {
     private var trickKey = 0L
     private var emoteKey = 0L
 
-    val playerName: String get() = store.playerName ?: ""
+    var savedPlayerName by mutableStateOf(
+        store.playerName?.trim()?.takeUnless { it.lowercase() in setOf("", "player", "guest") }.orEmpty()
+    )
+        private set
+    val playerName: String get() = savedPlayerName
+    val isUnnamed: Boolean
+        get() = savedPlayerName.trim().lowercase() in setOf("", "player", "guest")
     val selfEmail: String get() = session.email
+
+    fun updatePlayerName(name: String) {
+        val clean = name.trim()
+        savedPlayerName = clean
+        if (clean.isNotEmpty() && clean.lowercase() !in setOf("player", "guest")) {
+            store.playerName = clean
+        }
+    }
     val isActingHost: Boolean get() = actingHostEmail(uiModel.members) == session.email
     val canExpose: Boolean get() = canExposeTrump(uiModel)
     val canArrange: Boolean get() = uiModel.hand.size > 1 && uiModel.phase != GamePhase.IDLE
@@ -187,15 +210,39 @@ class GameController(context: Context) : SessionCallbacks {
     fun foreground() = session.nudge()
 
     // What the screens can ask for.
-    fun createTable(name: String, target: Int) { click(); tableNote = null; session.createTable(name, target) }
-    fun playOnline(name: String) { click(); tableNote = null; session.findMatch(name) }
+    fun createTable(name: String, target: Int) { click(); tableNote = null; syncSavedName(name); session.createTable(name, target) }
+    fun playOnline(name: String) { click(); tableNote = null; syncSavedName(name); session.findMatch(name) }
     fun cancelSearch() { click(); session.cancelSearch() }
     fun playBotsNow() { click(); session.playBotsNow() }
     fun joinByLink(name: String, room: String) {
         click()
         joinTarget = null
         tableNote = null
+        syncSavedName(name)
         session.joinByLink(name, room)
+    }
+
+    private fun syncSavedName(name: String) {
+        val clean = name.trim()
+        if (clean.isNotEmpty() && clean.lowercase() !in setOf("player", "guest")) {
+            savedPlayerName = clean
+            store.playerName = clean
+        }
+    }
+
+    fun claimPlayerName(name: String, refreshStandings: Boolean) {
+        val clean = name.trim()
+        val low = clean.lowercase()
+        if (clean.isEmpty() || low == "player" || low == "guest") return
+        click()
+        store.playerName = clean
+        savedPlayerName = clean
+        if (refreshStandings) {
+            showStandings(clean, standingsWindow)
+        } else {
+            standingsOpen = false
+            session.claimName(clean)
+        }
     }
 
     /** An invite link opened the app: ask about its table before offering to join it. */
@@ -237,8 +284,22 @@ class GameController(context: Context) : SessionCallbacks {
         joinTarget = roomName
         explainTable(roomName, refused = true)
     }
-    fun showStandings(name: String) { click(); session.showStandings(name) }
-    fun closeStandings() { click(); standings = null; session.goHome() }
+    fun showStandings(name: String, window: StandingsWindow = StandingsWindow.WEEK) {
+        click()
+        standingsOpen = true
+        standingsWindow = window
+        standingsLoading = true
+        syncSavedName(name)
+        session.showStandings(name, window)
+    }
+    fun closeStandings() {
+        click()
+        standingsOpen = false
+        standings = null
+        standingsLoading = false
+        standingsWindow = StandingsWindow.WEEK
+        session.goHome()
+    }
     fun addBot(seat: Int? = null) { click(); session.addBot(seat) }
     fun startGame() { click(); session.startGame() }
     fun leaveTable() { click(); session.leaveRoom() }
@@ -320,7 +381,22 @@ class GameController(context: Context) : SessionCallbacks {
     }
     override fun seatAbandoned(name: String) { abandonedName = name }
     override fun seatResolved() { abandonedName = null }
-    override fun leaderboard(rows: List<LeaderboardRow>) { standings = rows }
+    override fun standings(data: StandingsData) {
+        if (!standingsOpen) return
+        standings = data
+        standingsWindow = data.window
+        standingsLoading = false
+    }
+    override fun leaderboard(rows: List<LeaderboardRow>) {
+        standings = StandingsData(
+            window = standingsWindow,
+            you = StandingsYou(0, playerName.ifBlank { "Player" }, playerName.isNotBlank(), 0, 0, 0, 0, 0),
+            rows = rows.mapIndexed { index, row ->
+                StandingsRow(index + 1, row.name, row.won, row.played, row.won, 0, false)
+            },
+        )
+        standingsLoading = false
+    }
     override fun reconnecting(active: Boolean) { isReconnecting = active }
     override fun updateRequired(minVersion: Int) { updateRequiredVersion = minVersion }
 

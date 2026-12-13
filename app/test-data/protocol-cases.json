@@ -205,6 +205,50 @@
         ]
       }
     },
+    {
+      "wire": "(standings ((window . week) (you (rank . 2) (name . \"Asha\") (named . #t) (points . 48) (played . 4) (won . 3) (hands-played . 26) (hands-won . 18)) (rows ((rank . 1) (name . \"Kabir\") (points . 92) (played . 8) (won . 6) (hands-won . 32) (is-you . #f)) ((rank . 2) (name . \"Asha\") (points . 48) (played . 4) (won . 3) (hands-won . 18) (is-you . #t)))))",
+      "expected": {
+        "_tag": "Standings",
+        "standings": {
+          "window": "week",
+          "you": {
+            "rank": 2,
+            "name": "Asha",
+            "named": true,
+            "points": 48,
+            "played": 4,
+            "won": 3,
+            "handsPlayed": 26,
+            "handsWon": 18
+          },
+          "rows": [
+            { "rank": 1, "name": "Kabir", "points": 92, "played": 8, "won": 6, "handsWon": 32, "isYou": false },
+            { "rank": 2, "name": "Asha", "points": 48, "played": 4, "won": 3, "handsWon": 18, "isYou": true }
+          ]
+        }
+      }
+    },
+    {
+      "wire": "(standings ((window . all) (you (rank . 0) (name . \"Player\") (named . #f) (points . 12) (played . 1) (won . 1) (hands-played . 4) (hands-won . 1)) (rows)))",
+      "expected": {
+        "_tag": "Standings",
+        "standings": {
+          "window": "all",
+          "you": {
+            "rank": 0,
+            "name": "Player",
+            "named": false,
+            "points": 12,
+            "played": 1,
+            "won": 1,
+            "handsPlayed": 4,
+            "handsWon": 1
+          },
+          "rows": []
+        }
+      }
+    },
+    { "wire": "(standings ((window . decade)))", "expected": { "_tag": "Ignored", "raw": "(standings ((window . decade)))" } },
     { "wire": "(error already-in-match)", "expected": { "_tag": "ServerError", "message": "already-in-match" } },
     {
       "wire": "(error \"bad \\\"quoted\\\" thing\")",

@@ -85,7 +85,10 @@ interface SessionCallbacks {
     fun seatResolved()
 
     // the standings arrived
-    fun leaderboard(rows: List<LeaderboardRow>)
+    fun standings(data: StandingsData) {}
+
+    // legacy leaderboard fallback
+    fun leaderboard(rows: List<LeaderboardRow>) {}
 
     // Hold the player on a screen with no create/join actions while true: a
     // second table under the same identity would corrupt both matches.
@@ -225,6 +228,7 @@ class GameSession(
 
     // game points the table we create will play to (quick 2 / classic 6)
     var tableTarget = 6
+    var standingsWindow: StandingsWindow = StandingsWindow.WEEK
 
     // --- stored identity ---
 
@@ -269,8 +273,8 @@ class GameSession(
         startSession(playerName, SessionIntent.JOIN, joinRoom = roomName)
 
     // The standings panel: ask over the live session, or connect for it.
-    fun showStandings(playerName: String) {
-        if (live) requestLeaderboard() else startSession(playerName, SessionIntent.STANDINGS)
+    fun showStandings(playerName: String, window: StandingsWindow = StandingsWindow.WEEK) {
+        startSession(playerName, SessionIntent.STANDINGS, standingsWindow = window)
     }
 
     private fun startSession(
@@ -279,6 +283,7 @@ class GameSession(
         joinRoom: String? = null,
         rejoinEmail: String? = null,
         tableTarget: Int? = null,
+        standingsWindow: StandingsWindow = StandingsWindow.WEEK,
     ) {
         requiredVersion?.let {
             callbacks.updateRequired(it)
@@ -289,7 +294,12 @@ class GameSession(
         // connection of its own.
         if (
             live && !inRoom && !searching && !reconnecting &&
-            intent in setOf(SessionIntent.CREATE_ROOM, SessionIntent.JOIN, SessionIntent.FIND_MATCH) &&
+            intent in setOf(
+                SessionIntent.CREATE_ROOM,
+                SessionIntent.JOIN,
+                SessionIntent.FIND_MATCH,
+                SessionIntent.STANDINGS,
+            ) &&
             playerName.trim { isJsSpace(it) }.ifEmpty { "Player" } != displayName
         ) {
             teardown()
@@ -304,7 +314,7 @@ class GameSession(
             } else if (intent == SessionIntent.FIND_MATCH) {
                 startSearch()
             } else if (intent == SessionIntent.STANDINGS) {
-                requestLeaderboard()
+                requestStandings(standingsWindow)
             }
             return
         }
@@ -315,19 +325,19 @@ class GameSession(
         inRoom = false
         searching = false
         joinedRoomName = null
+        this.standingsWindow = standingsWindow
         resetHandState()
 
         val id = persistentPlayerId()
         val name = playerName.trim { isJsSpace(it) }
-        val slug = name.lowercase()
-            .replace(Regex("[^a-z0-9]+"), "-")
-            .replace(Regex("^-+|-+\\z"), "")
-            .ifEmpty { "player" }
+        val slug = slugify(name)
         displayName = name.ifEmpty { "Player" }
         // a rejoining client must present exactly the email that holds the seat
         email = rejoinEmail ?: "$slug-$id@game.local"
         roomName = "$displayName's table #${id.take(3)}"
-        store.playerName = displayName
+        if (name.isNotEmpty() && name.lowercase() !in setOf("player", "guest")) {
+            store.playerName = name
+        }
         this.tableTarget = tableTarget ?: 6
 
         sessionJob = scope.launch { program(intent, joinRoom) }
@@ -490,6 +500,28 @@ class GameSession(
 
     fun requestLeaderboard() {
         send(ClientCommand.GetLeaderboard)
+    }
+
+    fun requestStandings(window: StandingsWindow = standingsWindow) {
+        standingsWindow = window
+        send(ClientCommand.GetStandings(email, window))
+    }
+
+    private fun slugify(name: String): String = name.lowercase()
+        .replace(Regex("[^a-z0-9]+"), "-")
+        .replace(Regex("^-+|-+\\z"), "")
+        .ifEmpty { "player" }
+
+    // Persist a claimed display name locally and register it with the server's
+    // standings table under the same persistent player id.
+    fun claimName(playerName: String) {
+        val clean = playerName.trim { isJsSpace(it) }
+        val low = clean.lowercase()
+        if (clean.isEmpty() || low == "player" || low == "guest") return
+        store.playerName = clean
+        val id = persistentPlayerId()
+        val slug = slugify(clean)
+        send(ClientCommand.GetStandings("$slug-$id@game.local", standingsWindow))
     }
 
     // Answer the abandon gate: keep playing with a bot, or end the match.
@@ -747,7 +779,7 @@ class GameSession(
             join(joinRoom)
         } else if (intent == SessionIntent.STANDINGS) {
             callbacks.status("")
-            requestLeaderboard()
+            requestStandings(standingsWindow)
         } else if (intent == SessionIntent.FIND_MATCH) {
             startSearch()
         }
@@ -1008,6 +1040,7 @@ class GameSession(
             }
 
             is ServerEvent.Leaderboard -> callbacks.leaderboard(event.rows)
+            is ServerEvent.Standings -> callbacks.standings(event.standings)
 
             ServerEvent.NoRunningGame -> {
                 // the match we tried to rejoin is gone — back to a fresh start

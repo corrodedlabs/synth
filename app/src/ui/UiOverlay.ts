@@ -2,8 +2,9 @@ import { GameModel, PlayerIndex, Suit } from "../game/GameModel";
 import type { SearchState } from "../game/GameModel";
 import type { ArrangementMode, ArrangementPreset } from "../game/CardArrangement";
 import type { GamePacingProfile } from "../game/GamePacing";
+import { savePlayerName } from "../game/GameSession";
 import type { TableStatus } from "../game/GameSession";
-import type { TableState } from "../net/protocol";
+import type { StandingsData, StandingsRow, StandingsWindow, TableState } from "../net/protocol";
 import { lobbySeats, scoreText, searchSeats, seatsNote, secondsShown, signedText, unavailableNote } from "./HudModel";
 import type { HandResultCopy } from "./HudModel";
 import { memberDisplayName, playerProfile } from "./PlayerProfile";
@@ -22,7 +23,8 @@ export interface UiCallbacks {
   readonly onEmote: (emote: string) => void;
   // Where the top of the player's fan is on screen, or null with no cards in hand.
   readonly fanTop: () => number | null;
-  readonly onStandings: (playerName: string) => void;
+  readonly onStandings: (playerName: string, window?: StandingsWindow) => void;
+  readonly onClaimName: (playerName: string, openStandings: boolean) => void;
   readonly onAddBot: (seat?: number) => void;
   readonly onStartGame: () => void;
   readonly onLeave: () => void;
@@ -122,6 +124,7 @@ export function createPlayerIdentity(
 export class UiOverlay {
   private startScreen = element("start-screen");
   private playerNameInput = element("player-name") as HTMLInputElement;
+  private nameError = element("name-error");
   private homeChoices = element("home-choices");
   private friendsSetup = element("friends-setup");
   private searchPanel = element("search-panel");
@@ -150,6 +153,7 @@ export class UiOverlay {
   private tableMomentDetail = element("table-moment-detail");
   private tableMomentHint = element("table-moment-hint");
   private bidPanel = element("bid-panel");
+  private bidMatch = element("bid-match");
   private bidLabel = element("bid-label");
   private bidRaise = element("bid-raise") as HTMLButtonElement;
   private bidPass = element("bid-pass") as HTMLButtonElement;
@@ -166,7 +170,11 @@ export class UiOverlay {
   private resultTitle = element("result-title");
   private resultDetail = element("result-detail");
   private resultDelta = element("result-delta");
+  private resultPts = element("result-pts");
   private resultHands = element("result-hands");
+  private resultClaim = element("result-claim") as HTMLFormElement;
+  private resultClaimInput = element("result-claim-input") as HTMLInputElement;
+  private resultClaimSaved = element("result-claim-saved");
   private nextHandButton = element("next-hand") as HTMLButtonElement;
   private resultWait = element("result-wait");
   private goHomeButton = element("go-home") as HTMLButtonElement;
@@ -187,6 +195,9 @@ export class UiOverlay {
   private reconnectPanel = element("reconnect-panel");
   private leaderboardPanel = element("leaderboard-panel");
   private leaderboardList = element("leaderboard-list");
+  private standingsTabs = element("standings-tabs");
+  private standingsYou = element("standings-you");
+  private standingsWindow: StandingsWindow = "week";
   private uiLayer = element("ui-layer");
   private menuButton = element("menu-button") as HTMLButtonElement;
   private menuPanel = element("menu-panel");
@@ -228,6 +239,7 @@ export class UiOverlay {
 
     // Play online: the search screen comes up at once, and the server fills it in.
     element("play-online").addEventListener("click", () => {
+      if (!this.requirePlayerName()) return;
       this.hide(this.startScreen);
       callbacks.onPlayOnline(this.playerNameInput.value);
     });
@@ -239,9 +251,13 @@ export class UiOverlay {
     });
     this.searchCancel.addEventListener("click", () => callbacks.onCancelSearch());
     // Play with friends first asks how long the match runs, then opens a table to invite them to.
-    element("friends-button").addEventListener("click", () => this.showFriendsSetup(true));
+    element("friends-button").addEventListener("click", () => {
+      if (!this.requirePlayerName()) return;
+      this.showFriendsSetup(true);
+    });
     element("friends-back").addEventListener("click", () => this.showFriendsSetup(false));
     element("create-button").addEventListener("click", () => {
+      if (!this.requirePlayerName()) return;
       this.hide(this.startScreen);
       callbacks.onCreate(this.playerNameInput.value, this.selectedTarget);
     });
@@ -251,7 +267,13 @@ export class UiOverlay {
       });
     }
     this.selectMode(this.selectedTarget);
-    this.playerNameInput.addEventListener("input", () => this.refreshHomeAvatar());
+    this.playerNameInput.addEventListener("input", () => {
+      this.refreshHomeAvatar();
+      if (this.playerNameInput.value.trim()) {
+        this.clearNameError();
+        savePlayerName(this.playerNameInput.value);
+      }
+    });
     this.addBotButton.addEventListener("click", () => this.seatBot(this.addBotButton));
     this.startGameButton.addEventListener("click", () => callbacks.onStartGame());
     this.leaveTableButton.addEventListener("click", () => callbacks.onLeave());
@@ -334,9 +356,32 @@ export class UiOverlay {
 
     // the standings: ask the server, the panel opens when rows arrive
     element("standings-button").addEventListener("click", () => {
+      this.setStandingsTab("week");
+      this.hide(this.standingsYou);
+      this.leaderboardList.classList.remove("loading");
       this.leaderboardList.innerHTML = `<li class="leaderboard-empty">fetching…</li>`;
       this.show(this.leaderboardPanel);
-      callbacks.onStandings(this.playerNameInput.value);
+      callbacks.onStandings(this.playerNameInput.value, "week");
+    });
+    this.standingsTabs.addEventListener("click", (event) => {
+      const button = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>(".standings-tab");
+      const next = button?.dataset.window;
+      if ((next !== "week" && next !== "all") || next === this.standingsWindow) return;
+      this.setStandingsTab(next);
+      this.leaderboardList.classList.add("loading");
+      callbacks.onStandings(this.playerNameInput.value, next);
+    });
+    this.resultClaim.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const claimed = this.resultClaimInput.value.trim();
+      const low = claimed.toLowerCase();
+      if (!claimed || low === "player" || low === "guest") return;
+      this.playerNameInput.value = claimed;
+      this.refreshHomeAvatar();
+      this.hide(this.resultClaim);
+      this.resultClaimSaved.textContent = `Saved as ${claimed} — you're on Standings!`;
+      this.show(this.resultClaimSaved);
+      callbacks.onClaimName(claimed, false);
     });
     element("leaderboard-close").addEventListener("click", () =>
       this.hide(this.leaderboardPanel)
@@ -348,6 +393,7 @@ export class UiOverlay {
     this.joinLinkButton.addEventListener("click", () => {
       const target = this.joinTarget;
       if (target === null) return;
+      if (!this.requirePlayerName()) return;
       this.setJoinTarget(null);
       this.hide(this.startScreen);
       callbacks.onJoinLink(this.playerNameInput.value, target);
@@ -473,6 +519,23 @@ export class UiOverlay {
   // Your seat at the home table wears your initial as soon as you type it.
   refreshHomeAvatar() {
     this.homeAvatar.textContent = this.playerNameInput.value.trim().slice(0, 1).toUpperCase();
+  }
+
+  private clearNameError() {
+    this.playerNameInput.classList.remove("invalid");
+    this.hide(this.nameError);
+  }
+
+  private requirePlayerName(): boolean {
+    if (this.playerNameInput.value.trim().length > 0) {
+      this.clearNameError();
+      savePlayerName(this.playerNameInput.value);
+      return true;
+    }
+    this.playerNameInput.classList.add("invalid");
+    this.show(this.nameError);
+    this.playerNameInput.focus();
+    return false;
   }
 
   // Lays out the small fan on the home table. The art is painted later, when
@@ -956,7 +1019,28 @@ export class UiOverlay {
 
   // minBid is the lowest bid the server will accept; the opener must bid, so has no Pass. holder is whoever
   // has the bid to beat. The stakes shown are words only: the server keeps the score.
-  showBidPanel(minBid: number, isOpening: boolean, holder: { name: string; partner: boolean } | null) {
+  showBidPanel(
+    minBid: number,
+    isOpening: boolean,
+    holder: { name: string; partner: boolean } | null,
+    match?: { us: number; them: number; target: number }
+  ) {
+    if (match) {
+      const us = document.createElement("strong");
+      us.className = "us";
+      us.textContent = scoreText(match.us);
+      const them = document.createElement("strong");
+      them.className = "them";
+      them.textContent = scoreText(match.them);
+      const goal = document.createElement("span");
+      const matchPoint = match.target - match.us === 1;
+      goal.className = matchPoint ? "goal match-point" : "goal";
+      goal.textContent = matchPoint ? "1 to win" : `First to ${match.target}`;
+      this.bidMatch.replaceChildren("You ", us, " · Them ", them, " · ", goal);
+      this.show(this.bidMatch);
+    } else {
+      this.hide(this.bidMatch);
+    }
     const toBeat = minBid - 1;
     this.bidLabel.replaceChildren();
     if (isOpening) {
@@ -1007,17 +1091,14 @@ export class UiOverlay {
   // The stakes show the bid picked, or the one under the mouse.
   private showChosenBid(value: number) {
     this.bidPanel.classList.toggle("bold", value >= BOLD_BID);
-    const [made, failed] = value >= BOLD_BID ? ["+2", "−2"] : ["+1", "−1"];
-    const part = (word: string, points: string) => {
-      const b = document.createElement("b");
-      b.textContent = points;
-      return [`${word} `, b] as const;
-    };
-    this.bidStakes.replaceChildren(...part("made", made), " · ", ...part("failed", failed));
+    const stakes = document.createElement("span");
+    stakes.className = "bid-stakes-pill";
+    stakes.textContent = value >= BOLD_BID ? "±2 pts" : "±1 pt";
+    this.bidStakes.replaceChildren(stakes);
     if (this.bidConfirmHint && value === this.chosenBid) {
       const hint = document.createElement("span");
       hint.className = "bid-confirm-hint";
-      hint.textContent = ` · tap ${value} again to bid`;
+      hint.textContent = `Tap ${value} again`;
       this.bidStakes.append(hint);
     }
   }
@@ -1143,7 +1224,11 @@ export class UiOverlay {
     this.resultDelta.textContent = copy.points ?? "";
     this.resultDelta.classList.toggle("hidden", copy.points === null);
     this.resultNote.textContent = note;
+    this.resultPts.textContent = "";
+    this.hide(this.resultPts);
     this.hide(this.resultHands);
+    this.hide(this.resultClaim);
+    this.hide(this.resultClaimSaved);
     this.hide(this.goHomeButton);
     if (isHost) {
       this.show(this.nextHandButton);
@@ -1169,7 +1254,8 @@ export class UiOverlay {
     target: number,
     handResults: readonly number[],
     team: readonly PlayerProfile[],
-    finalHand = ""
+    finalHand = "",
+    unnamed = false
   ) {
     this.resultPanel.classList.add("match");
     this.resultTeam.replaceChildren(
@@ -1188,6 +1274,7 @@ export class UiOverlay {
     this.resultDetail.textContent =
       `first to ${target} · ${hands} hand${hands === 1 ? "" : "s"} played`;
     this.resultNote.textContent = finalHand;
+    this.hide(this.resultPts);
     // hand-by-hand swing chips — only when we saw every hand (a mid-match
     // reconnect starts the tally over)
     this.resultHands.innerHTML = "";
@@ -1201,6 +1288,13 @@ export class UiOverlay {
       this.show(this.resultHands);
     } else {
       this.hide(this.resultHands);
+    }
+    this.hide(this.resultClaimSaved);
+    if (unnamed) {
+      this.resultClaimInput.value = "";
+      this.show(this.resultClaim);
+    } else {
+      this.hide(this.resultClaim);
     }
     this.hide(this.nextHandButton);
     this.hide(this.resultWait);
@@ -1248,26 +1342,221 @@ export class UiOverlay {
     }
   }
 
-  // Completed-match standings, best first.
+  private setStandingsTab(window: StandingsWindow) {
+    this.standingsWindow = window;
+    for (const button of this.standingsTabs.querySelectorAll<HTMLButtonElement>(".standings-tab")) {
+      const active = button.dataset.window === window;
+      button.classList.toggle("active", active);
+      button.setAttribute("aria-selected", active ? "true" : "false");
+    }
+  }
+
+  private standingsAccent(name: string): string {
+    let hash = 0;
+    for (const ch of name.toLowerCase()) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+    return `hsl(${hash % 360} 28% 40%)`;
+  }
+
+  private formatStandingsMeta(played: number, won: number, handsWon: number): string {
+    const handsLabel = handsWon === 1 ? "1 hand" : `${handsWon} hands`;
+    if (played <= 0) {
+      return handsWon > 0 ? `${handsLabel} won` : "No matches yet";
+    }
+    const lost = Math.max(0, played - won);
+    const pct = Math.round((won / played) * 100);
+    return handsWon > 0
+      ? `${won}W – ${lost}L · ${pct}% · ${handsLabel}`
+      : `${won}W – ${lost}L · ${pct}%`;
+  }
+
+  private buildStandingsRow(row: StandingsRow): HTMLLIElement {
+    const item = document.createElement("li");
+    item.className = "standings-row";
+    if (row.rank <= 3) item.classList.add("top-three");
+    if (row.isYou) item.classList.add("is-you");
+
+    const rank = document.createElement("span");
+    rank.className = "standings-rank";
+    if (row.rank >= 1 && row.rank <= 3) rank.classList.add(`rank-${row.rank}`);
+    rank.textContent = `${row.rank}`;
+
+    const avatar = document.createElement("span");
+    avatar.className = row.isYou ? "standings-avatar is-you" : "standings-avatar";
+    if (!row.isYou) avatar.style.setProperty("--avatar-accent", this.standingsAccent(row.name));
+    avatar.textContent = row.name.slice(0, 1).toUpperCase() || "•";
+
+    const main = document.createElement("div");
+    main.className = "standings-row-main";
+
+    const nameLine = document.createElement("div");
+    nameLine.className = "standings-row-name-line";
+    const name = document.createElement("span");
+    name.className = "leaderboard-name";
+    name.textContent = row.name;
+    nameLine.append(name);
+    if (row.isYou) {
+      const chip = document.createElement("span");
+      chip.className = "standings-you-chip";
+      chip.textContent = "you";
+      nameLine.append(chip);
+    }
+
+    const meta = document.createElement("div");
+    meta.className = "standings-row-meta";
+    meta.textContent = this.formatStandingsMeta(row.played, row.won, row.handsWon);
+    main.append(nameLine, meta);
+
+    const score = document.createElement("span");
+    score.className = "standings-points";
+    const num = document.createElement("span");
+    num.className = "standings-points-num";
+    num.textContent = `${row.points}`;
+    const unit = document.createElement("span");
+    unit.className = "standings-points-unit";
+    unit.textContent = "pts";
+    score.append(num, unit);
+
+    item.append(rank, avatar, main, score);
+    return item;
+  }
+
+  // Rich Table Points standings with personal summary and This Week / All Time window.
+  showStandings(data: StandingsData) {
+    this.setStandingsTab(data.window);
+    this.leaderboardList.classList.remove("loading");
+
+    // Personal standing card
+    const { you } = data;
+    this.standingsYou.innerHTML = "";
+    this.standingsYou.classList.toggle("unranked", you.rank === 0);
+
+    const avatar = document.createElement("span");
+    avatar.className = you.named ? "standings-avatar is-you" : "standings-avatar";
+    avatar.textContent = you.name.slice(0, 1).toUpperCase() || "•";
+
+    const copy = document.createElement("div");
+    copy.className = "standings-you-copy";
+    const top = document.createElement("div");
+    top.className = "standings-you-top";
+    const nameEl = document.createElement("span");
+    nameEl.className = "standings-you-name";
+    nameEl.textContent = you.name;
+    const rankEl = document.createElement("span");
+    rankEl.className = "standings-you-rank";
+    rankEl.textContent = you.rank > 0 ? `#${you.rank}` : "Unranked";
+    top.append(nameEl, rankEl);
+
+    const sub = document.createElement("div");
+    sub.className = "standings-you-sub";
+    if (!you.named) {
+      sub.classList.add("nudge");
+      sub.textContent = "Set a name below to appear on the board";
+    } else if (you.points === 0 && you.played === 0 && you.handsPlayed === 0) {
+      sub.textContent = "Finish a hand or match to earn your first points";
+    } else {
+      sub.textContent = this.formatStandingsMeta(you.played, you.won, you.handsWon);
+    }
+    copy.append(top, sub);
+
+    const score = document.createElement("span");
+    score.className = "standings-you-score";
+    const num = document.createElement("span");
+    num.className = "standings-points-num";
+    num.textContent = `${you.points}`;
+    const unit = document.createElement("span");
+    unit.className = "standings-points-unit";
+    unit.textContent = "pts";
+    score.append(num, unit);
+
+    const row = document.createElement("div");
+    row.className = "standings-you-row";
+    row.append(avatar, copy, score);
+    this.standingsYou.append(row);
+
+    if (!you.named) {
+      const form = document.createElement("form");
+      form.className = "name-claim";
+      const input = document.createElement("input");
+      input.type = "text";
+      input.maxLength = 20;
+      input.placeholder = "Pick a name for the board";
+      input.setAttribute("aria-label", "Pick a name for the board");
+      input.autocomplete = "off";
+      const submit = document.createElement("button");
+      submit.type = "submit";
+      submit.textContent = "Save";
+      form.append(input, submit);
+      form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        const claimed = input.value.trim();
+        const low = claimed.toLowerCase();
+        if (!claimed || low === "player" || low === "guest") return;
+        this.playerNameInput.value = claimed;
+        this.refreshHomeAvatar();
+        this.leaderboardList.classList.add("loading");
+        this.callbacks.onClaimName(claimed, true);
+      });
+      this.standingsYou.append(form);
+    }
+    this.show(this.standingsYou);
+
+    // Public leaderboard list
+    this.leaderboardList.innerHTML = "";
+    if (data.rows.length === 0) {
+      const empty = document.createElement("li");
+      empty.className = "leaderboard-empty";
+      empty.textContent =
+        data.window === "week"
+          ? "No ranked games yet this week — finish a match to claim #1."
+          : "No ranked games yet — finish a match to claim #1.";
+      this.leaderboardList.append(empty);
+    } else {
+      for (const row of data.rows) {
+        this.leaderboardList.append(this.buildStandingsRow(row));
+      }
+      if (you.rank > 0 && !data.rows.some((row) => row.isYou)) {
+        const divider = document.createElement("li");
+        divider.className = "standings-divider";
+        divider.setAttribute("aria-hidden", "true");
+        divider.textContent = "···";
+        this.leaderboardList.append(
+          divider,
+          this.buildStandingsRow({
+            rank: you.rank,
+            name: you.name,
+            points: you.points,
+            played: you.played,
+            won: you.won,
+            handsWon: you.handsWon,
+            isYou: true,
+          })
+        );
+      }
+    }
+    this.show(this.leaderboardPanel);
+  }
+
+  // Legacy completed-match standings fallback.
   showLeaderboard(rows: ReadonlyArray<{ name: string; played: number; won: number }>) {
+    this.hide(this.standingsYou);
+    this.leaderboardList.classList.remove("loading");
     this.leaderboardList.innerHTML = "";
     if (rows.length === 0) {
       this.leaderboardList.innerHTML =
-        `<li class="leaderboard-empty">no completed matches yet — finish one!</li>`;
+        `<li class="leaderboard-empty">No ranked games yet — finish a match to claim #1.</li>`;
     }
     rows.forEach((row, index) => {
-      const item = document.createElement("li");
-      const rank = document.createElement("span");
-      rank.className = "leaderboard-rank";
-      rank.textContent = `${index + 1}.`;
-      const name = document.createElement("span");
-      name.className = "leaderboard-name";
-      name.textContent = row.name;
-      const score = document.createElement("span");
-      score.className = "leaderboard-score";
-      score.textContent = `${row.won} of ${row.played} won`;
-      item.append(rank, name, score);
-      this.leaderboardList.append(item);
+      this.leaderboardList.append(
+        this.buildStandingsRow({
+          rank: index + 1,
+          name: row.name,
+          points: row.won,
+          played: row.played,
+          won: row.won,
+          handsWon: 0,
+          isYou: false,
+        })
+      );
     });
     this.show(this.leaderboardPanel);
   }

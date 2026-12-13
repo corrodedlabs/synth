@@ -366,25 +366,45 @@ internal fun Pips(label: String, score: Int, target: Int, color: Color, modifier
     }
 }
 
-/** The team's card points as a brush stroke, with a notch at the bid they must reach. */
+/** Both teams' card points closing from opposite ends of a 28-point brush stroke toward the bid's dividing line. */
 @Composable
-internal fun BrushLine(points: Int, notch: Int?, modifier: Modifier = Modifier) {
-    val shown = remember { Animatable(points.toFloat()) }
-    LaunchedEffect(points) { shown.animateTo(points.toFloat(), tween(420)) }
+internal fun BrushLine(
+    ourPoints: Int,
+    theirPoints: Int,
+    bid: Int?,
+    bidIsOurs: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val shownUs = remember { Animatable(ourPoints.toFloat()) }
+    val shownThem = remember { Animatable(theirPoints.toFloat()) }
+    LaunchedEffect(ourPoints) { shownUs.animateTo(ourPoints.toFloat(), tween(420)) }
+    LaunchedEffect(theirPoints) { shownThem.animateTo(theirPoints.toFloat(), tween(420)) }
     Canvas(modifier) {
         val h = size.height
-        fun stroke(end: Float, color: Color) {
+        val startX = h / 2f
+        val span = (size.width - h).coerceAtLeast(1f)
+        fun yAt(t: Float): Float = h * (0.52f - 0.06f * kotlin.math.sin(t * 2f * kotlin.math.PI).toFloat())
+        fun strokeRange(from: Float, to: Float, strokeColor: Color) {
+            if (to <= from + 0.001f) return
+            val steps = 12
             val path = Path()
-            path.moveTo(h / 2, h * 0.55f)
-            path.cubicTo(size.width * 0.25f, h * 0.42f, size.width * 0.7f, h * 0.68f, end, h * 0.5f)
-            drawPath(path, color, style = Stroke(h * 0.38f, cap = StrokeCap.Round))
+            for (i in 0..steps) {
+                val t = from + (to - from) * (i / steps.toFloat())
+                val x = startX + span * t
+                val y = yAt(t)
+                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            }
+            drawPath(path, strokeColor, style = Stroke(h * 0.36f, cap = StrokeCap.Round))
         }
-        stroke(size.width - h / 2, Ink.copy(alpha = 0.14f))
-        val amount = (shown.value / 28f).coerceIn(0f, 1f)
-        if (amount > 0f) stroke(h / 2 + (size.width - h) * amount, Red)
-        if (notch != null) {
-            val x = h / 2 + (size.width - h) * (notch / 28f).coerceIn(0f, 1f)
-            drawLine(Ink, Offset(x, 0f), Offset(x, h), 1.3.dp.toPx())
+        strokeRange(0f, 1f, Ink.copy(alpha = 0.13f))
+        val usFrac = (shownUs.value / 28f).coerceIn(0f, 1f)
+        val themFrac = (shownThem.value / 28f).coerceIn(0f, 1f)
+        if (usFrac > 0f) strokeRange(0f, usFrac, Red)
+        if (themFrac > 0f) strokeRange((1f - themFrac).coerceAtLeast(usFrac), 1f, Indigo)
+        if (bid != null) {
+            val notchFrac = (if (bidIsOurs) bid / 28f else (28 - bid) / 28f).coerceIn(0f, 1f)
+            val x = startX + span * notchFrac
+            drawLine(if (bidIsOurs) Red else Indigo, Offset(x, 0f), Offset(x, h), 1.8.dp.toPx())
         }
     }
 }

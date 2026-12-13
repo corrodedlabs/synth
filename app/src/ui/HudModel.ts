@@ -39,15 +39,43 @@ export function lineFraction(points: number): number {
   return Math.max(0, Math.min(points / HAND_POINTS, 1));
 }
 
+export interface HandProgressView {
+  readonly ourGoal: number;
+  readonly theirGoal: number;
+  readonly ourClinched: boolean;
+  readonly theirClinched: boolean;
+  // Position of the dividing line from the left (0..1): our bid sits at bid/28,
+  // while their bid sits at (28 - bid)/28 so crossing from either side decides the hand.
+  readonly notchFraction: number;
+}
+
+export function handProgress(
+  ourPoints: number,
+  theirPoints: number,
+  bid: number | null,
+  bidIsOurs: boolean
+): HandProgressView | null {
+  if (bid === null) return null;
+  const ourGoal = bidIsOurs ? bid : HAND_POINTS + 1 - bid;
+  const theirGoal = bidIsOurs ? HAND_POINTS + 1 - bid : bid;
+  return {
+    ourGoal,
+    theirGoal,
+    ourClinched: ourPoints >= ourGoal,
+    theirClinched: theirPoints >= theirGoal,
+    notchFraction: lineFraction(bidIsOurs ? bid : HAND_POINTS - bid),
+  };
+}
+
 export function progressLabel(
   ourPoints: number,
   theirPoints: number,
   bid: number | null,
   bidIsOurs: boolean
 ): string {
-  if (bid === null) return "";
-  if (!bidIsOurs) return `You ${ourPoints} · Them ${theirPoints}`;
-  return ourPoints >= bid ? `Bid made with ${ourPoints}` : `${ourPoints} of ${bid}`;
+  const progress = handProgress(ourPoints, theirPoints, bid, bidIsOurs);
+  if (progress === null) return "";
+  return `You ${ourPoints}/${progress.ourGoal} · Them ${theirPoints}/${progress.theirGoal}`;
 }
 
 // Whose the bid is, for the small caption under the contract.
