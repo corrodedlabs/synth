@@ -91,10 +91,12 @@ def store():
 
 
 def web():
-    # Maskable web icons are cropped to a circle of 80% of the square, so the same 74% mark fits both uses.
+    # Web favicon & PWA icons use the card-forward Play Store dark sumi-ink icon.
+    source = Image.open(OUT_STORE / "play-icon-variant-ink.png").convert("RGB")
     for size in (180, 192, 512):
-        save_rgb(on_paper(size, 0.74), OUT_WEB / f"icon-{size}.png")
-    save_rgb(on_paper(64, 0.9), OUT_WEB / "favicon-64.png")
+        resized = source if source.size == (size, size) else source.resize((size, size), Image.LANCZOS)
+        save_rgb(resized, OUT_WEB / f"icon-{size}.png")
+    save_rgb(source.resize((64, 64), Image.LANCZOS), OUT_WEB / "favicon-64.png")
 
 
 if __name__ == "__main__":
