@@ -33,8 +33,8 @@ export function invitePreview(html: string, room: string, origin: string): strin
   const url = `${origin}/?join=${encodeURIComponent(room.trim())}`;
   const image = `${origin}/og-invite.jpg`;
   const alt =
-    "The number 28 in a brush circle above the jack, nine, ace and ten, with the words " +
-    "Twenty-Eight, you're invited to a table.";
+    "The Kalamkari 28 card emblem on sunlit parchment with the words " +
+    "Twenty-Eight, you're invited to a 28 table.";
   const tags: [string, string, string][] = [
     ["property", "og:title", title],
     ["property", "og:description", description],

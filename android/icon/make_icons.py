@@ -101,12 +101,23 @@ def store():
 
 
 def web():
-    # Web favicon & PWA icons match the Kalamkari Play Store icon.
+    # Web favicons & PWA icons match the Kalamkari Play Store icon.
     source = Image.open(OUT_STORE / "play-icon-512.png").convert("RGB")
     for size in (180, 192, 512):
         resized = source if source.size == (size, size) else source.resize((size, size), Image.LANCZOS)
         save_rgb(resized, OUT_WEB / f"icon-{size}.png")
     save_rgb(source.resize((64, 64), Image.LANCZOS), OUT_WEB / "favicon-64.png")
+    # Multi-size favicon.ico at site root for browsers and crawlers that request /favicon.ico.
+    source.save(
+        ROOT / "app/public/favicon.ico",
+        format="ICO",
+        sizes=[(16, 16), (32, 32), (48, 48)],
+    )
+    # Maskable PWA icon: inner mandala centered in the 80% safe circle on matching parchment.
+    maskable = Image.new("RGBA", (512, 512), PAPER + (255,))
+    mandala = adaptive_mandala(512)
+    maskable.alpha_composite(mandala)
+    save_rgb(maskable, OUT_WEB / "icon-maskable-512.png")
 
 
 if __name__ == "__main__":
