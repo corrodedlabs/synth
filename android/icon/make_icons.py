@@ -1,21 +1,23 @@
-"""Draws every app icon from the app's own ensō and font: the Android adaptive icon, the Play Store
-icon and feature graphic, and the website's icons. Needs Pillow. Run from the repository root:
+"""Draws app icons from android/icon/kalamkari-master.png (Play Store 512, Android adaptive
+foreground, web favicons/PWA icons) and the monochrome themed layer from the app's ensō and font.
+Needs Pillow. Run from the repository root:
 
     python3 android/icon/make_icons.py
 """
 from pathlib import Path
-from PIL import Image, ImageChops, ImageDraw, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 ROOT = Path(__file__).resolve().parents[2]
 RES = ROOT / "android/app/src/main/res"
 FONT = RES / "font/cormorant_garamond.ttf"
 ENSO = RES / "drawable-nodpi/enso.png"
+MASTER = ROOT / "android/icon/kalamkari-master.png"
 OUT_STORE = ROOT / "android/icon/store"
 OUT_WEB = ROOT / "app/public/icons"
 
 INK = (0x3B, 0x2F, 0x2A)
 RED = (0xA3, 0x3C, 0x2E)
-PAPER = (0xF7, 0xF1, 0xE7)
+PAPER = (0xEB, 0xDA, 0xBD)
 
 
 def font(size, weight="Bold"):
@@ -54,8 +56,30 @@ def save_rgb(image, path):
     image.convert("RGB").save(path, optimize=True)
 
 
+def adaptive_mandala(size):
+    """Crops the central Kalamkari mandala (inner 80%, excluding the square lotus border) and
+    feathers it softly into transparent so Android circle/squircle masks never clip square corners."""
+    src = Image.open(MASTER).convert("RGBA")
+    w, h = src.size
+    crop_frac = 0.80
+    sx = round(w * (1 - crop_frac) / 2)
+    sy = round(h * (1 - crop_frac) / 2)
+    cropped = src.crop((sx, sy, w - sx, h - sy))
+    draw_size = round(size * 0.64)
+    resized = cropped.resize((draw_size, draw_size), Image.LANCZOS)
+    mask = Image.new("L", (draw_size, draw_size), 0)
+    pad = round(draw_size * 0.04)
+    ImageDraw.Draw(mask).ellipse((pad, pad, draw_size - pad, draw_size - pad), fill=255)
+    mask = mask.filter(ImageFilter.GaussianBlur(radius=max(1, round(draw_size * 0.025))))
+    resized.putalpha(mask)
+    canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    off = (size - draw_size) // 2
+    canvas.alpha_composite(resized, (off, off))
+    return canvas
+
+
 def android():
-    # Adaptive icon layers are 108 dp. Launchers crop to at most a 66 dp circle, so the mark stays inside it.
+    # Adaptive icon layers are 108 dp. Launchers crop to at most a 66 dp circle, so the mandala stays inside it.
     densities = {"mdpi": 1, "hdpi": 1.5, "xhdpi": 2, "xxhdpi": 3, "xxxhdpi": 4}
     for name, scale in densities.items():
         px = round(108 * scale)
@@ -63,9 +87,7 @@ def android():
         offset = ((px - m) // 2, (px - m) // 2)
         folder = RES / f"mipmap-{name}"
         folder.mkdir(exist_ok=True)
-        foreground = Image.new("RGBA", (px, px), (0, 0, 0, 0))
-        foreground.alpha_composite(mark(m), offset)
-        foreground.save(folder / "ic_launcher_foreground.png", optimize=True)
+        adaptive_mandala(px).save(folder / "ic_launcher_foreground.png", optimize=True)
         # Themed icons (Android 13+) use only the alpha of this layer and tint it with the wallpaper colour.
         mono = Image.new("RGBA", (px, px), (0, 0, 0, 0))
         mono.alpha_composite(mark(m, (255, 255, 255), (255, 255, 255)), offset)
@@ -74,27 +96,28 @@ def android():
 
 def store():
     # Play's icon is a full square; Play rounds the corners itself.
-    save_rgb(on_paper(512, 0.74), OUT_STORE / "play-icon-512.png")
-    graphic = Image.new("RGBA", (1024, 500), PAPER + (255,))
-    graphic.alpha_composite(mark(340), (70, 80))
-    draw = ImageDraw.Draw(graphic)
-    left, right = 470, 1024 - 60
-    lines = [("Twenty-Eight", "Bold", INK, 196), ("The classic trick-taking card game", "Medium", INK, 272),
-             ("Play with friends or bots", "Medium", RED, 322)]
-    # Each line takes the biggest size that fits between the mark and the right margin, capped per line.
-    for (text, weight, color, y), cap in zip(lines, (84, 34, 34)):
-        size = cap
-        while draw.textlength(text, font=font(size, weight)) > right - left:
-            size -= 1
-        draw.text((left, y), text, font=font(size, weight), fill=color, anchor="lm")
-    save_rgb(graphic, OUT_STORE / "feature-graphic-1024x500.png")
+    source = Image.open(MASTER).convert("RGB")
+    save_rgb(source.resize((512, 512), Image.LANCZOS), OUT_STORE / "play-icon-512.png")
 
 
 def web():
-    # Maskable web icons are cropped to a circle of 80% of the square, so the same 74% mark fits both uses.
+    # Web favicons & PWA icons match the Kalamkari Play Store icon.
+    source = Image.open(OUT_STORE / "play-icon-512.png").convert("RGB")
     for size in (180, 192, 512):
-        save_rgb(on_paper(size, 0.74), OUT_WEB / f"icon-{size}.png")
-    save_rgb(on_paper(64, 0.9), OUT_WEB / "favicon-64.png")
+        resized = source if source.size == (size, size) else source.resize((size, size), Image.LANCZOS)
+        save_rgb(resized, OUT_WEB / f"icon-{size}.png")
+    save_rgb(source.resize((64, 64), Image.LANCZOS), OUT_WEB / "favicon-64.png")
+    # Multi-size favicon.ico at site root for browsers and crawlers that request /favicon.ico.
+    source.save(
+        ROOT / "app/public/favicon.ico",
+        format="ICO",
+        sizes=[(16, 16), (32, 32), (48, 48)],
+    )
+    # Maskable PWA icon: inner mandala centered in the 80% safe circle on matching parchment.
+    maskable = Image.new("RGBA", (512, 512), PAPER + (255,))
+    mandala = adaptive_mandala(512)
+    maskable.alpha_composite(mandala)
+    save_rgb(maskable, OUT_WEB / "icon-maskable-512.png")
 
 
 if __name__ == "__main__":

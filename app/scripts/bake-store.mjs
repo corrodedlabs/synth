@@ -91,37 +91,6 @@ const enso = inline(join(publicDir, "textures/enso.webp"), "image/webp");
 
 const browser = await chromium.launch({ headless: !process.env.HEADED, channel: process.env.CI ? undefined : "chrome" });
 
-// The card faces come from the client's texture code, as data URLs.
-const source = await browser.newPage();
-source.on("pageerror", (error) => {
-  console.error(error);
-  process.exitCode = 1;
-});
-await source.goto(url);
-const cards = await source.evaluate(async () => {
-  const { ZenCardTextures } = await import("/src/utils/ZenCardTextures.ts");
-  const textures = new ZenCardTextures();
-  await textures.waitForLoad();
-  await document.fonts.ready;
-  const toUrl = (image) => {
-    const canvas = document.createElement("canvas");
-    canvas.width = image.width;
-    canvas.height = image.height;
-    canvas.getContext("2d").drawImage(image, 0, 0);
-    return canvas.toDataURL("image/png");
-  };
-  const face = (suit, rank) => toUrl(textures.getCardTexture(suit, rank).image);
-  return {
-    JH: face("hearts", "J"),
-    "9S": face("spades", "9"),
-    "9D": face("diamonds", "9"),
-    AC: face("clubs", "A"),
-    "10S": face("spades", "10"),
-    back: toUrl(textures.getBackTexture().image),
-  };
-});
-await source.close();
-
 const fontStack =
   lang === "hi"
     ? `"Kohinoor Devanagari", "Noto Sans Devanagari", "Cormorant Garamond", serif`
@@ -154,141 +123,107 @@ const render = async (width, height, html, path, scale = 1) => {
   console.log(`wrote ${path}`);
 };
 
-// --- Card-forward 512 × 512 Play Store icon variants (for Store Listing Experiments) ---
-const renderIconVariants = async () => {
-  // Variant A: Deep Sumi-Ink backdrop with fanned J♥ and 9♠ brush-ink cards + bold "28" crimson seal
-  await render(
-    512,
-    512,
-    `<!DOCTYPE html><html><head><meta charset="utf-8"><style>${baseCss}
-  body { width: 512px; height: 512px; position: relative; overflow: hidden;
-    background: radial-gradient(circle at 50% 34%, #352924 0%, #231b18 58%, #16110f 100%);
-    font-family: "Cormorant Garamond", serif; }
-  .card { position: absolute; width: 212px; height: 314px; border-radius: 20px;
-    box-shadow: 0 18px 34px rgba(0, 0, 0, 0.55), 0 0 0 3px rgba(253, 250, 243, 0.85); }
-  .left-card { left: 168px; top: 196px; transform: translate(-50%, -50%) rotate(-15deg); }
-  .right-card { left: 344px; top: 196px; transform: translate(-50%, -50%) rotate(15deg); }
-  .badge { position: absolute; left: 50%; top: 356px; transform: translate(-50%, -50%);
-    width: 266px; height: 158px; border-radius: 36px;
-    background: linear-gradient(180deg, #b84232 0%, #922e22 100%);
-    border: 5px solid #fdfaf3;
-    box-shadow: 0 14px 28px rgba(0, 0, 0, 0.55);
-    display: flex; align-items: center; justify-content: center; }
-  .num { color: #fdfaf3; font-size: 136px; font-weight: 700; line-height: 1;
-    letter-spacing: -2px; font-variant-numeric: lining-nums;
-    text-shadow: 0 4px 10px rgba(0, 0, 0, 0.35); margin-top: -6px; }
-</style></head><body>
-  <img class="card left-card" src="${cards.JH}">
-  <img class="card right-card" src="${cards["9S"]}">
-  <div class="badge"><span class="num">28</span></div>
-</body></html>`,
-    join(outDir, "play-icon-variant-ink.png")
+// Subtle Parchment Indian-craft theme (sunlit kora parchment + whisper-embossed lotus lattice
+// + Malabar peacock-teal pills & bezels + temple vermilion accents), matching the Kalamkari logo.
+const kalamkariIcon = inline(join(here, "..", "..", "android", "icon", "store", "play-icon-512.png"), "image/png");
+const patSubtle =
+  "data:image/svg+xml," +
+  encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="112" height="112" viewBox="0 0 96 96">
+      <g fill="none" stroke="#12464b" stroke-width="0.8" stroke-opacity="0.10">
+        <path d="M48 16 C56 30 66 38 80 48 C66 58 56 66 48 80 C40 66 30 58 16 48 C30 38 40 30 48 16 Z"/>
+        <circle cx="48" cy="48" r="7"/>
+        <circle cx="48" cy="48" r="2" fill="#b23022" fill-opacity="0.20"/>
+      </g>
+    </svg>`
   );
+const archSvg = (w = 560) =>
+  `<svg class="arch-ornament" width="${w}" viewBox="0 0 260 30" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path d="M8 26 C46 26 62 17 84 13 C103 9.5 117 13 130 3 C143 13 157 9.5 176 13 C198 17 214 26 252 26" stroke="#12464b" stroke-width="1.5" stroke-linecap="round" opacity="0.58"/>
+    <circle cx="130" cy="3" r="2.3" fill="#b23224" opacity="0.78"/>
+  </svg>`;
 
-  // Variant B: Warm Vermilion seal backdrop with fanned J♥ and 9♠ cards + ivory "28" circle seal
-  await render(
-    512,
-    512,
-    `<!DOCTYPE html><html><head><meta charset="utf-8"><style>${baseCss}
-  body { width: 512px; height: 512px; position: relative; overflow: hidden;
-    background: radial-gradient(circle at 50% 30%, #b94434 0%, #9b3325 60%, #782318 100%);
-    font-family: "Cormorant Garamond", serif; }
-  .card { position: absolute; width: 214px; height: 316px; border-radius: 20px;
-    box-shadow: 0 18px 34px rgba(45, 12, 8, 0.5), 0 0 0 3px #fdfaf3; }
-  .left-card { left: 168px; top: 196px; transform: translate(-50%, -50%) rotate(-15deg); }
-  .right-card { left: 344px; top: 196px; transform: translate(-50%, -50%) rotate(15deg); }
-  .seal { position: absolute; left: 50%; top: 354px; transform: translate(-50%, -50%);
-    width: 264px; height: 156px; border-radius: 36px;
-    background: #fdfaf3;
-    border: 5px solid #2b211d;
-    box-shadow: 0 14px 28px rgba(45, 12, 8, 0.45);
-    display: flex; align-items: center; justify-content: center; }
-  .num { color: #1f1916; font-size: 138px; font-weight: 700; line-height: 1;
-    letter-spacing: -2px; font-variant-numeric: lining-nums; margin-top: -6px; }
-</style></head><body>
-  <img class="card left-card" src="${cards.JH}">
-  <img class="card right-card" src="${cards["9S"]}">
-  <div class="seal"><span class="num">28</span></div>
-</body></html>`,
-    join(outDir, "play-icon-variant-crimson.png")
-  );
-};
+const parchmentBgCss = `
+  background-color: #f0e3cc;
+  background-image:
+    url("${patSubtle}"),
+    radial-gradient(circle at 50% 18%, #faf3e4 0%, #efe1c6 58%, #e1cca6 100%);`;
 
-// --- Feature graphic (1024 × 500) ---
+// --- Feature graphic (1024 × 500) in Subtle Parchment + Kalamkari Mandala ---
 const renderFeatureGraphic = async () => {
-  const fan = [
-    ["JH", 170, 300, -18],
-    ["9D", 232, 286, -6],
-    ["AC", 294, 286, 6],
-    ["10S", 356, 300, 18],
-  ];
-  const cardHtml = ([name, x, y, rotation]) =>
-    `<img class="card" src="${cards[name]}" style="left:${x}px;top:${y}px;transform:translate(-50%,-50%) rotate(${rotation}deg)">`;
   await render(
     1024,
     500,
     `<!DOCTYPE html><html><head><meta charset="utf-8"><style>${baseCss}
-  body { width: 1024px; height: 500px; position: relative; overflow: hidden; color: #1f1a17;
-    font-family: "Cormorant Garamond", serif;
-    background: radial-gradient(ellipse at 50% 30%, #fdfaf3 0%, #f7f1e7 55%, #efe5d8 100%); }
-  .ring { position: absolute; left: 263px; top: 152px; width: 250px; height: 250px;
-    transform: translate(-50%, -50%) rotate(-8deg); mix-blend-mode: multiply; }
-  .num { position: absolute; left: 263px; top: 146px; transform: translate(-50%, -50%);
-    font-size: 116px; font-weight: 600; line-height: 1; font-variant-numeric: lining-nums; }
-  .card { position: absolute; width: 104px; height: 154px; border-radius: 8px;
-    box-shadow: 0 3px 10px rgba(59, 47, 42, 0.28); }
-  .back { position: absolute; width: 96px; height: 142px; border-radius: 8px; opacity: 0.45;
-    box-shadow: 0 2px 8px rgba(59, 47, 42, 0.18); }
-  .title { position: absolute; left: 500px; top: 104px; font-size: 92px; font-weight: 700; line-height: 1; }
-  .line { position: absolute; left: 503px; top: 214px; font-size: 35px; font-style: italic; font-weight: 600;
-    color: #3b2f2a; }
-  .pill { position: absolute; left: 503px; top: 292px; padding: 11px 28px 14px; border-radius: 10px;
-    background: #a33c2e; color: #fdfaf3; font-size: 32px; font-weight: 600; white-space: nowrap;
-    box-shadow: 0 4px 0 #7c2c21, 0 6px 14px rgba(59, 47, 42, 0.25); }
-  .free { position: absolute; left: 505px; top: 386px; font-size: 27px; font-weight: 600; color: #544741;
-    letter-spacing: 0.4px; }
+  body { width: 1024px; height: 500px; position: relative; overflow: hidden; color: #123c40;
+    font-family: "Cormorant Garamond", Georgia, serif; ${parchmentBgCss} }
+  .frame { position: absolute; inset: 16px; border-radius: 14px; pointer-events: none;
+    border: 1.5px solid rgba(18, 70, 75, 0.30);
+    box-shadow: inset 0 0 0 5px rgba(201, 154, 72, 0.18); }
+  .wrap { position: relative; z-index: 2; width: 100%; height: 100%;
+    display: flex; align-items: center; justify-content: space-between; padding: 0 70px; }
+  .left { width: 320px; display: flex; align-items: center; justify-content: center; }
+  .icon { width: 300px; height: 300px; border-radius: 66px; object-fit: cover;
+    box-shadow: 0 22px 46px rgba(34, 22, 12, 0.24), 0 0 0 2px rgba(201, 154, 72, 0.48); }
+  .right { width: 550px; display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
+  .pill { background: #12464b; color: #f8edd9; font-family: ${uiSans};
+    font-size: 15px; font-weight: 700; letter-spacing: 2.6px;
+    padding: 8px 20px; border-radius: 999px; }
+  .title { font-size: 68px; font-weight: 700; line-height: 1.02; color: #123c40; letter-spacing: -0.5px; white-space: nowrap; }
+  .sub { font-size: 30px; font-style: italic; font-weight: 600; color: #9c2b1e; }
+  .chips { display: flex; gap: 10px; margin-top: 8px; }
+  .chip { font-family: ${uiSans}; font-size: 16px; font-weight: 600; color: #123c40;
+    padding: 8px 18px; border-radius: 999px;
+    background: rgba(255, 252, 245, 0.74); border: 1.5px solid rgba(18, 70, 75, 0.26); }
 </style></head><body>
-  <img class="back" src="${cards.back}" style="left:930px;top:-40px;transform:rotate(14deg)">
-  <img class="back" src="${cards.back}" style="left:-36px;top:380px;transform:rotate(-10deg)">
-  <img class="ring" src="${enso}">
-  <div class="num">28</div>
-  ${fan.map(cardHtml).join("\n  ")}
-  <div class="title">Twenty-Eight</div>
-  <div class="line">Bid, hide the trump, take the tricks</div>
-  <div class="pill">Play online, with friends or bots</div>
-  <div class="free">Free · No ads · No signup</div>
+  <div class="frame"></div>
+  <div class="wrap">
+    <div class="left"><img class="icon" src="${kalamkariIcon}"></div>
+    <div class="right">
+      <div class="pill">ZERO ADS · NO SIGNUP</div>
+      <div class="title">28 · Twenty-Eight</div>
+      <div class="sub">Hand-drawn cards · Authentic Thuruppu rules</div>
+      <div class="chips">
+        <span class="chip">Play Online</span>
+        <span class="chip">WhatsApp Tables</span>
+        <span class="chip">Smart Bots</span>
+      </div>
+    </div>
+  </div>
 </body></html>`,
     join(outDir, "feature-graphic-1024x500.png")
   );
 };
 
 if (iconsOnly) {
-  await renderIconVariants();
   await renderFeatureGraphic();
   await browser.close();
   process.exit();
 }
 
-// --- Tablet screenshots (16:9 landscape) ---
+// --- Tablet screenshots (16:9 landscape) in Subtle Parchment ---
 if (tablet) {
   for (const [index, [file, badge, caption, line]] of SHOTS.entries()) {
     const shot = inline(join(shotsDir, file), "image/png");
     const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><style>${baseCss}
   body { width: 1920px; height: 1080px; position: relative; overflow: hidden;
-    background: radial-gradient(ellipse at 50% 15%, #312722 0%, #1f1916 65%, #16110f 100%);
-    color: #fdfaf3; font-family: ${fontStack}; }
-  .header { position: absolute; left: 0; right: 0; top: 34px; text-align: center; }
-  .badge { display: inline-block; padding: 6px 18px; border-radius: 999px; margin-bottom: 10px;
-    background: #a33c2e; color: #fdfaf3; font-family: ${uiSans}; font-size: 20px; font-weight: 700;
-    letter-spacing: 1.5px; }
-  .caption { font-size: ${lang === "en" ? 72 : 58}px; font-weight: 700; line-height: 1.05; }
-  .line { margin-top: 8px; font-family: ${uiSans}; font-size: 28px; font-weight: 500; color: #dfd1be; }
-  .tablet { position: absolute; left: 50%; top: 234px; width: 1410px; transform: translateX(-50%);
-    padding: 16px; border-radius: 38px; background: #100c0b;
-    border: 2px solid rgba(253, 250, 243, 0.14);
-    box-shadow: 0 28px 60px rgba(0, 0, 0, 0.55); }
-  .tablet img { display: block; width: 1374px; border-radius: 24px; }
+    ${parchmentBgCss} color: #123c40; font-family: ${fontStack}; }
+  .frame { position: absolute; inset: 18px; border-radius: 22px; pointer-events: none;
+    border: 1.5px solid rgba(18, 70, 75, 0.28);
+    box-shadow: inset 0 0 0 6px rgba(201, 154, 72, 0.16); }
+  .header { position: absolute; left: 0; right: 0; top: 32px; text-align: center; z-index: 2; }
+  .badge { display: inline-block; padding: 7px 20px; border-radius: 999px; margin-bottom: 10px;
+    background: #12464b; color: #f8edd9; font-family: ${uiSans}; font-size: 20px; font-weight: 700;
+    letter-spacing: 1.8px; }
+  .caption { font-size: ${lang === "en" ? 72 : 58}px; font-weight: 700; line-height: 1.05; color: #123c40; }
+  .line { margin-top: 8px; font-family: ${uiSans}; font-size: 28px; font-weight: 600; color: #9c2b1e; }
+  .tablet { position: absolute; left: 50%; top: 236px; width: 1410px; transform: translateX(-50%);
+    padding: 14px; border-radius: 38px; background: #12464b;
+    border: 2px solid rgba(201, 154, 72, 0.55);
+    box-shadow: 0 28px 60px rgba(18, 59, 63, 0.26); z-index: 2; }
+  .tablet img { display: block; width: 1378px; border-radius: 24px; }
 </style></head><body>
+  <div class="frame"></div>
   <div class="header">
     <div class="badge">${badge}</div>
     <div class="caption">${caption}</div>
@@ -303,39 +238,39 @@ if (tablet) {
   process.exit();
 }
 
-// --- High-contrast Phone Screenshots (1080 × 1920) ---
-// Rich sumi-ink backdrop with crisp ivory headlines + vermilion pill badge so the warm-paper
-// app UI pops cleanly even at tiny Play Store search-result thumbnail sizes.
+// --- Phone Screenshots (1080 × 1920) in Subtle Parchment + Malabar Peacock-Teal ---
 for (const [index, [file, badge, caption, line]] of SHOTS.entries()) {
   const shot = inline(join(shotsDir, file), "image/png");
-  const titleSize = lang === "en" ? 94 : lang === "hi" ? 76 : 64;
-  const subSize = lang === "en" ? 36 : lang === "hi" ? 32 : 28;
+  const titleSize = lang === "en" ? 94 : lang === "hi" ? 76 : 62;
+  const subSize = lang === "en" ? 34 : lang === "hi" ? 30 : 27;
   await render(
     1080,
     1920,
     `<!DOCTYPE html><html><head><meta charset="utf-8"><style>${baseCss}
   body { width: 1080px; height: 1920px; position: relative; overflow: hidden;
-    background: radial-gradient(ellipse at 50% 18%, #322823 0%, #201916 58%, #15100e 100%);
-    color: #fdfaf3; font-family: ${fontStack}; }
-  .glow { position: absolute; left: 50%; top: 960px; width: 920px; height: 920px;
-    transform: translate(-50%, -50%); border-radius: 50%;
-    background: radial-gradient(circle, rgba(163, 60, 46, 0.18) 0%, rgba(163, 60, 46, 0) 70%); }
-  .header { position: absolute; left: 52px; right: 52px; top: 68px; text-align: center; }
-  .badge { display: inline-block; padding: 10px 24px; border-radius: 999px; margin-bottom: 18px;
-    background: #a33c2e; color: #fdfaf3; font-family: ${uiSans}; font-size: 24px; font-weight: 700;
-    letter-spacing: 1.8px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35); }
-  .caption { font-size: ${titleSize}px; font-weight: 700; line-height: 1.06; letter-spacing: -0.5px;
-    color: #fdfaf3; text-shadow: 0 3px 12px rgba(0, 0, 0, 0.4); }
-  .line { margin-top: 14px; font-family: ${uiSans}; font-size: ${subSize}px; font-weight: 500;
-    color: #e4d6c4; line-height: 1.25; }
-  .phone { position: absolute; left: 50%; top: 382px; width: 792px; transform: translateX(-50%);
-    padding: 15px; border-radius: 66px; background: #100c0b;
-    border: 2px solid rgba(253, 250, 243, 0.16);
-    box-shadow: 0 34px 72px rgba(0, 0, 0, 0.65), 0 8px 20px rgba(0, 0, 0, 0.45); }
-  .phone img { display: block; width: 758px; border-radius: 52px; }
+    ${parchmentBgCss} color: #123c40; font-family: ${fontStack}; }
+  .frame { position: absolute; inset: 22px; border-radius: 28px; pointer-events: none;
+    border: 2px solid rgba(18, 70, 75, 0.28);
+    box-shadow: inset 0 0 0 8px rgba(201, 154, 72, 0.17); }
+  .header { position: absolute; left: 56px; right: 56px; top: 54px; text-align: center; z-index: 2;
+    display: flex; flex-direction: column; align-items: center; }
+  .arch-ornament { display: block; margin-bottom: 12px; }
+  .badge { display: inline-block; padding: 10px 26px; border-radius: 999px; margin-bottom: 16px;
+    background: #12464b; color: #f8edd9; font-family: ${uiSans}; font-size: 24px; font-weight: 700;
+    letter-spacing: 2px; box-shadow: 0 6px 16px rgba(18, 59, 63, 0.22); }
+  .caption { font-size: ${titleSize}px; font-weight: 700; line-height: 1.05; letter-spacing: -0.5px;
+    color: #123c40; }
+  .line { margin-top: 12px; font-family: ${uiSans}; font-size: ${subSize}px; font-weight: 600;
+    color: #9c2b1e; line-height: 1.25; }
+  .phone { position: absolute; left: 50%; top: 424px; width: 816px; transform: translateX(-50%);
+    padding: 16px; border-radius: 66px; background: #12464b;
+    border: 2.5px solid rgba(201, 154, 72, 0.55);
+    box-shadow: 0 34px 72px rgba(18, 59, 63, 0.28), 0 8px 20px rgba(34, 22, 12, 0.16); z-index: 2; }
+  .phone img { display: block; width: 779px; border-radius: 52px; }
 </style></head><body>
-  <div class="glow"></div>
+  <div class="frame"></div>
   <div class="header">
+    ${archSvg(620)}
     <div class="badge">${badge}</div>
     <div class="caption">${caption}</div>
     <div class="line">${line}</div>
@@ -347,7 +282,6 @@ for (const [index, [file, badge, caption, line]] of SHOTS.entries()) {
 }
 
 if (lang === "en") {
-  await renderIconVariants();
   await renderFeatureGraphic();
 }
 
