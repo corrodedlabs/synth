@@ -23,7 +23,7 @@
         android:icon="@mipmap/ic_launcher"
         android:enableOnBackInvokedCallback="true"
         android:hardwareAccelerated="true"
-        android:theme="@android:style/Theme.Material.Light.NoActionBar"
+        android:theme="@style/Theme.Synth"
         android:allowBackup="false">
         <meta-data
             android:name="io.sentry.dsn"
@@ -33,6 +33,7 @@
         <meta-data android:name="io.sentry.anr.enable" android:value="true" />
         <activity
             android:name=".GameActivity"
+            android:theme="@style/Theme.Synth.Starting"
             android:exported="true"
             android:launchMode="singleInstance"
             android:screenOrientation="fullSensor"

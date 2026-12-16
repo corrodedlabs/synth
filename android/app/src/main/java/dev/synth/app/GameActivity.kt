@@ -1,18 +1,25 @@
 package dev.synth.app
 
+import android.animation.AnimatorSet
+import android.animation.ObjectAnimator
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
+import android.view.View
 import android.view.ViewGroup
+import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.core.animation.doOnEnd
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -75,6 +82,60 @@ class GameActivity : SDLActivity(), LifecycleOwner, SavedStateRegistryOwner {
     override fun getLibraries(): Array<String> = arrayOf("SDL3", "main")
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val createStartMs = SystemClock.elapsedRealtime()
+        val splashScreen = installSplashScreen()
+        var splashReady = false
+        splashScreen.setKeepOnScreenCondition { !splashReady }
+        splashScreen.setOnExitAnimationListener { provider ->
+            if (controller.reduceMotion) {
+                provider.remove()
+                return@setOnExitAnimationListener
+            }
+            try {
+                val root = provider.view
+                val icon = runCatching { provider.iconView }.getOrNull()
+                root.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+                icon?.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+
+                val smoothEase = PathInterpolator(0.4f, 0f, 0.2f, 1f)
+                val iconLiftPx = -16f * resources.displayMetrics.density
+
+                // Gentle, composed two-stage dissolve:
+                // 1) Mandala icon floats slightly up and fades softly (0..380 ms)
+                // 2) Sunlit parchment & wordmark melt smoothly into the paper table (180..740 ms)
+                val anims = mutableListOf<android.animation.Animator>()
+                if (icon != null) {
+                    anims += ObjectAnimator.ofFloat(icon, View.ALPHA, 1f, 0f).apply {
+                        duration = 380L
+                        interpolator = smoothEase
+                    }
+                    anims += ObjectAnimator.ofFloat(icon, View.TRANSLATION_Y, 0f, iconLiftPx).apply {
+                        duration = 420L
+                        interpolator = smoothEase
+                    }
+                }
+                anims += ObjectAnimator.ofFloat(root, View.ALPHA, 1f, 0f).apply {
+                    startDelay = if (icon != null) 180L else 0L
+                    duration = 560L
+                    interpolator = smoothEase
+                }
+                AnimatorSet().apply {
+                    playTogether(anims)
+                    doOnEnd {
+                        root.setLayerType(View.LAYER_TYPE_NONE, null)
+                        icon?.setLayerType(View.LAYER_TYPE_NONE, null)
+                        provider.remove()
+                    }
+                    start()
+                }
+            } catch (_: Throwable) {
+                provider.remove()
+            }
+        }
+
+        // Lay out edge-to-edge from frame 0 so SDL's fullscreen switch never shifts the splash vertically.
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+
         // Before SDL: a phone that can't run the table must get a screen, not a closed app.
         gpuProblem = TableBridge.gpuProblem()
         savedState.performRestore(savedInstanceState)
@@ -98,6 +159,7 @@ class GameActivity : SDLActivity(), LifecycleOwner, SavedStateRegistryOwner {
                 isAppearanceLightStatusBars = true
                 isAppearanceLightNavigationBars = true
             }
+            window.decorView.post { splashReady = true }
             // Once laid out, so the report has the window's size.
             window.decorView.postDelayed({ diagnostics.send("unsupported", reason = problem) }, 2_000)
             return
@@ -108,6 +170,10 @@ class GameActivity : SDLActivity(), LifecycleOwner, SavedStateRegistryOwner {
             composeView { GameScreens(controller, ::shareInvite) },
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
         )
+        val remainingHoldMs = if (savedInstanceState == null && !controller.reduceMotion) {
+            (850L - (SystemClock.elapsedRealtime() - createStartMs)).coerceAtLeast(0L)
+        } else 0L
+        window.decorView.postDelayed({ splashReady = true }, remainingHoldMs)
 
         if (BuildConfig.DEBUG) intent.getStringExtra("server")?.let(controller::useServer)
         controller.resync()
