@@ -90,6 +90,8 @@ class GameController(context: Context) : SessionCallbacks {
     var standingsLoading by mutableStateOf(false)
         private set
     private var standingsOpen = false
+    private val standingsCache = mutableMapOf<StandingsWindow, StandingsData>()
+    private var prefetchAllPending = false
     // A newer version on the Play Store (AppUpdates), shown on the start screen until updated.
     var updateOffer by mutableStateOf(UpdateOffer.NONE)
     var startUpdate: (() -> Unit)? = null
@@ -183,15 +185,22 @@ class GameController(context: Context) : SessionCallbacks {
     fun useServer(url: String) {
         if (url == serverUrl) return
         session.destroy()
+        standingsCache.clear()
+        prefetchAllPending = false
         serverUrl = url
         session = newSession()
     }
 
-    /** The app came up: back to a running match if there was one. */
+    /** The app came up: back to a running match if there was one, else warm standings quietly. */
     fun start() {
         command("mute ${if (muted) 1 else 0}")
         val match = session.storedActiveMatch()
-        if (match != null && current.phase == GamePhase.IDLE) session.rejoinMatch(match.name, match.email)
+        if (match != null && current.phase == GamePhase.IDLE) {
+            session.rejoinMatch(match.name, match.email)
+        } else if (current.phase == GamePhase.IDLE) {
+            prefetchAllPending = true
+            session.warmStandings(playerName, StandingsWindow.WEEK)
+        }
     }
 
     /** The native table is new (or newly listening): tell it everything. */
@@ -237,6 +246,7 @@ class GameController(context: Context) : SessionCallbacks {
         click()
         store.playerName = clean
         savedPlayerName = clean
+        standingsCache.clear()
         if (refreshStandings) {
             showStandings(clean, standingsWindow)
         } else {
@@ -288,8 +298,14 @@ class GameController(context: Context) : SessionCallbacks {
         click()
         standingsOpen = true
         standingsWindow = window
-        standingsLoading = true
         syncSavedName(name)
+        val cached = standingsCache[window]
+        if (cached != null) {
+            standings = cached
+            standingsLoading = false
+        } else {
+            standingsLoading = true
+        }
         session.showStandings(name, window)
     }
     fun closeStandings() {
@@ -298,7 +314,7 @@ class GameController(context: Context) : SessionCallbacks {
         standings = null
         standingsLoading = false
         standingsWindow = StandingsWindow.WEEK
-        session.goHome()
+        // Keep the warmed socket and standingsCache alive so reopening Standings or starting a match is instant.
     }
     fun addBot(seat: Int? = null) { click(); session.addBot(seat) }
     fun startGame() { click(); session.startGame() }
@@ -382,10 +398,17 @@ class GameController(context: Context) : SessionCallbacks {
     override fun seatAbandoned(name: String) { abandonedName = name }
     override fun seatResolved() { abandonedName = null }
     override fun standings(data: StandingsData) {
+        standingsCache[data.window] = data
+        if (prefetchAllPending && data.window == StandingsWindow.WEEK) {
+            prefetchAllPending = false
+            // Warm All Time over the same already-open socket so tab switching is instant too.
+            session.requestStandings(StandingsWindow.ALL)
+        }
         if (!standingsOpen) return
-        standings = data
-        standingsWindow = data.window
-        standingsLoading = false
+        if (data.window == standingsWindow) {
+            standings = data
+            standingsLoading = false
+        }
     }
     override fun leaderboard(rows: List<LeaderboardRow>) {
         standings = StandingsData(
@@ -528,6 +551,7 @@ class GameController(context: Context) : SessionCallbacks {
                 command("trick ${winner ?: -1}")
             }
             is GameAction.HandResult -> {
+                standingsCache.clear()
                 onHandFinished?.invoke()
                 handResult = action
                 command(if (action.made == (action.bidder % 2 == 0)) "sound win" else "sound lose")
@@ -540,6 +564,7 @@ class GameController(context: Context) : SessionCallbacks {
                 arrangement = null
             }
             is GameAction.MatchOver -> {
+                standingsCache.clear()
                 matchHands = action.hands
                 val won = action.winner == MatchSide.US
                 command(if (won) "sound fanfare_win" else "sound fanfare_lose")

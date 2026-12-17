@@ -135,6 +135,7 @@ fun GameScreens(controller: GameController, shareInvite: (String) -> Unit) {
         }
     }
     var fetchingStandings by remember { mutableStateOf(false) }
+    var showingHelp by rememberSaveable { mutableStateOf(false) }
     val phase = controller.uiModel.phase
     val standings = controller.standings
 
@@ -172,15 +173,19 @@ fun GameScreens(controller: GameController, shareInvite: (String) -> Unit) {
                     fetchingStandings = true
                     controller.showStandings(name, StandingsWindow.WEEK)
                 },
+                onHelp = { showingHelp = true },
             )
             phase == GamePhase.CONNECTING -> ConnectingScreen(controller)
             // Play online seated us: no lobby, the deal is on its way.
             // The dealer's shuffle before the first deal shows on the table itself.
-            phase == GamePhase.LOBBY && controller.shuffling -> PlayOverlay(controller)
+            phase == GamePhase.LOBBY && controller.shuffling -> PlayOverlay(controller, onHelp = { showingHelp = true })
             phase == GamePhase.SEARCHING || (phase == GamePhase.LOBBY && controller.uiModel.online) ->
                 SearchScreen(controller, name, found = phase == GamePhase.LOBBY)
             phase == GamePhase.LOBBY -> LobbyScreen(controller, shareInvite)
-            else -> PlayOverlay(controller)
+            else -> PlayOverlay(controller, onHelp = { showingHelp = true })
+        }
+        if (showingHelp && controller.updateRequiredVersion == null && !controller.isReconnecting) {
+            HowToPlayOverlay(onClose = { showingHelp = false })
         }
     }
     }
@@ -221,7 +226,13 @@ private fun StatusNote(text: String, modifier: Modifier = Modifier) {
 private fun isValidPlayerName(name: String): Boolean = name.trim().isNotEmpty()
 
 @Composable
-private fun StartScreen(controller: GameController, name: String, onName: (String) -> Unit, onStandings: () -> Unit) {
+private fun StartScreen(
+    controller: GameController,
+    name: String,
+    onName: (String) -> Unit,
+    onStandings: () -> Unit,
+    onHelp: () -> Unit,
+) {
     var target by rememberSaveable { mutableStateOf(2) }
     // The Play with friends step, where the match length is picked.
     var friends by rememberSaveable { mutableStateOf(false) }
@@ -334,7 +345,14 @@ private fun StartScreen(controller: GameController, name: String, onName: (Strin
                 }
             }
             Spacer(Modifier.size(if (compact) 4.dp else 12.dp))
-            LinkButton("Standings", { focus.clearFocus(); onStandings() }, Modifier.testTag("standings-button"), size = 18)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                LinkButton("Standings", { focus.clearFocus(); onStandings() }, Modifier.testTag("standings-button"), size = 18)
+                Txt("·", size = 16, opacity = 0.4f)
+                LinkButton("How to play", { focus.clearFocus(); onHelp() }, Modifier.testTag("help-button"), size = 18)
+            }
         }
         Spacer(Modifier.size(if (compact) 2.dp else 6.dp))
         // goHome leaves the last status behind: an abandoned connection attempt says nothing true here.
