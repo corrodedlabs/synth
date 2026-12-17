@@ -1,11 +1,6 @@
 package dev.synth.app.ui
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -14,6 +9,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,11 +32,15 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -48,6 +48,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -64,6 +65,59 @@ private fun windowProgress(t: Float, start: Float, end: Float): Float {
     val raw = ((t - start) / (end - start)).coerceIn(0f, 1f)
     val inv = 1f - raw
     return 1f - inv * inv * inv
+}
+
+/**
+ * Looping 0..1 progress driven by frame ticks that freezes cleanly in place while [paused] is true,
+ * resuming from the exact same frame when released.
+ */
+@Composable
+private fun rememberPausableLoop(durationMs: Int, paused: Boolean, staticValue: Float): Float {
+    val reduce = LocalReduceMotion.current
+    if (reduce) return staticValue
+    val isPaused by rememberUpdatedState(paused)
+    var progress by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(durationMs) {
+        var lastNs = 0L
+        val durationNs = durationMs * 1_000_000.0
+        while (true) {
+            withFrameNanos { frameNs ->
+                if (lastNs != 0L && !isPaused) {
+                    val delta = (frameNs - lastNs).coerceIn(0L, 100_000_000L)
+                    progress = ((progress + delta / durationNs) % 1.0).toFloat()
+                }
+                lastNs = frameNs
+            }
+        }
+    }
+    return progress
+}
+
+private fun Modifier.holdToPause(onPausedChange: (Boolean) -> Unit): Modifier =
+    pointerInput(Unit) {
+        detectTapGestures(
+            onPress = {
+                onPausedChange(true)
+                try {
+                    tryAwaitRelease()
+                } finally {
+                    onPausedChange(false)
+                }
+            },
+        )
+    }
+
+@Composable
+private fun PauseHint(paused: Boolean) {
+    if (LocalReduceMotion.current) return
+    Txt(
+        if (paused) "Paused" else "Hold to pause",
+        size = 12,
+        weight = if (paused) FontWeight.W600 else FontWeight.W400,
+        color = if (paused) Red else Ink,
+        opacity = if (paused) 0.9f else 0.45f,
+        italic = !paused,
+    )
 }
 
 /**
@@ -207,19 +261,8 @@ internal fun HowToPlayOverlay(onClose: () -> Unit) {
 @Composable
 private fun HelpCardsStep() {
     val atlas = rememberCardAtlas()
-    val reduce = LocalReduceMotion.current
-    val phase = if (reduce) {
-        0.1f
-    } else {
-        val transition = rememberInfiniteTransition(label = "cards-wave")
-        val value by transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 4f,
-            animationSpec = infiniteRepeatable(tween(5200, easing = LinearEasing), RepeatMode.Restart),
-            label = "wave",
-        )
-        value
-    }
+    var paused by remember { mutableStateOf(false) }
+    val phase = rememberPausableLoop(durationMs = 5200, paused = paused, staticValue = 0.025f) * 4f
     val pointCards = listOf(
         Triple(3, 0, "3 pts"),
         Triple(1, 1, "2 pts"),
@@ -228,9 +271,9 @@ private fun HelpCardsStep() {
     )
 
     Column(
-        Modifier.fillMaxWidth(),
+        Modifier.fillMaxWidth().holdToPause { paused = it },
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(
             Modifier.fillMaxWidth().padding(top = 6.dp),
@@ -309,6 +352,7 @@ private fun HelpCardsStep() {
             SeatChip("Them", Ink, Modifier.align(Alignment.CenterEnd).padding(end = 18.dp))
         }
         Txt("28 points in the deck · K, Q, 8, 7 = 0", size = 15, opacity = 0.72f)
+        PauseHint(paused)
     }
 }
 
@@ -328,19 +372,8 @@ private fun SeatChip(label: String, color: Color, modifier: Modifier = Modifier)
 @Composable
 private fun HelpBidStep() {
     val atlas = rememberCardAtlas()
-    val reduce = LocalReduceMotion.current
-    val t = if (reduce) {
-        0.82f
-    } else {
-        val transition = rememberInfiniteTransition(label = "bid-demo")
-        val value by transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(8400, easing = LinearEasing), RepeatMode.Restart),
-            label = "t",
-        )
-        value
-    }
+    var paused by remember { mutableStateOf(false) }
+    val t = rememberPausableLoop(durationMs = 8400, paused = paused, staticValue = 0.85f)
 
     val dealP = windowProgress(t, 0.03f, 0.22f)
     val bidVisible = t >= 0.26f
@@ -373,6 +406,7 @@ private fun HelpBidStep() {
                 .height(212.dp)
                 .background(PaperDark.copy(alpha = 0.50f), RoundedCornerShape(10.dp))
                 .border(1.dp, Ink.copy(alpha = 0.13f), RoundedCornerShape(10.dp))
+                .holdToPause { paused = it }
                 .padding(horizontal = 10.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween,
@@ -476,6 +510,7 @@ private fun HelpBidStep() {
             size = 15,
             opacity = 0.72f,
         )
+        PauseHint(paused)
     }
 }
 
@@ -483,19 +518,8 @@ private fun HelpBidStep() {
 @Composable
 private fun HelpPlayStep(onFullRules: () -> Unit) {
     val atlas = rememberCardAtlas()
-    val reduce = LocalReduceMotion.current
-    val t = if (reduce) {
-        0.86f
-    } else {
-        val transition = rememberInfiniteTransition(label = "play-demo")
-        val value by transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(9500, easing = LinearEasing), RepeatMode.Restart),
-            label = "t",
-        )
-        value
-    }
+    var paused by remember { mutableStateOf(false) }
+    val t = rememberPausableLoop(durationMs = 9500, paused = paused, staticValue = 0.86f)
 
     val oppPlay = windowProgress(t, 0.04f, 0.18f)
     val askPulse = t in 0.24f..0.44f
@@ -522,6 +546,7 @@ private fun HelpPlayStep(onFullRules: () -> Unit) {
                 .height(196.dp)
                 .background(PaperDark.copy(alpha = 0.50f), RoundedCornerShape(10.dp))
                 .border(1.dp, Ink.copy(alpha = 0.13f), RoundedCornerShape(10.dp))
+                .holdToPause { paused = it }
                 .padding(horizontal = 10.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween,
@@ -631,6 +656,7 @@ private fun HelpPlayStep(onFullRules: () -> Unit) {
                 }
             }
         }
+        PauseHint(paused)
         Txt(
             "Hit your bid: +1 (+2 on 20+) · Quick to 2, Classic to 6",
             size = 14,
