@@ -72,6 +72,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.focus.FocusRequester
@@ -84,11 +85,15 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -96,6 +101,7 @@ import androidx.compose.ui.unit.sp
 import dev.synth.app.BuildConfig
 import dev.synth.app.GameController
 import dev.synth.app.UpdateOffer
+import dev.synth.app.openFullRules
 import dev.synth.core.GamePhase
 import dev.synth.core.PlayerProfile
 import dev.synth.core.StandingsData
@@ -135,6 +141,7 @@ fun GameScreens(controller: GameController, shareInvite: (String) -> Unit) {
         }
     }
     var fetchingStandings by remember { mutableStateOf(false) }
+    var showingHelp by rememberSaveable { mutableStateOf(false) }
     val phase = controller.uiModel.phase
     val standings = controller.standings
 
@@ -172,15 +179,19 @@ fun GameScreens(controller: GameController, shareInvite: (String) -> Unit) {
                     fetchingStandings = true
                     controller.showStandings(name, StandingsWindow.WEEK)
                 },
+                onHelp = { showingHelp = true },
             )
             phase == GamePhase.CONNECTING -> ConnectingScreen(controller)
             // Play online seated us: no lobby, the deal is on its way.
             // The dealer's shuffle before the first deal shows on the table itself.
-            phase == GamePhase.LOBBY && controller.shuffling -> PlayOverlay(controller)
+            phase == GamePhase.LOBBY && controller.shuffling -> PlayOverlay(controller, onHelp = { showingHelp = true })
             phase == GamePhase.SEARCHING || (phase == GamePhase.LOBBY && controller.uiModel.online) ->
                 SearchScreen(controller, name, found = phase == GamePhase.LOBBY)
             phase == GamePhase.LOBBY -> LobbyScreen(controller, shareInvite)
-            else -> PlayOverlay(controller)
+            else -> PlayOverlay(controller, onHelp = { showingHelp = true })
+        }
+        if (showingHelp && controller.updateRequiredVersion == null && !controller.isReconnecting) {
+            HowToPlayOverlay(onClose = { showingHelp = false })
         }
     }
     }
@@ -221,7 +232,13 @@ private fun StatusNote(text: String, modifier: Modifier = Modifier) {
 private fun isValidPlayerName(name: String): Boolean = name.trim().isNotEmpty()
 
 @Composable
-private fun StartScreen(controller: GameController, name: String, onName: (String) -> Unit, onStandings: () -> Unit) {
+private fun StartScreen(
+    controller: GameController,
+    name: String,
+    onName: (String) -> Unit,
+    onStandings: () -> Unit,
+    onHelp: () -> Unit,
+) {
     var target by rememberSaveable { mutableStateOf(2) }
     // The Play with friends step, where the match length is picked.
     var friends by rememberSaveable { mutableStateOf(false) }
@@ -334,7 +351,14 @@ private fun StartScreen(controller: GameController, name: String, onName: (Strin
                 }
             }
             Spacer(Modifier.size(if (compact) 4.dp else 12.dp))
-            LinkButton("Standings", { focus.clearFocus(); onStandings() }, Modifier.testTag("standings-button"), size = 18)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                LinkButton("Standings", { focus.clearFocus(); onStandings() }, Modifier.testTag("standings-button"), size = 18)
+                Txt("·", size = 16, opacity = 0.4f)
+                LinkButton("How to play", { focus.clearFocus(); onHelp() }, Modifier.testTag("help-button"), size = 18)
+            }
         }
         Spacer(Modifier.size(if (compact) 2.dp else 6.dp))
         // goHome leaves the last status behind: an abandoned connection attempt says nothing true here.
@@ -1078,6 +1102,189 @@ private fun formatStandingsMeta(played: Int, won: Int, handsWon: Int): String {
 @Composable
 private fun Hairline() {
     Box(Modifier.fillMaxWidth().size(width = 0.dp, height = 1.dp).background(Ink.copy(alpha = 0.12f)))
+}
+
+// --- how to play ---
+
+/** Quick rules summary matching the web's #help-panel, with a link to the full illustrated rules page. */
+@Composable
+private fun HowToPlayOverlay(onClose: () -> Unit) {
+    val context = LocalContext.current
+    val dismissSource = remember { MutableInteractionSource() }
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        // Scrim sits as a sibling behind the panel so taps or drags inside the panel never dismiss it.
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Ink.copy(alpha = 0.34f))
+                .clickable(dismissSource, indication = null, onClick = onClose),
+        )
+        Box(
+            Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(MenuInsets)
+                .padding(vertical = 16.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Panel(
+                Modifier
+                    .fillMaxWidth(0.92f)
+                    .widthIn(max = 460.dp)
+                    .heightIn(max = 680.dp)
+                    .testTag("help-panel"),
+                fill = PaperLight,
+                padding = 18.dp,
+                entering = true,
+            ) {
+                Txt("How to play", size = 25, weight = FontWeight.W500)
+                Txt("Twenty-Eight · 28", size = 14, italic = true, opacity = 0.62f)
+                Spacer(Modifier.size(10.dp))
+                CardPointsStrip()
+                Spacer(Modifier.size(10.dp))
+                val scroll = rememberScrollState()
+                Box(Modifier.weight(1f, fill = false).fillMaxWidth()) {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(scroll)
+                            .padding(bottom = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        RuleBullet(
+                            "Teams",
+                            "32 cards, four players — you and the player opposite are partners.",
+                        )
+                        RuleBullet(
+                            "Auction",
+                            "Everyone gets 4 cards, then bids 16–28 on how many points their team promises to win.",
+                        )
+                        RuleBullet(
+                            "Secret trump",
+                            "The highest bidder picks the trump suit secretly, then the last 4 cards are dealt.",
+                            italicWord = "secretly",
+                        )
+                        RuleBullet(
+                            "Following suit",
+                            "Follow the led suit if you can. If you can’t, play any card — or tap Reveal trump to start trumping.",
+                            boldWord = "Reveal trump",
+                        )
+                        RuleBullet(
+                            "Winning tricks",
+                            "Highest card of the led suit wins (J · 9 · A · 10 · K · Q · 8 · 7). Once revealed, trumps beat everything.",
+                        )
+                        RuleBullet(
+                            "Scoring",
+                            "Make at least your bid to win the hand — fall short and you’re set. Bids under 20 score +1 (−1 if set); 20 and up score +2 (−2).",
+                            italicWord = "set",
+                        )
+                        RuleBullet(
+                            "Match",
+                            "Quick plays to +2, Classic to +6. The deal passes around the table after every hand.",
+                        )
+                    }
+                    if (scroll.canScrollForward) {
+                        Box(
+                            Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .height(22.dp)
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(PaperLight.copy(alpha = 0f), PaperLight),
+                                    ),
+                                ),
+                        )
+                    }
+                }
+                Spacer(Modifier.size(6.dp))
+                Hairline()
+                Spacer(Modifier.size(2.dp))
+                LinkButton(
+                    "Full rules, with examples",
+                    { openFullRules(context) },
+                    Modifier.testTag("help-full-rules"),
+                    size = 17,
+                )
+                Spacer(Modifier.size(2.dp))
+                PaperButton("Close", onClose, Modifier.testTag("help-close"))
+            }
+        }
+    }
+}
+
+@Composable
+private fun CardPointsStrip() {
+    val shape = RoundedCornerShape(6.dp)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(PaperDark.copy(alpha = 0.55f), shape)
+            .border(1.dp, Ink.copy(alpha = 0.14f), shape)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        val pointsLine = buildAnnotatedString {
+            val entries = listOf("J" to "3", "9" to "2", "A" to "1", "10" to "1")
+            entries.forEachIndexed { idx, (rank, pts) ->
+                if (idx > 0) {
+                    withStyle(SpanStyle(color = Ink.copy(alpha = 0.35f))) { append("   ·   ") }
+                }
+                withStyle(SpanStyle(fontWeight = FontWeight.W600, color = Ink)) { append(rank) }
+                append(" ")
+                withStyle(SpanStyle(fontWeight = FontWeight.W600, color = Red)) { append(pts) }
+            }
+        }
+        BasicText(
+            text = pointsLine,
+            style = serif(size = 19, spacing = 0.3f, align = TextAlign.Center),
+        )
+        Txt("K, Q, 8, 7 = 0  ·  28 points in all", size = 14, opacity = 0.65f)
+    }
+}
+
+@Composable
+private fun RuleBullet(
+    heading: String,
+    body: String,
+    boldWord: String? = null,
+    italicWord: String? = null,
+) {
+    val text = buildAnnotatedString {
+        withStyle(SpanStyle(fontWeight = FontWeight.W600, color = Ink)) {
+            append(heading)
+            append(": ")
+        }
+        val highlight = boldWord ?: italicWord
+        val start = if (highlight != null) body.indexOf(highlight) else -1
+        if (highlight != null && start >= 0) {
+            append(body.substring(0, start))
+            withStyle(
+                SpanStyle(
+                    fontWeight = if (boldWord != null) FontWeight.W600 else FontWeight.W400,
+                    fontStyle = if (italicWord != null) FontStyle.Italic else FontStyle.Normal,
+                    color = if (boldWord != null) Red else Ink,
+                ),
+            ) {
+                append(highlight)
+            }
+            append(body.substring(start + highlight.length))
+        } else {
+            append(body)
+        }
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Txt("•", size = 16, color = Red, weight = FontWeight.W600, align = TextAlign.Start)
+        BasicText(
+            text = text,
+            modifier = Modifier.weight(1f),
+            style = serif(size = 16, spacing = 0.2f, align = TextAlign.Start).copy(lineHeight = 21.sp),
+        )
+    }
 }
 
 // --- connecting ---

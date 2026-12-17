@@ -160,7 +160,7 @@ private enum class Popover { NONE, MENU, SORT, EMOTE }
  * are layout only, and each real control or panel takes its own.
  */
 @Composable
-internal fun PlayOverlay(controller: GameController) {
+internal fun PlayOverlay(controller: GameController, onHelp: () -> Unit = {}) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val width = maxWidth
         val height = maxHeight
@@ -309,7 +309,7 @@ internal fun PlayOverlay(controller: GameController) {
                 val belowTop = Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 58.dp)
                 val aboveBottom = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 66.dp)
                 when (popover) {
-                    Popover.MENU -> MenuPanel(controller, belowTop)
+                    Popover.MENU -> MenuPanel(controller, belowTop, onHelp = { close(); onHelp() })
                     Popover.SORT -> Popped(aboveBottom.align(Alignment.BottomStart)) { ArrangeTiles(controller, close) }
                     Popover.EMOTE -> Popped(aboveBottom.align(Alignment.BottomEnd)) { EmoteStrip(controller, close) }
                     Popover.NONE -> Unit
@@ -595,7 +595,7 @@ private fun Popped(modifier: Modifier, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun MenuPanel(controller: GameController, modifier: Modifier) {
+private fun MenuPanel(controller: GameController, modifier: Modifier, onHelp: () -> Unit) {
     val model = controller.uiModel
     Panel(modifier.width(210.dp), fill = PaperLight, padding = 10.dp, entering = true) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -628,6 +628,14 @@ private fun MenuPanel(controller: GameController, modifier: Modifier) {
             border = Ink.copy(alpha = 0.3f),
         ) {
             Txt(if (controller.diagnostics) "Diagnostics: on" else "Diagnostics: off", size = 16, maxLines = 1)
+        }
+        Spacer(Modifier.size(6.dp))
+        Pressable(
+            onHelp,
+            Modifier.fillMaxWidth().heightIn(min = 44.dp).testTag("menu-help"),
+            border = Ink.copy(alpha = 0.3f),
+        ) {
+            Txt("How to play", size = 16, maxLines = 1)
         }
         if (model.phase != GamePhase.FINISHED) {
             Spacer(Modifier.size(6.dp))

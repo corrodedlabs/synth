@@ -10,6 +10,7 @@ import androidx.browser.customtabs.CustomTabsIntent
 
 /** The web game: the same tables, for phones and browsers the app can't serve. */
 const val WEB_URL = "https://28.corrodedlabs.com"
+const val RULES_URL = "$WEB_URL/rules/"
 
 /** The web game's link to a table, as invites share it. */
 fun webGameLink(room: String): String = "$WEB_URL/?join=" + Uri.encode(room)
@@ -20,7 +21,17 @@ fun webGameLink(room: String): String = "$WEB_URL/?join=" + Uri.encode(room)
  * back here.
  */
 fun openWebGame(context: Context, room: String?) {
-    val url = Uri.parse(if (room != null) webGameLink(room) else WEB_URL)
+    openWebUrl(context, if (room != null) webGameLink(room) else WEB_URL)
+}
+
+/** Opens the full illustrated rules page in a Custom Tab. */
+fun openFullRules(context: Context) {
+    openWebUrl(context, RULES_URL)
+}
+
+/** Opens a 28.corrodedlabs.com page in a browser Custom Tab, bypassing this app's App Links handler. */
+private fun openWebUrl(context: Context, rawUrl: String) {
+    val url = Uri.parse(rawUrl)
     val browser = browserPackage(context)
     if (browser == null) {
         Log.w("synth", "no browser to open $url")
