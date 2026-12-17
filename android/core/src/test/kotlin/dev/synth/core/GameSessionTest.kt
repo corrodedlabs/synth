@@ -1,5 +1,6 @@
 package dev.synth.core
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
@@ -56,6 +57,7 @@ private class Harness(scope: CoroutineScope) : SessionCallbacks {
     val sockets = mutableListOf<FakeSocket>()
     val connectUrls = mutableListOf<String>()
     var failConnects = 0
+    var connectGate: CompletableDeferred<Unit>? = null
     val store = FakeStore()
 
     var state = initialGameModel
@@ -76,6 +78,7 @@ private class Harness(scope: CoroutineScope) : SessionCallbacks {
         callbacks = this,
         socketFactory = { url ->
             connectUrls.add(url)
+            connectGate?.await()
             if (failConnects > 0) {
                 failConnects--
                 throw SocketError("could not connect to $url")
@@ -464,6 +467,36 @@ class GameSessionTest {
         h.session.claimName("Meera")
         assertEquals("Meera", h.store.playerName)
         assertEquals("(get-standings \"meera-abc123@game.local\" week)", h.socket.sent.last())
+    }
+
+    @Test
+    fun `warm standings stays idle and skips the connect beat`() = runTest {
+        val h = harness()
+        h.session.warmStandings("Asha")
+        runCurrent()
+        assertEquals(GamePhase.IDLE, h.state.phase)
+        assertEquals("(get-standings \"$ME\" week)", h.socket.sent.last())
+    }
+
+    @Test
+    fun `standings tap does not lose a play-online tap while connecting`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val h = harness()
+        h.connectGate = gate
+        h.session.warmStandings("Asha")
+        runCurrent()
+        assertEquals(GamePhase.IDLE, h.state.phase)
+
+        // Player taps Play online while the warm-up handshake is still in flight
+        h.session.findMatch("Asha")
+        runCurrent()
+        assertEquals(GamePhase.CONNECTING, h.state.phase)
+
+        gate.complete(Unit)
+        settle(CONNECT_BEAT_MS)
+        assertEquals(1, h.sockets.size)
+        assertEquals(GamePhase.SEARCHING, h.state.phase)
+        assertEquals("(find-match \"$ME\")", h.socket.sent.last())
     }
 
     // --- emotes ---

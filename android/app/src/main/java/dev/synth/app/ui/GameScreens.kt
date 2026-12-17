@@ -6,6 +6,10 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.SystemClock
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -72,7 +76,6 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.focus.FocusRequester
@@ -1106,13 +1109,18 @@ private fun Hairline() {
 
 // --- how to play ---
 
-/** Quick rules summary matching the web's #help-panel, with a link to the full illustrated rules page. */
+/**
+ * Compact 3-card visual quick guide (Cards → Bid → Play) — designed to scan in 5 seconds with no scrolling.
+ */
 @Composable
 private fun HowToPlayOverlay(onClose: () -> Unit) {
     val context = LocalContext.current
     val dismissSource = remember { MutableInteractionSource() }
+    var step by rememberSaveable { mutableStateOf(0) }
+    val stepTitles = listOf("Cards", "Bid", "Play")
+
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        // Scrim sits as a sibling behind the panel so taps or drags inside the panel never dismiss it.
+        // Scrim sits as a sibling behind the panel so taps inside the panel never dismiss it.
         Box(
             Modifier
                 .fillMaxSize()
@@ -1128,161 +1136,272 @@ private fun HowToPlayOverlay(onClose: () -> Unit) {
         ) {
             Panel(
                 Modifier
-                    .fillMaxWidth(0.92f)
-                    .widthIn(max = 460.dp)
-                    .heightIn(max = 680.dp)
+                    .fillMaxWidth(0.90f)
+                    .widthIn(max = 390.dp)
                     .testTag("help-panel"),
                 fill = PaperLight,
                 padding = 18.dp,
                 entering = true,
             ) {
-                Txt("How to play", size = 25, weight = FontWeight.W500)
-                Txt("Twenty-Eight · 28", size = 14, italic = true, opacity = 0.62f)
+                Txt("How to play", size = 24, weight = FontWeight.W500)
                 Spacer(Modifier.size(10.dp))
-                CardPointsStrip()
-                Spacer(Modifier.size(10.dp))
-                val scroll = rememberScrollState()
-                Box(Modifier.weight(1f, fill = false).fillMaxWidth()) {
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .verticalScroll(scroll)
-                            .padding(bottom = 6.dp),
-                        verticalArrangement = Arrangement.spacedBy(7.dp),
-                    ) {
-                        RuleBullet(
-                            "Teams",
-                            "32 cards, four players — you and the player opposite are partners.",
-                        )
-                        RuleBullet(
-                            "Auction",
-                            "Everyone gets 4 cards, then bids 16–28 on how many points their team promises to win.",
-                        )
-                        RuleBullet(
-                            "Secret trump",
-                            "The highest bidder picks the trump suit secretly, then the last 4 cards are dealt.",
-                            italicWord = "secretly",
-                        )
-                        RuleBullet(
-                            "Following suit",
-                            "Follow the led suit if you can. If you can’t, play any card — or tap Reveal trump to start trumping.",
-                            boldWord = "Reveal trump",
-                        )
-                        RuleBullet(
-                            "Winning tricks",
-                            "Highest card of the led suit wins (J · 9 · A · 10 · K · Q · 8 · 7). Once revealed, trumps beat everything.",
-                        )
-                        RuleBullet(
-                            "Scoring",
-                            "Make at least your bid to win the hand — fall short and you’re set. Bids under 20 score +1 (−1 if set); 20 and up score +2 (−2).",
-                            italicWord = "set",
-                        )
-                        RuleBullet(
-                            "Match",
-                            "Quick plays to +2, Classic to +6. The deal passes around the table after every hand.",
-                        )
-                    }
-                    if (scroll.canScrollForward) {
+                // Tappable 3-step switcher pill
+                Row(
+                    Modifier
+                        .background(Ink.copy(alpha = 0.07f), RoundedCornerShape(999.dp))
+                        .border(1.dp, Ink.copy(alpha = 0.13f), RoundedCornerShape(999.dp))
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    stepTitles.forEachIndexed { idx, label ->
+                        val active = step == idx
                         Box(
                             Modifier
-                                .align(Alignment.BottomCenter)
-                                .fillMaxWidth()
-                                .height(22.dp)
-                                .background(
-                                    Brush.verticalGradient(
-                                        listOf(PaperLight.copy(alpha = 0f), PaperLight),
-                                    ),
-                                ),
+                                .testTag("help-step-$idx")
+                                .background(if (active) PaperLight else Color.Transparent, RoundedCornerShape(999.dp))
+                                .then(
+                                    if (active) Modifier.border(1.dp, Ink.copy(alpha = 0.16f), RoundedCornerShape(999.dp))
+                                    else Modifier
+                                )
+                                .clickable(role = Role.Tab) { step = idx }
+                                .padding(horizontal = 14.dp, vertical = 5.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Txt(
+                                "${idx + 1}. $label",
+                                size = 14,
+                                weight = if (active) FontWeight.W600 else FontWeight.W500,
+                                color = if (active) Red else Ink,
+                                opacity = if (active) 1f else 0.65f,
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.size(16.dp))
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 218.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AnimatedContent(
+                        targetState = step,
+                        transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
+                        label = "help-step",
+                    ) { current ->
+                        when (current) {
+                            0 -> HelpCardsStep()
+                            1 -> HelpBidStep()
+                            else -> HelpPlayStep(onFullRules = { openFullRules(context) })
+                        }
+                    }
+                }
+                Spacer(Modifier.size(14.dp))
+                Hairline()
+                Spacer(Modifier.size(12.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (step > 0) {
+                        LinkButton("Back", { step-- }, Modifier.testTag("help-back"), size = 16)
+                    } else {
+                        LinkButton("Close", onClose, Modifier.testTag("help-close"), size = 16)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        repeat(3) { idx ->
+                            Box(
+                                Modifier
+                                    .size(if (step == idx) 8.dp else 6.dp)
+                                    .background(if (step == idx) Red else Ink.copy(alpha = 0.22f), CircleShape)
+                                    .clickable { step = idx },
+                            )
+                        }
+                    }
+                    if (step < 2) {
+                        PaperButton(
+                            "Next",
+                            { step++ },
+                            Modifier.testTag("help-next"),
+                            size = 16,
+                            color = Red,
+                            fill = Red.copy(alpha = 0.06f),
+                            horizontal = 18.dp,
+                        )
+                    } else {
+                        PaperButton(
+                            "Got it",
+                            onClose,
+                            Modifier.testTag("help-close"),
+                            size = 16,
+                            color = Red,
+                            fill = Red.copy(alpha = 0.08f),
+                            horizontal = 18.dp,
                         )
                     }
                 }
-                Spacer(Modifier.size(6.dp))
-                Hairline()
-                Spacer(Modifier.size(2.dp))
-                LinkButton(
-                    "Full rules, with examples",
-                    { openFullRules(context) },
-                    Modifier.testTag("help-full-rules"),
-                    size = 17,
-                )
-                Spacer(Modifier.size(2.dp))
-                PaperButton("Close", onClose, Modifier.testTag("help-close"))
             }
         }
     }
 }
 
 @Composable
-private fun CardPointsStrip() {
-    val shape = RoundedCornerShape(6.dp)
+private fun HelpCardsStep() {
+    val atlas = rememberCardAtlas()
+    // J♠ (3), 9♦ (2), A♥ (1), 10♣ (1)
+    val pointCards = listOf(
+        Triple(3, 0, "3 pts"),
+        Triple(1, 1, "2 pts"),
+        Triple(0, 2, "1 pt"),
+        Triple(2, 3, "1 pt"),
+    )
     Column(
-        Modifier
-            .fillMaxWidth()
-            .background(PaperDark.copy(alpha = 0.55f), shape)
-            .border(1.dp, Ink.copy(alpha = 0.14f), shape)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        val pointsLine = buildAnnotatedString {
-            val entries = listOf("J" to "3", "9" to "2", "A" to "1", "10" to "1")
-            entries.forEachIndexed { idx, (rank, pts) ->
-                if (idx > 0) {
-                    withStyle(SpanStyle(color = Ink.copy(alpha = 0.35f))) { append("   ·   ") }
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            pointCards.forEach { (suit, rank, pts) ->
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (atlas != null) {
+                        AtlasCard(atlas, suit, rank, Modifier.size(width = 58.dp, height = 84.dp))
+                    } else {
+                        Box(
+                            Modifier
+                                .size(width = 58.dp, height = 84.dp)
+                                .background(PaperDark, RoundedCornerShape(5.dp))
+                                .border(1.dp, Ink.copy(alpha = 0.2f), RoundedCornerShape(5.dp)),
+                        )
+                    }
+                    Box(
+                        Modifier
+                            .background(Red.copy(alpha = 0.10f), RoundedCornerShape(999.dp))
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                    ) {
+                        Txt(pts, size = 13, weight = FontWeight.W600, color = Red)
+                    }
                 }
-                withStyle(SpanStyle(fontWeight = FontWeight.W600, color = Ink)) { append(rank) }
-                append(" ")
-                withStyle(SpanStyle(fontWeight = FontWeight.W600, color = Red)) { append(pts) }
             }
         }
-        BasicText(
-            text = pointsLine,
-            style = serif(size = 19, spacing = 0.3f, align = TextAlign.Center),
+        Txt(
+            "28 points in the deck — K, Q, 8, 7 are worth 0.",
+            size = 16,
+            weight = FontWeight.W500,
         )
-        Txt("K, Q, 8, 7 = 0  ·  28 points in all", size = 14, opacity = 0.65f)
+        Txt(
+            "4 players, 2 teams. Your partner sits opposite you.",
+            size = 15,
+            opacity = 0.7f,
+        )
     }
 }
 
 @Composable
-private fun RuleBullet(
-    heading: String,
-    body: String,
-    boldWord: String? = null,
-    italicWord: String? = null,
-) {
-    val text = buildAnnotatedString {
-        withStyle(SpanStyle(fontWeight = FontWeight.W600, color = Ink)) {
-            append(heading)
-            append(": ")
+private fun HelpBidStep() {
+    Column(
+        Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            HelpMiniTile("4", "cards dealt", Modifier.weight(1f))
+            Txt("→", size = 16, opacity = 0.4f)
+            HelpMiniTile("16–28", "bid points", Modifier.weight(1f), accent = Red)
+            Txt("→", size = 16, opacity = 0.4f)
+            HelpMiniTile("? ♥\uFE0E", "secret trump", Modifier.weight(1f), accent = Red)
         }
-        val highlight = boldWord ?: italicWord
-        val start = if (highlight != null) body.indexOf(highlight) else -1
-        if (highlight != null && start >= 0) {
-            append(body.substring(0, start))
-            withStyle(
-                SpanStyle(
-                    fontWeight = if (boldWord != null) FontWeight.W600 else FontWeight.W400,
-                    fontStyle = if (italicWord != null) FontStyle.Italic else FontStyle.Normal,
-                    color = if (boldWord != null) Red else Ink,
-                ),
-            ) {
-                append(highlight)
-            }
-            append(body.substring(start + highlight.length))
+        Txt(
+            "Bid how many points your team will take.",
+            size = 16,
+            weight = FontWeight.W500,
+        )
+        Txt(
+            "The highest bidder hides the trump suit, then the last 4 cards are dealt.",
+            size = 15,
+            opacity = 0.7f,
+        )
+    }
+}
+
+@Composable
+private fun HelpPlayStep(onFullRules: () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        HelpCalloutRow(
+            title = "Can’t follow suit?",
+            body = "Tap Reveal trump to open trumping. Trumps beat every other suit.",
+            highlight = "Reveal trump",
+        )
+        HelpCalloutRow(
+            title = "Make your bid to score",
+            body = "+1 under 20 (+2 on 20+). Miss and lose points. Quick to 2 · Classic to 6.",
+            highlight = null,
+        )
+        LinkButton(
+            "Full rules, with examples",
+            onFullRules,
+            Modifier.testTag("help-full-rules"),
+            size = 15,
+        )
+    }
+}
+
+@Composable
+private fun HelpMiniTile(big: String, label: String, modifier: Modifier = Modifier, accent: Color = Ink) {
+    val shape = RoundedCornerShape(8.dp)
+    Column(
+        modifier
+            .background(PaperDark.copy(alpha = 0.62f), shape)
+            .border(1.dp, Ink.copy(alpha = 0.14f), shape)
+            .padding(vertical = 14.dp, horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Txt(big, size = 21, weight = FontWeight.W600, color = accent, maxLines = 1)
+        Txt(label, size = 13, opacity = 0.68f, maxLines = 1)
+    }
+}
+
+@Composable
+private fun HelpCalloutRow(title: String, body: String, highlight: String?) {
+    val shape = RoundedCornerShape(8.dp)
+    val annotated = buildAnnotatedString {
+        val idx = if (highlight != null) body.indexOf(highlight) else -1
+        if (highlight != null && idx >= 0) {
+            append(body.substring(0, idx))
+            withStyle(SpanStyle(fontWeight = FontWeight.W600, color = Red)) { append(highlight) }
+            append(body.substring(idx + highlight.length))
         } else {
             append(body)
         }
     }
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.Top,
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(PaperDark.copy(alpha = 0.55f), shape)
+            .border(1.dp, Ink.copy(alpha = 0.13f), shape)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Txt("•", size = 16, color = Red, weight = FontWeight.W600, align = TextAlign.Start)
+        Txt(title, size = 16, weight = FontWeight.W600, align = TextAlign.Start)
         BasicText(
-            text = text,
-            modifier = Modifier.weight(1f),
-            style = serif(size = 16, spacing = 0.2f, align = TextAlign.Start).copy(lineHeight = 21.sp),
+            text = annotated,
+            style = serif(size = 15, spacing = 0.2f, align = TextAlign.Start).copy(lineHeight = 20.sp),
         )
     }
 }

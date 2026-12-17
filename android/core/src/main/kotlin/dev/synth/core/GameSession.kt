@@ -202,6 +202,9 @@ class GameSession(
     private var live = false
     private var reconnecting = false
     private var requiredVersion: Int? = null
+    private var pendingIntent: SessionIntent = SessionIntent.STANDINGS
+    private var pendingJoinRoom: String? = null
+    private var silentStandings = false
 
     private var myServerIndex = 0
     private var inRoom = false
@@ -274,7 +277,14 @@ class GameSession(
 
     // The standings panel: ask over the live session, or connect for it.
     fun showStandings(playerName: String, window: StandingsWindow = StandingsWindow.WEEK) {
-        startSession(playerName, SessionIntent.STANDINGS, standingsWindow = window)
+        startSession(playerName, SessionIntent.STANDINGS, standingsWindow = window, silent = false)
+    }
+
+    // Background warm-up on the start screen: connects quietly and fetches standings without
+    // showing errors or leaving IDLE if offline.
+    fun warmStandings(playerName: String, window: StandingsWindow = StandingsWindow.WEEK) {
+        if (live || inRoom || searching || reconnecting) return
+        startSession(playerName, SessionIntent.STANDINGS, standingsWindow = window, silent = true)
     }
 
     private fun startSession(
@@ -284,9 +294,10 @@ class GameSession(
         rejoinEmail: String? = null,
         tableTarget: Int? = null,
         standingsWindow: StandingsWindow = StandingsWindow.WEEK,
+        silent: Boolean = false,
     ) {
         requiredVersion?.let {
-            callbacks.updateRequired(it)
+            if (!silent) callbacks.updateRequired(it)
             return
         }
         // The name was fixed when this connection was made: one edited since
@@ -305,7 +316,24 @@ class GameSession(
             teardown()
         }
         if (live) {
+            if (socket == null) {
+                // Handshake is still in flight (e.g. from background standings warm-up):
+                // upgrade the pending intent so the user's tap runs the instant the socket opens.
+                pendingIntent = intent
+                pendingJoinRoom = joinRoom
+                if (tableTarget != null) this.tableTarget = tableTarget
+                if (intent == SessionIntent.STANDINGS) {
+                    this.standingsWindow = standingsWindow
+                    if (!silent) silentStandings = false
+                } else {
+                    silentStandings = false
+                    callbacks.dispatch(GameAction.PhaseChanged(GamePhase.CONNECTING))
+                    callbacks.status("Connecting…")
+                }
+                return
+            }
             // already connected (e.g. after the standings) — just issue the new intent
+            silentStandings = false
             if (intent == SessionIntent.CREATE_ROOM) {
                 if (tableTarget != null) this.tableTarget = tableTarget
                 createRoom()
@@ -326,6 +354,9 @@ class GameSession(
         searching = false
         joinedRoomName = null
         this.standingsWindow = standingsWindow
+        pendingIntent = intent
+        pendingJoinRoom = joinRoom
+        silentStandings = silent
         resetHandState()
 
         val id = persistentPlayerId()
@@ -340,7 +371,7 @@ class GameSession(
         }
         this.tableTarget = tableTarget ?: 6
 
-        sessionJob = scope.launch { program(intent, joinRoom) }
+        sessionJob = scope.launch { program() }
     }
 
     // Stops everything for good, keeping the stored match: for when the owner
@@ -693,19 +724,23 @@ class GameSession(
 
     // --- session program ---
 
-    private suspend fun program(intent: SessionIntent, joinRoom: String?) = coroutineScope {
-        callbacks.dispatch(GameAction.PhaseChanged(GamePhase.CONNECTING))
-        callbacks.status("Connecting…")
+    private suspend fun program() = coroutineScope {
+        if (pendingIntent != SessionIntent.STANDINGS) {
+            callbacks.dispatch(GameAction.PhaseChanged(GamePhase.CONNECTING))
+            callbacks.status("Connecting…")
+        }
 
         val connected = try {
             socketFactory.connect(serverUrl)
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
-            callbacks.status(
-                (error as? SocketError)?.message
-                    ?: "could not connect to $serverUrl — is the game server running?"
-            )
+            if (!silentStandings) {
+                callbacks.status(
+                    (error as? SocketError)?.message
+                        ?: "could not connect to $serverUrl — is the game server running?"
+                )
+            }
             goIdle()
             return@coroutineScope
         }
@@ -715,7 +750,10 @@ class GameSession(
         // replies invalid-request, which decodes to Ignored.
         send(ClientCommand.ClientHello(CLIENT_PLATFORM, PROTOCOL_VERSION))
         send(ClientCommand.ConnectUser(email, "none"))
-        delay(CONNECT_BEAT_MS)
+        // Standings reads straight from SQLite and does not need connect-user to finish first.
+        if (pendingIntent != SessionIntent.STANDINGS) {
+            delay(CONNECT_BEAT_MS)
+        }
 
         // Frames that came in during the beat. Read here rather than after the
         // intent, so a refused client never creates a table it would abandon.
@@ -735,7 +773,7 @@ class GameSession(
         }
 
         if (early.none { it is ServerEvent.UpdateRequired }) {
-            issueIntent(intent, joinRoom)
+            issueIntent(pendingIntent, pendingJoinRoom)
         }
 
         // Frames are read as they come, apart from the loop below, which holds each event for the table's
