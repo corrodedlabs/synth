@@ -215,7 +215,7 @@ private fun HelpCardsStep() {
         val value by transition.animateFloat(
             initialValue = 0f,
             targetValue = 4f,
-            animationSpec = infiniteRepeatable(tween(3600, easing = LinearEasing), RepeatMode.Restart),
+            animationSpec = infiniteRepeatable(tween(5200, easing = LinearEasing), RepeatMode.Restart),
             label = "wave",
         )
         value
@@ -336,23 +336,23 @@ private fun HelpBidStep() {
         val value by transition.animateFloat(
             initialValue = 0f,
             targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(5200, easing = LinearEasing), RepeatMode.Restart),
+            animationSpec = infiniteRepeatable(tween(8400, easing = LinearEasing), RepeatMode.Restart),
             label = "t",
         )
         value
     }
 
-    val dealP = windowProgress(t, 0.02f, 0.24f)
+    val dealP = windowProgress(t, 0.03f, 0.22f)
     val bidVisible = t >= 0.26f
     val bidValue = when {
         t < 0.36f -> "16"
-        t < 0.46f -> "17"
+        t < 0.45f -> "17"
         else -> "18"
     }
     val bidPop = windowProgress(t, 0.26f, 0.34f)
-    val trumpAppear = windowProgress(t, 0.56f, 0.66f)
-    // 0 = face up (♥︎), 1 = face down (card back)
-    val trumpFlip = windowProgress(t, 0.68f, 0.84f)
+    val trumpAppear = windowProgress(t, 0.56f, 0.65f)
+    // 0 = face up (♥︎), 1 = face down (card back), then holds cleanly until loop restart.
+    val trumpFlip = windowProgress(t, 0.68f, 0.82f)
     val stageCaption = when {
         t < 0.26f -> "1. Everyone gets 4 cards"
         t < 0.56f -> "2. Bid points (16–28)"
@@ -491,19 +491,19 @@ private fun HelpPlayStep(onFullRules: () -> Unit) {
         val value by transition.animateFloat(
             initialValue = 0f,
             targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(5800, easing = LinearEasing), RepeatMode.Restart),
+            animationSpec = infiniteRepeatable(tween(9500, easing = LinearEasing), RepeatMode.Restart),
             label = "t",
         )
         value
     }
 
-    val oppPlay = windowProgress(t, 0.04f, 0.20f)
+    val oppPlay = windowProgress(t, 0.04f, 0.18f)
     val askPulse = t in 0.24f..0.44f
-    // Hidden trump starts face-down (1f) and flips face-up (0f) when revealed!
-    val revealTurn = 1f - windowProgress(t, 0.34f, 0.50f)
+    // Hidden trump starts face-down (1f) and flips face-up (0f) when revealed, then holds the win cleanly.
+    val revealTurn = 1f - windowProgress(t, 0.34f, 0.48f)
     val trumpRevealed = revealTurn < 0.5f
-    val myPlay = windowProgress(t, 0.54f, 0.72f)
-    val winPop = windowProgress(t, 0.74f, 0.84f)
+    val myPlay = windowProgress(t, 0.54f, 0.68f)
+    val winPop = windowProgress(t, 0.70f, 0.78f)
 
     val stageCaption = when {
         t < 0.24f -> "1. Opponent plays J♠︎"
