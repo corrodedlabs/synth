@@ -1017,9 +1017,12 @@
         </div>
       </div>
 
+      <div id="play-hint" class="hidden" role="status" aria-live="polite"></div>
       <button id="expose-button" type="button" class="hidden">Reveal trump</button>
 
       <div id="result-panel" class="panel hidden">
+        <canvas id="kintsugi-fx" class="hidden" aria-hidden="true"></canvas>
+        <div id="kintsugi-hero" class="hidden"></div>
         <div id="result-team" class="hidden"></div>
         <div id="result-title" class="hidden"></div>
         <div id="result-seal" class="seal big"></div>
@@ -1027,6 +1030,7 @@
         <div id="result-delta" class="hidden"></div>
         <div id="result-note"></div>
         <div id="result-pts" class="hidden"></div>
+        <div id="result-standings" class="hidden"></div>
         <div id="result-hands" class="hidden"></div>
         <form id="result-claim" class="name-claim hidden">
           <input id="result-claim-input" type="text" placeholder="Your name for Standings" aria-label="Your name for Standings" maxlength="20" autocomplete="off" />
@@ -1035,7 +1039,10 @@
         <div id="result-claim-saved" class="name-claim-saved hidden"></div>
         <button id="next-hand" type="button" class="hidden">Next hand</button>
         <div id="result-wait" class="hidden">waiting for the host to deal…</div>
-        <button id="go-home" type="button" class="hidden">Back to home</button>
+        <div id="match-actions" class="hidden">
+          <button id="play-again" type="button">Play again</button>
+          <button id="go-home" type="button" class="hidden">Home</button>
+        </div>
       </div>
 
       <div id="lobby-panel" class="panel hidden">
@@ -1106,8 +1113,8 @@
           <div id="friends-setup" class="hidden" role="group" aria-labelledby="friends-title">
             <div id="friends-title">Play with friends</div>
             <div id="mode-cards" role="group" aria-label="Match length">
-              <button type="button" class="mode-card" data-target="2" aria-pressed="false">Quick<span>first to 2</span></button>
-              <button type="button" class="mode-card" data-target="6" aria-pressed="false">Classic<span>first to 6</span></button>
+              <button type="button" class="mode-card" data-target="2" aria-pressed="false">Quick<span>+2 wins · −2 busts</span></button>
+              <button type="button" class="mode-card" data-target="6" aria-pressed="false">Classic<span>+6 wins · −6 busts</span></button>
             </div>
             <button id="create-button" type="button">Open a table</button>
             <button id="friends-back" type="button">Back</button>

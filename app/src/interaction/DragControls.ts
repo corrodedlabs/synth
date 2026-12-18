@@ -11,6 +11,9 @@ export interface DragGate {
   tryPlay(card: Card): boolean;
   // The visual order changed and can now be persisted by GameState.
   arrangementChanged(): void;
+  // Optional UX cues when tapping an unplayable card or raising a touch card.
+  onUnplayableTap?(card: Card): void;
+  onCardRaised?(card: Card): void;
 }
 
 export class DragControls {
@@ -124,7 +127,15 @@ export class DragControls {
     event.preventDefault();
 
     const mode = this.gate.mode();
-    if (mode === "inactive") return;
+    if (mode === "inactive") {
+      const cardMeshes = this.hand.getCards().map(c => c.mesh);
+      const intersects = this.getIntersects(event, cardMeshes);
+      if (intersects.length > 0) {
+        const card = this.topmostCard(intersects);
+        if (card) this.gate.onUnplayableTap?.(card);
+      }
+      return;
+    }
 
     // Get all card meshes from the hand
     const cardMeshes = this.hand.getCards().map(c => c.mesh);
@@ -343,16 +354,23 @@ export class DragControls {
           this.disarm();
           this.armedCard = card;
           this.raise(card);
+          this.gate.onCardRaised?.(card);
         } else {
-          // unplayable (it is dimmed): stand everything back down
+          // unplayable (it is dimmed): stand everything back down and explain why
           this.disarm();
           this.hand.arrangeCards();
+          this.gate.onUnplayableTap?.(card);
         }
         return;
       }
       // mouse click plays directly (legality is checked by the gate); a
       // failed click must not leave a touch-armed card primed and flat
       this.disarm();
+      if (!this.gate.canPlay(card)) {
+        this.hand.arrangeCards();
+        this.gate.onUnplayableTap?.(card);
+        return;
+      }
       if (!this.gate.tryPlay(card)) {
         this.hand.arrangeCards();
       }

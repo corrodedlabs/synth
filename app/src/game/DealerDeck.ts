@@ -78,7 +78,7 @@ interface Move {
 }
 
 interface Track {
-  readonly mesh: THREE.Mesh;
+  readonly mesh: THREE.Object3D;
   position: THREE.Vector3;
   yaw: number;
   scale: number;
@@ -91,7 +91,8 @@ const jitter = () => (Math.random() - 0.5) * 0.08;
 export class DealerDeck {
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
-  private readonly meshes: THREE.Mesh[] = [];
+  private readonly backMaterial: THREE.MeshStandardMaterial;
+  private readonly meshes: THREE.Group[] = [];
   private layout: ResponsiveTableLayout | null = null;
   private tracks: Track[] = [];
   // Cards still in the dealer's stack, bottom first (indexes into tracks).
@@ -100,24 +101,46 @@ export class DealerDeck {
   private tween: TWEEN.Tween<{ t: number }> | null = null;
   // How far in from the dealer's trick lane the deck sits, chosen per deal.
   private inward = 0.8;
+  // Shrinks the deck only when the full size would crowd a seat or HUD text.
+  private deckFit = 1;
   // What the cards must never cover: seat names, the status line, the score.
   private keepOut: () => readonly ScreenRect[] = () => [];
 
-  constructor(scene: THREE.Scene, camera: THREE.PerspectiveCamera, backTexture: THREE.Texture) {
+  constructor(scene: THREE.Scene, camera: THREE.PerspectiveCamera, backTexture?: THREE.Texture) {
     // Face down both ways up, so a turning packet never shows a face.
     const geometry = new THREE.BoxGeometry(0.6, 0.9, 0.005);
-    const back = new THREE.MeshStandardMaterial({ map: backTexture, roughness: 1, metalness: 0 });
-    const side = new THREE.MeshStandardMaterial({ color: 0xf5f0e6, roughness: 1, metalness: 0 });
+    const edgeGeometry = new THREE.PlaneGeometry(0.6 * 1.035, 0.9 * 1.035);
+    this.backMaterial = new THREE.MeshStandardMaterial({
+      map: backTexture ?? null,
+      color: backTexture ? 0xffffff : 0xf5f0e6,
+      roughness: 1,
+      metalness: 0,
+    });
+    const side = new THREE.MeshStandardMaterial({ color: 0xb8aea0, roughness: 1, metalness: 0 });
+    // Warm darkened paper rim under each card (matching native/src/main.c draw_back_edge)
+    // so a pile reads as a layered stack of cards rather than one flat sheet.
+    const edgeMaterial = new THREE.MeshStandardMaterial({ color: 0x9e9283, roughness: 1, metalness: 0 });
     for (let index = 0; index < DECK_SIZE; index++) {
-      const mesh = new THREE.Mesh(geometry, [side, side, side, side, back, back]);
-      mesh.castShadow = true;
-      mesh.rotation.order = "YXZ";
-      mesh.rotation.x = -Math.PI / 2;
-      mesh.userData.dealerDeck = true;
-      this.meshes.push(mesh);
+      const group = new THREE.Group();
+      const card = new THREE.Mesh(geometry, [side, side, side, side, this.backMaterial, this.backMaterial]);
+      card.castShadow = true;
+      card.rotation.x = -Math.PI / 2;
+      const edge = new THREE.Mesh(edgeGeometry, edgeMaterial);
+      edge.rotation.x = -Math.PI / 2;
+      edge.position.set(0, -0.003, 0.012);
+      group.add(edge, card);
+      group.rotation.order = "YXZ";
+      group.userData.dealerDeck = true;
+      this.meshes.push(group);
     }
     this.scene = scene;
     this.camera = camera;
+  }
+
+  public setBackTexture(texture: THREE.Texture) {
+    this.backMaterial.map = texture;
+    this.backMaterial.color.setHex(0xffffff);
+    this.backMaterial.needsUpdate = true;
   }
 
   public setLayout(layout: ResponsiveTableLayout) {
@@ -420,9 +443,9 @@ export class DealerDeck {
     }
   }
 
-  // The deck is the one thing on the table while it's shuffled: a little larger than a played card.
+  // The deck is the one thing on the table while it's shuffled: matches native/src/table.c DECK_SCALE.
   private deckScale() {
-    return (this.layout?.tableCardScale ?? 1) * 1.25;
+    return (this.layout?.tableCardScale ?? 1) * 1.45 * this.deckFit;
   }
 
   // In front of the dealer: their trick lane, drawn in towards the middle
@@ -445,16 +468,20 @@ export class DealerDeck {
     return world.add(new THREE.Vector3(side * 0.4 * this.deckScale(), 0, 0));
   }
 
-  // Nearest the middle of the table that keeps the whole shuffle (both
-  // piles, the raised hand) off every name and line of text: the shuffle
-  // reads best in the open middle, leaning a little towards the dealer.
+  // Nearest the middle of the table, at the largest size that keeps the whole
+  // shuffle (both piles, the raised hand) off every name and line of text:
+  // matches native/src/table.c choose_inward.
   private chooseInward(seat: TableSeat): number {
     const steps = [0.8, 0.65, 0.5, 0.35, 0.2];
-    const half = this.deckScale() * 0.5;
-    for (const inward of steps) {
-      const points = ([-1, 0, 1] as const).map((side) => this.anchor(seat, side, inward));
-      points.push(points[0].clone().setY(points[0].y + HELD + DECK_SIZE * CARD_THICKNESS));
-      if (this.clearOfText(points, half * 0.6 * 1.15, half * 0.9 * 1.15)) return inward;
+    const fits = [1, 0.9, 0.8, 0.7];
+    for (const fit of fits) {
+      this.deckFit = fit;
+      const half = this.deckScale() * 0.5;
+      for (const inward of steps) {
+        const points = ([-1, 0, 1] as const).map((side) => this.anchor(seat, side, inward));
+        points.push(points[0].clone().setY(points[0].y + HELD + DECK_SIZE * CARD_THICKNESS));
+        if (this.clearOfText(points, half * 0.6 * 1.15, half * 0.9 * 1.15)) return inward;
+      }
     }
     return steps[steps.length - 1];
   }

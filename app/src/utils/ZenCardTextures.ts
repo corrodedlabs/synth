@@ -10,6 +10,7 @@ import * as THREE from 'three';
 export class ZenCardTextures {
   private spriteSheet: THREE.Texture | null = null;
   private backTexture: THREE.Texture | null = null;
+  private framedBackTexture: THREE.Texture | null = null;
   private cardTextures: Map<string, THREE.Texture> = new Map();
   private loadPromise: Promise<void>;
   
@@ -194,6 +195,68 @@ export class ZenCardTextures {
       return this.createFallbackBackTexture();
     }
     return this.backTexture;
+  }
+
+  /**
+   * Framed card back for the dealer shuffle deck (matching Android's baked
+   * atlas back in scripts/bake-atlas.mjs: ink outer line, crimson inner line,
+   * and a suit in each corner over the enso art).
+   */
+  public getFramedBackTexture(): THREE.Texture {
+    if (this.framedBackTexture) return this.framedBackTexture;
+    const base = this.getBackTexture();
+    const img = base.image as HTMLImageElement | HTMLCanvasElement | undefined;
+    if (!img) return base;
+
+    const w = 400;
+    const h = 600;
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d')!;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, w, h);
+
+    // Scale matches bake-atlas.mjs (200x300 cell → 400x600 canvas = 2×)
+    const sx = w / 200;
+    const sy = h / 300;
+    const line = (inset: number, width: number, colour: string, radius: number) => {
+      ctx.beginPath();
+      ctx.roundRect(
+        inset * sx,
+        inset * sy,
+        w - inset * 2 * sx,
+        h - inset * 2 * sy,
+        radius * sx
+      );
+      ctx.lineWidth = width * sx;
+      ctx.strokeStyle = colour;
+      ctx.stroke();
+    };
+    line(11, 3, 'rgba(28, 24, 20, 0.82)', 12);
+    line(18, 1.6, 'rgba(139, 38, 28, 0.85)', 8);
+    ctx.font = `${Math.round(22 * sx)}px serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const corners: readonly [string, number, number, string][] = [
+      ['♠', 34 * sx, 36 * sy, '#1c1814'],
+      ['♥', w - 34 * sx, 36 * sy, '#8b261c'],
+      ['♦', 34 * sx, h - 36 * sy, '#8b261c'],
+      ['♣', w - 34 * sx, h - 36 * sy, '#1c1814'],
+    ];
+    for (const [glyph, cx, cy, colour] of corners) {
+      ctx.fillStyle = colour;
+      ctx.fillText(glyph, cx, cy);
+    }
+
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.minFilter = THREE.LinearFilter;
+    texture.magFilter = THREE.LinearFilter;
+    if (this.backTexture) {
+      this.framedBackTexture = texture;
+    }
+    return texture;
   }
 
   /**

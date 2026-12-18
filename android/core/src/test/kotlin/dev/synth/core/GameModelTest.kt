@@ -341,4 +341,72 @@ class GameModelTest {
         val lobby = gameReducer(initialGameModel, GameAction.RoomEntered("r", listOf("a"), isHost = true))
         assertFalse(lobby.online)
     }
+
+    @Test
+    fun `bust rule, match payoff, and unplayable tap reasons`() {
+        assertFalse(isMatchDecided(1, -1, 2))
+        assertTrue(isMatchDecided(2, 0, 2))
+        assertTrue(isMatchDecided(0, -2, 2))
+        assertTrue(isMatchDecided(-2, 0, 2))
+        assertEquals("They busted at −2 — you win!", bustReasonNote(0, -2, 2))
+        assertEquals("Busted at −2", bustReasonNote(-2, 0, 2))
+        assertEquals(14, matchPointsEarned(weWon = true, handsWon = 2, target = 2, humans = 1))
+        assertEquals(20, matchWinBonus(target = 6, humans = 2))
+
+        val follow = initialGameModel.copy(
+            phase = GamePhase.PLAYING,
+            hand = listOf(h8, c7),
+            pendingRequest = PendingRequest.Play(firstSuit = Suit.HEARTS, trumpSuit = null, mustTrump = false),
+        )
+        assertEquals("Must follow ♥ Hearts", unplayableReason(follow))
+        val waiting = follow.copy(pendingRequest = null)
+        assertEquals("Wait for your turn", unplayableReason(waiting))
+    }
+
+    @Test
+    fun `matchStandingsCard computes rank crest, progress to next rival, and neighbors`() {
+        val rows = listOf(
+            StandingsRow(1, "Arjun", 48, 4, 3, 8, false),
+            StandingsRow(2, "Asha", 42, 3, 2, 6, true),
+            StandingsRow(3, "Kavi", 31, 3, 1, 5, false),
+            StandingsRow(4, "Nila", 18, 2, 1, 2, false),
+        )
+        val ranked = matchStandingsCard(
+            StandingsData(
+                StandingsWindow.WEEK,
+                StandingsYou(2, "Asha", true, 42, 3, 2, 9, 6),
+                rows,
+            ),
+            earnedPts = 12,
+        )
+        assertEquals(2, ranked.rank)
+        assertEquals("6 pts to #1 Arjun", ranked.goalLabel)
+        assertEquals(listOf("Arjun", "Asha", "Kavi"), ranked.neighbors.map { it.name })
+        assertTrue(ranked.progress in 0.85f..0.9f)
+
+        val leader = matchStandingsCard(
+            StandingsData(
+                StandingsWindow.WEEK,
+                StandingsYou(1, "Arjun", true, 48, 4, 3, 11, 8),
+                rows.map { it.copy(isYou = it.rank == 1) },
+            ),
+            earnedPts = 14,
+        )
+        assertEquals(1, leader.rank)
+        assertEquals(1f, leader.progress)
+        assertEquals("Leading this week ✦", leader.goalLabel)
+
+        val unnamed = matchStandingsCard(
+            StandingsData(
+                StandingsWindow.WEEK,
+                StandingsYou(0, "Player", false, 35, 2, 2, 6, 5),
+                rows.map { it.copy(isYou = false) },
+            ),
+            earnedPts = 12,
+        )
+        assertFalse(unnamed.named)
+        assertEquals(0, unnamed.rank)
+        assertEquals("Save a name to claim #3", unnamed.goalLabel)
+        assertEquals(2, unnamed.neighbors.size)
+    }
 }

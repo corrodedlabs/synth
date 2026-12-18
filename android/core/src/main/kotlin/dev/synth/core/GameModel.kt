@@ -352,3 +352,116 @@ fun canExposeTrump(model: GameModel): Boolean {
     if (request.firstSuit == null) return false
     return model.hand.none { it.suit == request.firstSuit }
 }
+
+private fun suitLabel(suit: Suit): String = when (suit) {
+    Suit.SPADES -> "♠ Spades"
+    Suit.HEARTS -> "♥ Hearts"
+    Suit.DIAMONDS -> "♦ Diamonds"
+    Suit.CLUBS -> "♣ Clubs"
+}
+
+// Brief one-line explanation when a player taps an unplayable card.
+fun unplayableReason(model: GameModel): String? {
+    if (model.phase != GamePhase.PLAYING) return null
+    val request = model.pendingRequest as? PendingRequest.Play ?: return "Wait for your turn"
+    if (
+        request.mustTrump &&
+        request.trumpSuit != null &&
+        model.hand.any { it.suit == request.trumpSuit }
+    ) {
+        return "Must play ${suitLabel(request.trumpSuit)} trump"
+    }
+    if (
+        request.firstSuit != null &&
+        model.hand.any { it.suit == request.firstSuit }
+    ) {
+        return "Must follow ${suitLabel(request.firstSuit)}"
+    }
+    return "Can't play this card"
+}
+
+// Mirrors game.rkt match-winner: +target wins, or -target busts when target > 0.
+fun isMatchDecided(us: Int, them: Int, target: Int): Boolean {
+    if (us >= target || them >= target) return true
+    return target > 0 && (us <= -target || them <= -target)
+}
+
+fun countHumanMembers(members: List<String>): Int = members.count { !BOT_MEMBER.matches(it) }
+
+// Mirrors storage.rkt standings bonus constants (Quick +10, Classic +15, 2+ humans +5).
+fun matchWinBonus(target: Int, humans: Int): Int =
+    (if (target >= 6) 15 else 10) + (if (humans >= 2) 5 else 0)
+
+fun matchPointsEarned(weWon: Boolean, handsWon: Int, target: Int, humans: Int): Int =
+    handsWon * 2 + if (weWon) matchWinBonus(target, humans) else 0
+
+fun bustReasonNote(us: Int, them: Int, target: Int): String {
+    if (target <= 0) return ""
+    if (them <= -target) return "They busted at −${-them} — you win!"
+    if (us <= -target) return "Busted at −${-us}"
+    return ""
+}
+
+data class MatchStandingsCardData(
+    val rank: Int, // 0 when unnamed/unranked
+    val named: Boolean,
+    val weeklyPoints: Int,
+    val earnedPts: Int,
+    val progress: Float, // 0..1 toward the player directly above, or 1 when #1
+    val goalLabel: String,
+    val neighbors: List<StandingsRow>,
+)
+
+fun matchStandingsCard(data: StandingsData, earnedPts: Int): MatchStandingsCardData {
+    val you = data.you
+    val rows = data.rows
+    val named = you.named
+    val rank = if (named) you.rank else 0
+    val progress: Float
+    val goalLabel: String
+    val neighbors: List<StandingsRow>
+
+    if (named && rank > 0) {
+        val idx = rows.indexOfFirst { it.isYou || it.rank == rank }
+        if (rank == 1) {
+            progress = 1f
+            goalLabel = "Leading this week ✦"
+        } else {
+            val above = if (idx > 0) rows[idx - 1] else rows.firstOrNull { it.rank == rank - 1 }
+            if (above != null) {
+                val gap = maxOf(1, above.points - you.points)
+                progress = (you.points.toFloat() / maxOf(1, above.points).toFloat()).coerceIn(0.1f, 1f)
+                goalLabel = "$gap pts to #${above.rank} ${above.name}"
+            } else {
+                progress = 0.5f
+                goalLabel = "Rank #$rank this week"
+            }
+        }
+        neighbors = if (idx >= 0) {
+            val start = (idx - 1).coerceAtMost((rows.size - 3).coerceAtLeast(0)).coerceAtLeast(0)
+            rows.subList(start, minOf(rows.size, start + 3))
+        } else {
+            rows.take(3)
+        }
+    } else {
+        val potentialRank = rows.count { it.points > you.points } + 1
+        val above = if (potentialRank > 1) rows.getOrNull(potentialRank - 2) else null
+        progress = when {
+            above != null -> (you.points.toFloat() / maxOf(1, above.points).toFloat()).coerceIn(0.1f, 1f)
+            you.points > 0 -> 1f
+            else -> 0.15f
+        }
+        goalLabel = "Save a name to claim #$potentialRank"
+        neighbors = rows.take(2)
+    }
+
+    return MatchStandingsCardData(
+        rank = rank,
+        named = named,
+        weeklyPoints = you.points,
+        earnedPts = earnedPts,
+        progress = progress,
+        goalLabel = goalLabel,
+        neighbors = neighbors,
+    )
+}

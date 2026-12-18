@@ -3,8 +3,14 @@ package dev.synth.app.ui
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,8 +30,10 @@ import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.captionBar
 import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -33,9 +41,22 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import dev.synth.app.R
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -85,9 +106,17 @@ import dev.synth.core.ArrangementPreset
 import dev.synth.core.GameModel
 import dev.synth.core.GamePhase
 import dev.synth.core.MatchSide
+import dev.synth.core.MatchStandingsCardData
 import dev.synth.core.PendingRequest
 import dev.synth.core.PlayerProfile
 import dev.synth.core.SUITS
+import dev.synth.core.StandingsRow
+import dev.synth.core.bustReasonNote
+import dev.synth.core.countHumanMembers
+import dev.synth.core.isMatchDecided
+import dev.synth.core.matchPointsEarned
+import dev.synth.core.matchStandingsCard
+import dev.synth.core.matchWinBonus
 import dev.synth.core.Suit
 import dev.synth.core.playerProfile
 import kotlinx.coroutines.delay
@@ -197,9 +226,16 @@ internal fun PlayOverlay(controller: GameController, onHelp: () -> Unit = {}) {
         // A tablet draws its window handle at the top centre, over the score. The score only has to clear
         // the handle itself: dropping it the caption bar's full height would push it into the partner's seat.
         val handle = if (WindowInsets.captionBar.asPaddingValues().calculateTopPadding() > 0.dp) HANDLE_CLEARANCE else 0.dp
-        Box(safe) {
-            TopBar(model, landscape, width < 360.dp, Modifier.align(Alignment.TopCenter).padding(top = handle), onMenu = { toggle(Popover.MENU) })
-            BottomBar(controller, landscape, Modifier.align(Alignment.BottomCenter), onSort = { toggle(Popover.SORT) }, onEmote = { toggle(Popover.EMOTE) })
+        val hudAlpha by animateFloatAsState(
+            targetValue = if (model.phase == GamePhase.FINISHED) 0f else 1f,
+            animationSpec = tween(360, easing = FastOutSlowInEasing),
+            label = "hud-fade",
+        )
+        if (hudAlpha > 0.01f) {
+            Box(safe.alpha(hudAlpha)) {
+                TopBar(model, landscape, width < 360.dp, Modifier.align(Alignment.TopCenter).padding(top = handle), onMenu = { toggle(Popover.MENU) })
+                BottomBar(controller, landscape, Modifier.align(Alignment.BottomCenter), onSort = { toggle(Popover.SORT) }, onEmote = { toggle(Popover.EMOTE) })
+            }
         }
 
         // In portrait the prompts sit just above the fan, where the player is already looking. A landscape
@@ -232,6 +268,23 @@ internal fun PlayOverlay(controller: GameController, onHelp: () -> Unit = {}) {
                 spacing = 0.6f,
                 horizontal = 22.dp,
             )
+        }
+        controller.playHint?.takeIf { model.phase == GamePhase.PLAYING }?.let { hint ->
+            val hintPlace = if (promptTop != null) {
+                Modifier.align(Alignment.TopCenter).padding(top = promptTop)
+            } else {
+                Modifier.align(Alignment.BottomCenter).padding(
+                    bottom = height * fanTopFromBottom(width, height) + if (controller.canExpose) 52.dp else 8.dp
+                )
+            }
+            Box(
+                hintPlace
+                    .testTag("play-hint")
+                    .background(Ink.copy(alpha = 0.9f), RoundedCornerShape(999.dp))
+                    .padding(horizontal = 14.dp, vertical = 5.dp),
+            ) {
+                SansTxt(hint, size = 14, weight = FontWeight.W500, color = PaperLight, maxLines = 1)
+            }
         }
         when (pending) {
             is PendingRequest.Bid -> BidPanel(
@@ -796,7 +849,9 @@ private fun LeaveMatchChip(controller: GameController) {
         }
     }
     if (armed) {
-        Chip("abandon the match?", { armed = false; controller.leaveMatch() }, Modifier.testTag("leave-confirm"), color = Red, armed = true)
+        val model = controller.uiModel
+        val confirmText = if (model.matchTarget - model.matchUs == 1) "1 from win — abandon?" else "abandon the match?"
+        Chip(confirmText, { armed = false; controller.leaveMatch() }, Modifier.testTag("leave-confirm"), color = Red, armed = true)
     } else {
         Chip("leave match", { armed = true }, Modifier.testTag("leave-match"))
     }
@@ -879,9 +934,13 @@ private fun MatchScorePill(
     matchThem: Int,
     matchTarget: Int,
     compact: Boolean = false,
+    winBonus: Int? = null,
     modifier: Modifier = Modifier,
 ) {
     val pointsLeft = matchTarget - matchUs
+    val oppOnBrink = matchTarget > 0 && matchThem <= -(matchTarget - 1)
+    val usOnBrink = matchTarget > 0 && matchUs <= -(matchTarget - 1)
+    val bonus = if (winBonus != null && winBonus > 0) " (+$winBonus pts)" else ""
     val labelSize = if (compact) 11 else 12
     val scoreSize = if (compact) 12 else 13
     Row(
@@ -898,10 +957,12 @@ private fun MatchScorePill(
         SansTxt("Them", size = labelSize, weight = FontWeight.W500, color = InkSoft, maxLines = 1)
         SansTxt(fmtScore(matchThem), size = scoreSize, weight = FontWeight.W600, color = Indigo, maxLines = 1)
         SansTxt("·", size = labelSize, weight = FontWeight.W500, color = InkSoft.copy(alpha = 0.6f), maxLines = 1)
-        if (pointsLeft == 1) {
-            SansTxt("1 to win", size = labelSize, weight = FontWeight.W600, color = Red, maxLines = 1)
-        } else {
-            SansTxt("First to $matchTarget", size = labelSize, weight = FontWeight.W500, color = InkSoft, maxLines = 1)
+        when {
+            pointsLeft == 1 -> SansTxt("1 to win$bonus", size = labelSize, weight = FontWeight.W600, color = Red, maxLines = 1)
+            oppOnBrink -> SansTxt("Set to win$bonus", size = labelSize, weight = FontWeight.W600, color = Red, maxLines = 1)
+            usOnBrink -> SansTxt("On the brink", size = labelSize, weight = FontWeight.W600, color = Red, maxLines = 1)
+            winBonus != null && winBonus > 0 -> SansTxt("±$matchTarget · +$winBonus pts", size = labelSize, weight = FontWeight.W500, color = InkSoft, maxLines = 1)
+            else -> SansTxt("±$matchTarget", size = labelSize, weight = FontWeight.W500, color = InkSoft, maxLines = 1)
         }
     }
 }
@@ -1240,13 +1301,30 @@ private fun BoxScope.TrumpRevealOverlay(reveal: TrumpReveal, width: Dp, height: 
 
 /** A quiet wash over the table, and the result on it. Taps it doesn't take still reach what's underneath. */
 @Composable
-private fun BoxScope.ResultStage(height: Dp, content: @Composable () -> Unit) {
-    val wash = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { wash.animateTo(1f, tween(240)) }
-    Box(Modifier.fillMaxSize().background(PaperLight.copy(alpha = 0.76f * wash.value)))
+private fun BoxScope.ResultStage(height: Dp, fullWash: Boolean = false, content: @Composable () -> Unit) {
+    val reduce = LocalReduceMotion.current
+    val wash = remember(fullWash) { Animatable(if (reduce) 1f else 0f) }
+    LaunchedEffect(fullWash, reduce) {
+        if (!reduce) {
+            wash.animateTo(1f, tween(if (fullWash) 480 else 240, easing = FastOutSlowInEasing))
+        }
+    }
+    val density = LocalDensity.current.density
+    val targetAlpha = if (fullWash) 0.96f else 0.76f
+    Box(Modifier.fillMaxSize().background(PaperLight.copy(alpha = targetAlpha * wash.value)))
     Column(
         // The padding is inside the scroller, which would otherwise cut the corners off a tilted seal.
-        Modifier.align(Alignment.Center).heightIn(max = height * 0.94f).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = if (height < SHORT_RESULT) 12.dp else 24.dp),
+        Modifier
+            .align(Alignment.Center)
+            .heightIn(max = height * 0.94f)
+            .graphicsLayer {
+                if (fullWash && !reduce) {
+                    alpha = wash.value
+                    translationY = (1f - wash.value) * 16f * density
+                }
+            }
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 18.dp, vertical = if (height < SHORT_RESULT) 12.dp else 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) { content() }
 }
@@ -1256,16 +1334,33 @@ private fun BoxScope.ResultStage(height: Dp, content: @Composable () -> Unit) {
 private fun BoxScope.HandResultPanel(controller: GameController, width: Dp, height: Dp) {
     val model = controller.uiModel
     val result = controller.handResult
-    // The verdict follows HandFinished on the socket. If it decides the match, MatchOver replaces this panel.
+    // The verdict follows HandFinished on the socket. If it decides the match, MatchOver replaces this panel;
+    // if the server keeps the match running (e.g. an older server without -target bust), held expires and shows the hand result.
     var held by remember(model.handNumber) { mutableStateOf(true) }
     LaunchedEffect(model.handNumber) {
         delay(RESULT_HOLD_MS)
         held = false
     }
-    val decided = model.matchUs >= model.matchTarget || model.matchThem >= model.matchTarget
-    if (decided || (result == null && held)) return
+    val decided = isMatchDecided(model.matchUs, model.matchThem, model.matchTarget)
+    if ((decided || result == null) && held) return
 
+    val humans = countHumanMembers(model.members)
+    val winBonus = matchWinBonus(model.matchTarget, humans)
+    val initialCountdown = if (humans <= 1) 5 else 8
     var dealing by remember(model.handNumber) { mutableStateOf(false) }
+    var secondsLeft by remember(model.handNumber) { mutableStateOf(initialCountdown) }
+    val abandonShowing = controller.abandonedName != null
+    LaunchedEffect(model.handNumber, controller.isActingHost, dealing, abandonShowing) {
+        if (!controller.isActingHost || dealing || abandonShowing) return@LaunchedEffect
+        while (secondsLeft > 0) {
+            delay(1_000)
+            secondsLeft -= 1
+        }
+        if (!dealing && controller.isActingHost && controller.abandonedName == null) {
+            dealing = true
+            controller.nextHand()
+        }
+    }
     val swing = if (result != null) model.handResults.lastOrNull() ?: 0 else 0
     var stamped by remember(model.handNumber) { mutableStateOf(false) }
     val rise = remember(model.handNumber) { Animatable(0f) }
@@ -1280,7 +1375,7 @@ private fun BoxScope.HandResultPanel(controller: GameController, width: Dp, heig
     val thump = rememberThump()
 
     if (stamped) InkBurst(model.handNumber, 0.5f, 0.42f, Red.copy(alpha = 0.8f), drops = 44, spread = 170.dp)
-    ResultStage(height) {
+    ResultStage(height, fullWash = true) {
         if (result != null) {
             val ours = result.bidder == 0 || result.bidder == 2
             val bidder = if (result.bidder == 0) "You" else model.seatNames?.getOrNull(result.bidder) ?: "They"
@@ -1299,7 +1394,7 @@ private fun BoxScope.HandResultPanel(controller: GameController, width: Dp, heig
             Spacer(Modifier.size(16.dp))
             Txt("$bidder bid ${result.bid} and took $took", size = 22)
             Spacer(Modifier.size(10.dp))
-            MatchScorePill(model.matchUs, model.matchThem, model.matchTarget)
+            MatchScorePill(model.matchUs, model.matchThem, model.matchTarget, winBonus = winBonus)
             Spacer(Modifier.size(10.dp))
             // The points go to the bidding side, so a made bid by them is +1 to them, and a set one takes points from them.
             val size = kotlin.math.abs(swing)
@@ -1330,14 +1425,17 @@ private fun BoxScope.HandResultPanel(controller: GameController, width: Dp, heig
         Spacer(Modifier.size(14.dp))
         when {
             dealing -> WaitingNote("dealing…")
-            controller.isActingHost -> PaperButton(
-                "Next hand",
-                { dealing = true; controller.nextHand() },
-                Modifier.testTag("next-hand"),
-                fill = Red,
-                color = PaperLight,
-                size = 20,
-            )
+            controller.isActingHost -> {
+                val label = if (!abandonShowing && secondsLeft > 0) "Next hand ($secondsLeft)" else "Next hand"
+                PaperButton(
+                    label,
+                    { dealing = true; controller.nextHand() },
+                    Modifier.testTag("next-hand"),
+                    fill = Red,
+                    color = PaperLight,
+                    size = 20,
+                )
+            }
             else -> WaitingNote("waiting for the host to deal…")
         }
     }
@@ -1353,62 +1451,696 @@ private fun WaitingNote(text: String) {
 private fun BoxScope.MatchOverPanel(controller: GameController, width: Dp, height: Dp) {
     val model = controller.uiModel
     val won = model.matchWinner == MatchSide.US
-    val hands = controller.matchHands ?: model.handNumber
-    if (won) {
-        InkBurst("win-red", 0.5f, 0.38f, Red.copy(alpha = 0.85f), drops = 110, spread = 340.dp)
-        InkBurst("win-left", 0.3f, 0.58f, Ink.copy(alpha = 0.75f), drops = 50, spread = 210.dp)
-        InkBurst("win-right", 0.7f, 0.25f, Ink.copy(alpha = 0.75f), drops = 40, spread = 170.dp)
-    }
-    val members = model.seatMembers
     val thump = rememberThump()
-    // A phone on its side has to fit all of this, down to the button, without scrolling.
     val tight = height < SHORT_RESULT
-    ResultStage(height) {
-        Column(Modifier.testTag("match-over"), horizontalAlignment = Alignment.CenterHorizontally) {
-            // Our side of the table together.
-            if (members != null && members.size == 4) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(0, 2).forEach { seat ->
-                        val profile = playerProfile(members[seat], model.members)
-                        Box(Modifier.size(if (tight) 54.dp else 84.dp), contentAlignment = Alignment.Center) {
-                            BrushedEnso(won)
-                            if (profile.isBot) {
-                                BasicText(profile.avatar, style = TextStyle(fontSize = (if (tight) 21 else 32).sp, color = Color.Black))
-                            } else {
-                                Txt(profile.avatar, size = if (tight) 20 else 30, weight = FontWeight.W600, color = accentColor(profile.accent), spacing = 0f)
-                            }
-                        }
-                    }
+    val bustBadge = when {
+        model.matchTarget > 0 && model.matchThem <= -model.matchTarget -> "THEY BUSTED"
+        model.matchTarget > 0 && model.matchUs <= -model.matchTarget -> "BUSTED"
+        else -> null
+    }
+    val earnedPts = controller.lastMatchEarnedPts
+    val standingsCard = controller.matchStandings?.let { matchStandingsCard(it, earnedPts) }
+    val scoreText = "${fmtScore(model.matchUs)} – ${fmtScore(model.matchThem)}"
+
+    var claimedName by remember { mutableStateOf<String?>(null) }
+
+    @Composable
+    fun DetailsColumn(horizontalAlignment: Alignment.Horizontal) {
+        Column(
+            horizontalAlignment = horizontalAlignment,
+            verticalArrangement = Arrangement.spacedBy(if (tight) 6.dp else 10.dp),
+        ) {
+            Txt(
+                if (won) "You Win" else "Match Lost",
+                size = if (tight) 34 else 48,
+                weight = FontWeight.W600,
+                color = Color(0xFF221C19),
+            )
+
+            // Reserve exact fixed height from Frame 0 so arriving Standings never shifts the medallion or buttons.
+            Box(
+                Modifier.defaultMinSize(minHeight = if (tight) 52.dp else 64.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (standingsCard != null) {
+                    KintsugiRankRow(card = standingsCard, tight = tight, won = won)
+                } else if (earnedPts > 0) {
+                    SansTxt(
+                        "+$earnedPts pts",
+                        size = 15,
+                        weight = FontWeight.W700,
+                        color = Color(0xFF9C7227),
+                        opacity = 0.75f,
+                    )
                 }
-                Spacer(Modifier.size(if (tight) 2.dp else 10.dp))
             }
-            Txt(if (won) "You win the match" else "Match lost", size = if (tight) 30 else 42, weight = FontWeight.W500)
-            Spacer(Modifier.size(if (tight) 4.dp else 10.dp))
-            Seal("${fmtScore(model.matchUs)} – ${fmtScore(model.matchThem)}", size = if (tight) 25 else 34, horizontal = if (tight) 14.dp else 18.dp, vertical = if (tight) 4.dp else 7.dp, onLand = thump)
-            Spacer(Modifier.size(if (tight) 2.dp else 6.dp))
-            Txt("first to ${model.matchTarget}", size = if (tight) 15 else 17, opacity = 0.7f)
-            // Hand-by-hand chips only when we saw every hand: a mid-match reconnect starts the tally over.
-            if (model.handResults.size == hands && hands > 0) {
-                Spacer(Modifier.size(if (tight) 5.dp else 12.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    model.handResults.forEach { swing -> HandChip(swing) }
-                }
-            }
-            var claimedName by remember { mutableStateOf<String?>(null) }
-            if (claimedName != null) {
-                Spacer(Modifier.size(if (tight) 6.dp else 10.dp))
-                Txt("Saved as $claimedName — you're on Standings!", size = 15, color = Green, italic = true)
-            } else if (controller.isUnnamed) {
-                Spacer(Modifier.size(if (tight) 6.dp else 12.dp))
-                Box(Modifier.widthIn(max = 310.dp).fillMaxWidth()) {
+
+            val showClaim = controller.isUnnamed && claimedName == null && (standingsCard == null || !standingsCard.named)
+            if (showClaim) {
+                Box(Modifier.widthIn(max = 264.dp).fillMaxWidth()) {
                     InlineNameClaimRow("Your name for Standings") { claimed ->
                         claimedName = claimed
                         controller.claimPlayerName(claimed, refreshStandings = false)
                     }
                 }
+            } else if (claimedName != null && standingsCard?.named != true) {
+                SansTxt("Saved as $claimedName…", size = 12, weight = FontWeight.W500, color = Green)
             }
-            Spacer(Modifier.size(if (tight) 7.dp else 16.dp))
-            PaperButton("Back to home", { controller.goHome() }, Modifier.testTag("match-home"), fill = Red, color = PaperLight, size = 20)
+
+            Spacer(Modifier.size(if (tight) 2.dp else 8.dp))
+            if (tight) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    PaperButton(
+                        "Play again",
+                        { controller.playAgain() },
+                        Modifier.testTag("match-play-again"),
+                        fill = Red,
+                        color = PaperLight,
+                        size = 19,
+                        horizontal = 22.dp,
+                    )
+                    Box(
+                        Modifier
+                            .testTag("match-home")
+                            .clickable { controller.goHome() }
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                    ) {
+                        Txt("Home", size = 19, weight = FontWeight.W600, color = InkSoft)
+                    }
+                }
+            } else {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    PaperButton(
+                        "Play again",
+                        { controller.playAgain() },
+                        Modifier.testTag("match-play-again").defaultMinSize(minWidth = 184.dp),
+                        fill = Red,
+                        color = PaperLight,
+                        size = 22,
+                        horizontal = 28.dp,
+                    )
+                    Box(
+                        Modifier
+                            .testTag("match-home")
+                            .clickable { controller.goHome() }
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                    ) {
+                        Txt("Home", size = 20, weight = FontWeight.W600, color = InkSoft)
+                    }
+                }
+            }
+        }
+    }
+
+    ResultStage(height, fullWash = true) {
+        if (tight) {
+            Row(
+                Modifier.testTag("match-over").padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(18.dp),
+            ) {
+                KintsugiHero(
+                    won = won,
+                    scoreText = scoreText,
+                    bustBadge = bustBadge,
+                    tight = true,
+                    onStamp = thump,
+                )
+                DetailsColumn(Alignment.Start)
+            }
+        } else {
+            Column(
+                Modifier.testTag("match-over").widthIn(max = 350.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                KintsugiHero(
+                    won = won,
+                    scoreText = scoreText,
+                    bustBadge = bustBadge,
+                    tight = false,
+                    onStamp = thump,
+                )
+                DetailsColumn(Alignment.CenterHorizontally)
+            }
+        }
+    }
+}
+
+private class KsSprayDrop(
+    var x: Float,
+    var y: Float,
+    var vx: Float,
+    var vy: Float,
+    val r: Float,
+    var rot: Float,
+    val vrot: Float,
+    val flake: Boolean,
+    val color: Color,
+    var life: Float,
+    val decay: Float,
+)
+
+@Composable
+private fun KintsugiHero(
+    won: Boolean,
+    scoreText: String,
+    bustBadge: String?,
+    tight: Boolean,
+    onStamp: () -> Unit,
+) {
+    val reduce = LocalReduceMotion.current
+    val heroSize = if (tight) 186.dp else 256.dp
+    val medallionSize = if (tight) 166.dp else 232.dp
+    val cardW = if (tight) 58.dp else 80.dp
+    val cardH = if (tight) 84.dp else 116.dp
+    val fanOffsetX = if (tight) 27f else 38f
+
+    val discScale = remember(won) { Animatable(if (reduce) 1f else 1.38f) }
+    val discAlpha = remember(won) { Animatable(if (reduce) 1f else 0f) }
+    val ensoDeg = remember(won) { Animatable(if (reduce) 360f else 0f) }
+    val scoreScale = remember(won) { Animatable(if (reduce) 1f else 0.76f) }
+    val scoreAlpha = remember(won) { Animatable(if (reduce) 1f else 0f) }
+    val leftDeal = remember(won) { Animatable(if (reduce) 1f else 0f) }
+    val rightDeal = remember(won) { Animatable(if (reduce) 1f else 0f) }
+    val leftFlip = remember(won) { Animatable(if (reduce) (if (won) 0f else 180f) else 180f) }
+    val rightFlip = remember(won) { Animatable(if (reduce) (if (won) 0f else 180f) else 180f) }
+    val flickAnim = remember { Animatable(0f) }
+    var flickCount by remember { mutableStateOf(0) }
+
+    LaunchedEffect(flickCount) {
+        if (flickCount > 0 && !reduce) {
+            flickAnim.animateTo(1f, tween(140, easing = FastOutSlowInEasing))
+            flickAnim.animateTo(0f, tween(220, easing = FastOutSlowInEasing))
+        }
+    }
+
+    // Live brush-tip ink & gold-leaf particle spray
+    val drops = remember(won) { mutableListOf<KsSprayDrop>() }
+    var fxTick by remember { mutableLongStateOf(0L) }
+    val density = LocalDensity.current.density
+
+    LaunchedEffect(won, reduce) {
+        if (reduce) {
+            onStamp()
+            return@LaunchedEffect
+        }
+        launch {
+            delay(160)
+            launch { discAlpha.animateTo(1f, tween(160)) }
+            discScale.animateTo(0.96f, tween(250, easing = FastOutSlowInEasing))
+            onStamp()
+            discScale.animateTo(1f, tween(140, easing = FastOutSlowInEasing))
+        }
+        launch {
+            delay(230)
+            val dur = 560L
+            val t0 = android.os.SystemClock.uptimeMillis()
+            var lastSpray = 0f
+            val rnd = kotlin.random.Random(42)
+            val medPx = medallionSize.value * density
+            val heroPx = heroSize.value * density
+            val cx = heroPx * 0.506f
+            val cy = heroPx * 0.52f
+            val brushR = medPx * 0.345f
+            while (true) {
+                val now = android.os.SystemClock.uptimeMillis()
+                val t = ((now - t0).toFloat() / dur).coerceIn(0f, 1f)
+                val eased = 1f - Math.pow((1.0 - t), 2.35).toFloat()
+                val deg = eased * 360f
+                ensoDeg.snapTo(deg)
+
+                if (deg > 10f && deg < 342f && deg - lastSpray >= (if (won) 6.5f else 16f)) {
+                    lastSpray = deg
+                    val rad = Math.toRadians((98.0 + deg))
+                    val tx = cx + kotlin.math.cos(rad).toFloat() * brushR
+                    val ty = cy + kotlin.math.sin(rad).toFloat() * brushR
+                    val tanX = -kotlin.math.sin(rad).toFloat()
+                    val tanY = kotlin.math.cos(rad).toFloat()
+                    val outX = kotlin.math.cos(rad).toFloat()
+                    val outY = kotlin.math.sin(rad).toFloat()
+                    val count = if (won) 2 else 1
+                    repeat(count) {
+                        val spd = (if (won) 1.5f + rnd.nextFloat() * 3.1f else 0.8f + rnd.nextFloat() * 1.2f) * density
+                        val spread = (rnd.nextFloat() - 0.35f) * 1.35f
+                        val isGold = won && rnd.nextFloat() < 0.48f
+                        val isRed = won && !isGold && rnd.nextFloat() < 0.18f
+                        drops.add(
+                            KsSprayDrop(
+                                x = tx + (rnd.nextFloat() - 0.5f) * 8f * density,
+                                y = ty + (rnd.nextFloat() - 0.5f) * 8f * density,
+                                vx = (tanX * 0.72f + outX * (0.55f + spread)) * spd,
+                                vy = (tanY * 0.72f + outY * (0.55f + spread)) * spd,
+                                r = (if (isGold) 1.8f + rnd.nextFloat() * 2.8f else 1.3f + rnd.nextFloat() * 2.6f) * density,
+                                rot = rnd.nextFloat() * 360f,
+                                vrot = (rnd.nextFloat() - 0.5f) * 10f,
+                                flake = isGold,
+                                color = when {
+                                    isGold -> Color(0xFFD9AC52)
+                                    isRed -> Red
+                                    else -> Color(0xFF1C1714)
+                                },
+                                life = 1f,
+                                decay = 0.016f + rnd.nextFloat() * 0.015f,
+                            ),
+                        )
+                    }
+                }
+                if (t >= 1f) break
+                delay(16)
+            }
+            ensoDeg.snapTo(360f)
+        }
+        launch {
+            delay(230)
+            repeat(95) {
+                if (drops.isNotEmpty()) {
+                    val iter = drops.iterator()
+                    while (iter.hasNext()) {
+                        val p = iter.next()
+                        p.x += p.vx
+                        p.y += p.vy
+                        p.vx *= 0.94f
+                        p.vy = p.vy * 0.94f + 0.04f * density
+                        p.rot += p.vrot
+                        p.life -= p.decay
+                        if (p.life <= 0f) iter.remove()
+                    }
+                    fxTick++
+                }
+                delay(16)
+            }
+        }
+        launch {
+            delay(320)
+            launch { scoreAlpha.animateTo(1f, tween(200)) }
+            scoreScale.animateTo(1f, tween(320, easing = FastOutSlowInEasing))
+        }
+        launch {
+            delay(380)
+            leftDeal.animateTo(1f, tween(580, easing = FastOutSlowInEasing))
+        }
+        launch {
+            delay(460)
+            rightDeal.animateTo(1f, tween(600, easing = FastOutSlowInEasing))
+        }
+        if (won) {
+            launch {
+                delay(400)
+                leftFlip.animateTo(0f, tween(600, easing = FastOutSlowInEasing))
+            }
+            launch {
+                delay(490)
+                rightFlip.animateTo(0f, tween(620, easing = FastOutSlowInEasing))
+            }
+        }
+    }
+
+    val inf = rememberInfiniteTransition(label = "kintsugi-idle")
+    val rayAngle by inf.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(32_000, easing = LinearEasing), RepeatMode.Restart),
+        label = "rays",
+    )
+    val floatPhase by inf.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(2_400, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "float",
+    )
+    val ensoBreath by inf.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(2_700, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "enso-breath",
+    )
+
+    val idleFactor = if (reduce) 0f else 1f
+    val flick = flickAnim.value
+
+    Box(
+        Modifier
+            .size(heroSize)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+            ) { flickCount++ },
+        contentAlignment = Alignment.Center,
+    ) {
+        // Soft rotating warm parchment rays on victory
+        if (won) {
+            Canvas(Modifier.size(heroSize * 1.45f).alpha(discAlpha.value * 0.55f)) {
+                val c = Offset(size.width / 2f, size.height / 2f)
+                val r = size.minDimension / 2f
+                for (i in 0 until 15) {
+                    val start = rayAngle * idleFactor + i * 24f
+                    drawArc(
+                        brush = Brush.radialGradient(
+                            colors = listOf(Color(0x30D5A956), Color.Transparent),
+                            center = c,
+                            radius = r,
+                        ),
+                        startAngle = start,
+                        sweepAngle = 10f,
+                        useCenter = true,
+                        topLeft = Offset(c.x - r, c.y - r),
+                        size = Size(r * 2f, r * 2f),
+                    )
+                }
+            }
+        }
+
+        // 3D Flipping & Floating Cards behind the medallion
+        Box(
+            Modifier
+                .align(Alignment.TopCenter)
+                .size(width = heroSize * 0.85f, height = cardH + 22.dp),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            listOf(true, false).forEach { isLeft ->
+                val deal = if (isLeft) leftDeal.value else rightDeal.value
+                val flip = if (isLeft) leftFlip.value else rightFlip.value
+                val sign = if (isLeft) -1f else 1f
+                val bob = (if (isLeft) floatPhase else 1f - floatPhase) * idleFactor * deal
+                val rotY = flip + sign * (bob - 0.5f) * 11f
+                val showBack = kotlin.math.abs(rotY) > 90f
+                val faceRes = if (isLeft) R.drawable.kintsugi_card_jh else R.drawable.kintsugi_card_9s
+
+                Image(
+                    painter = painterResource(if (showBack) R.drawable.kintsugi_card_back else faceRes),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .padding(top = 4.dp)
+                        .size(cardW, cardH)
+                        .graphicsLayer {
+                            alpha = deal.coerceIn(0f, 1f)
+                            val tx = sign * (fanOffsetX * deal + 10f * flick + 3.5f * bob) * density
+                            val ty = ((1f - deal) * 52f - 6f * bob - 9f * flick) * density
+                            translationX = tx
+                            translationY = ty
+                            val sc = 0.68f + 0.32f * deal + 0.05f * flick
+                            scaleX = sc * (if (showBack) -1f else 1f)
+                            scaleY = sc
+                            rotationZ = sign * (15.5f * deal + 5.5f * flick + 2.2f * bob)
+                            rotationY = rotY
+                            rotationX = (1f - deal) * 12f + bob * 3.5f
+                            cameraDistance = 12f * density
+                            shadowElevation = 10f * density * deal
+                            shape = RoundedCornerShape(7.dp)
+                            clip = true
+                        },
+                )
+            }
+        }
+
+        // Medallion Disc + Live-Swept Black Sumi-e Enso Marker + Score
+        Box(
+            Modifier
+                .padding(top = if (tight) 14.dp else 20.dp)
+                .size(medallionSize),
+            contentAlignment = Alignment.Center,
+        ) {
+            // Inner Lacquer Disc
+            Image(
+                painter = painterResource(if (won) R.drawable.kintsugi_disc_win else R.drawable.kintsugi_disc_loss),
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        alpha = discAlpha.value
+                        scaleX = discScale.value
+                        scaleY = discScale.value
+                    },
+            )
+
+            // Outer Black Sumi-e Enso Marker (live 360° clockwise brush sweep + living breathe)
+            val sweep = ensoDeg.value
+            val settled = sweep >= 359.5f
+            Image(
+                painter = painterResource(if (won) R.drawable.kintsugi_enso_win else R.drawable.kintsugi_enso_loss),
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        compositingStrategy = CompositingStrategy.Offscreen
+                        rotationZ = if (!settled) {
+                            -7f * (1f - sweep / 360f)
+                        } else {
+                            (ensoBreath - 0.5f) * 3.2f * idleFactor
+                        }
+                        val bScale = if (settled) 1f + ensoBreath * 0.014f * idleFactor else 1f
+                        scaleX = bScale
+                        scaleY = bScale
+                    }
+                    .drawWithContent {
+                        if (sweep > 0.5f) {
+                            drawContent()
+                            if (sweep < 359.5f) {
+                                val clearSweep = 360f - sweep
+                                drawArc(
+                                    color = Color.Transparent,
+                                    startAngle = 98f + sweep,
+                                    sweepAngle = clearSweep,
+                                    useCenter = true,
+                                    topLeft = Offset(-size.width * 0.25f, -size.height * 0.25f),
+                                    size = Size(size.width * 1.5f, size.height * 1.5f),
+                                    blendMode = BlendMode.Clear,
+                                )
+                            }
+                        }
+                    },
+            )
+
+            // Gold-Embossed Score + Optional Bust Stamp
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .padding(bottom = 4.dp)
+                    .graphicsLayer {
+                        alpha = scoreAlpha.value
+                        scaleX = scoreScale.value
+                        scaleY = scoreScale.value
+                    },
+            ) {
+                val scoreBrush = if (won) {
+                    Brush.verticalGradient(listOf(Color(0xFFFFF6DA), Color(0xFFE7BF6C), Color(0xFFB8872F)))
+                } else {
+                    Brush.verticalGradient(listOf(Color(0xFFF7EFE2), Color(0xFFD5C7B2)))
+                }
+                BasicText(
+                    text = scoreText,
+                    style = TextStyle(
+                        fontFamily = Cormorant,
+                        fontSize = (if (tight) 30 else 40).sp,
+                        fontWeight = FontWeight.W600,
+                        letterSpacing = 0.5.sp,
+                        brush = scoreBrush,
+                        shadow = Shadow(
+                            color = Color(0x73220E0A),
+                            offset = Offset(0f, 3f),
+                            blurRadius = 6f,
+                        ),
+                        textAlign = TextAlign.Center,
+                    ),
+                )
+                if (bustBadge != null) {
+                    Spacer(Modifier.size(2.dp))
+                    Box(
+                        Modifier
+                            .background(Color(0x61180C09), RoundedCornerShape(999.dp))
+                            .border(1.dp, Color(0x8CF2CF83), RoundedCornerShape(999.dp))
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                    ) {
+                        SansTxt(
+                            bustBadge,
+                            size = if (tight) 8 else 9,
+                            weight = FontWeight.W700,
+                            color = Color(0xFFF9DF9D),
+                            spacing = 1.1f,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Brush-tip ink droplets & gold-leaf flakes overlay
+        if (fxTick >= 0L && drops.isNotEmpty()) {
+            Canvas(Modifier.fillMaxSize()) {
+                for (p in drops) {
+                    if (p.life <= 0f) continue
+                    val c = p.color.copy(alpha = (p.life * 0.88f).coerceIn(0f, 1f))
+                    if (p.flake) {
+                        rotate(p.rot, pivot = Offset(p.x, p.y)) {
+                            drawRect(
+                                color = c,
+                                topLeft = Offset(p.x - p.r, p.y - p.r * 0.55f),
+                                size = Size(p.r * 2f, p.r * 1.1f),
+                            )
+                        }
+                    } else {
+                        drawCircle(color = c, radius = p.r, center = Offset(p.x, p.y))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun KintsugiRankRow(
+    card: MatchStandingsCardData,
+    tight: Boolean,
+    won: Boolean,
+) {
+    val reduce = LocalReduceMotion.current
+    val isLeader = card.named && card.rank == 1
+    val startPts = (card.weeklyPoints - card.earnedPts).coerceAtLeast(0)
+
+    val coinRotY = remember(card.rank, card.named) { Animatable(if (reduce) 0f else -88f) }
+    val coinAlpha = remember(card.rank, card.named) { Animatable(if (reduce) 1f else 0f) }
+    val animPts = remember(card.weeklyPoints, card.earnedPts) {
+        Animatable(if (reduce || card.earnedPts <= 0) card.weeklyPoints.toFloat() else startPts.toFloat())
+    }
+    val brushProgress = remember(card.weeklyPoints) { Animatable(if (reduce) 1f else 0f) }
+
+    LaunchedEffect(card.rank, card.named, card.weeklyPoints) {
+        if (reduce) {
+            coinRotY.snapTo(0f)
+            coinAlpha.snapTo(1f)
+            animPts.snapTo(card.weeklyPoints.toFloat())
+            brushProgress.snapTo(1f)
+            return@LaunchedEffect
+        }
+        launch {
+            delay(80)
+            launch { coinAlpha.animateTo(1f, tween(160)) }
+            coinRotY.animateTo(0f, tween(500, easing = FastOutSlowInEasing))
+        }
+        launch {
+            delay(160)
+            brushProgress.animateTo(1f, tween(460, easing = FastOutSlowInEasing))
+        }
+        if (card.earnedPts > 0) {
+            launch {
+                delay(240)
+                animPts.animateTo(card.weeklyPoints.toFloat(), tween(560, easing = FastOutSlowInEasing))
+            }
+        }
+    }
+
+    val density = LocalDensity.current.density
+    val coinSize = if (tight) 46.dp else 54.dp
+    val goldBorder = if (isLeader) Color(0xFFF0CA75) else Color(0xFFD5A956)
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(13.dp),
+    ) {
+        // Dark-lacquer & gold 3D flipping Rank Coin
+        Box(
+            Modifier
+                .size(coinSize)
+                .graphicsLayer {
+                    alpha = coinAlpha.value
+                    rotationY = coinRotY.value
+                    cameraDistance = 10f * density
+                    shadowElevation = if (card.named) 6f * density else 0f
+                    shape = CircleShape
+                }
+                .clip(CircleShape)
+                .background(
+                    when {
+                        isLeader -> Brush.radialGradient(listOf(Color(0xFF6D4714), Color(0xFF2B1A07)))
+                        card.named && card.rank > 0 -> Brush.radialGradient(listOf(Color(0xFF3D332C), Color(0xFF1A1411)))
+                        else -> Brush.radialGradient(listOf(Ink.copy(alpha = 0.06f), Ink.copy(alpha = 0.06f)))
+                    },
+                )
+                .drawBehind {
+                    drawCircle(
+                        color = if (card.named && card.rank > 0) goldBorder else Ink.copy(alpha = 0.35f),
+                        style = Stroke(
+                            width = 2.3.dp.toPx(),
+                            pathEffect = if (!card.named) PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f) else null,
+                        ),
+                    )
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Txt(
+                if (card.named && card.rank > 0) "#${card.rank}" else "—",
+                size = if (tight) 22 else 26,
+                weight = FontWeight.W600,
+                color = if (card.named && card.rank > 0) Color(0xFFF3CF82) else InkSoft,
+                maxLines = 1,
+            )
+        }
+
+        // Points + Sumi Brush Underline + Goal
+        Column(horizontalAlignment = Alignment.Start) {
+            Row(
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Txt(
+                    "${animPts.value.toInt()} pts",
+                    size = if (tight) 26 else 30,
+                    weight = FontWeight.W600,
+                    color = Color(0xFF221C19),
+                    maxLines = 1,
+                )
+                if (card.earnedPts > 0) {
+                    Txt(
+                        "+${card.earnedPts}",
+                        size = if (tight) 20 else 23,
+                        weight = FontWeight.W600,
+                        color = if (won) Color(0xFF9C7227) else Red,
+                        maxLines = 1,
+                    )
+                }
+            }
+
+            // Hand-drawn sumi brush underline animating left-to-right
+            Canvas(Modifier.width(if (tight) 124.dp else 144.dp).height(8.dp)) {
+                val p = brushProgress.value.coerceIn(0f, 1f)
+                if (p > 0.01f) {
+                    val endX = size.width * p
+                    val path = Path().apply {
+                        moveTo(2f, size.height * 0.62f)
+                        cubicTo(
+                            size.width * 0.3f * p,
+                            size.height * 0.34f,
+                            size.width * 0.7f * p,
+                            size.height * 0.44f,
+                            endX,
+                            size.height * 0.56f,
+                        )
+                    }
+                    drawPath(
+                        path = path,
+                        color = Color(0xFF221C19).copy(alpha = 0.82f),
+                        style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round),
+                    )
+                }
+            }
+
+            SansTxt(
+                card.goalLabel,
+                size = 12,
+                weight = FontWeight.W600,
+                color = if (isLeader) Color(0xFF9C7227) else InkSoft,
+                align = TextAlign.Start,
+                maxLines = 1,
+            )
         }
     }
 }

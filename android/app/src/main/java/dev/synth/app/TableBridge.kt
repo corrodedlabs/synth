@@ -11,6 +11,12 @@ object TableBridge {
     @Volatile
     var onPlay: ((String) -> Unit)? = null
 
+    @Volatile
+    var onUnplayable: ((String) -> Unit)? = null
+
+    @Volatile
+    var onRaise: ((String) -> Unit)? = null
+
     private var loaded = false
 
     /** The activity loads the native libraries before this is called. */
@@ -52,6 +58,16 @@ object TableBridge {
     @JvmStatic
     fun onCardPlayed(card: String) {
         main.post { onPlay?.invoke(card) }
+    }
+
+    @JvmStatic
+    fun onCardUnplayable(card: String) {
+        main.post { onUnplayable?.invoke(card) }
+    }
+
+    @JvmStatic
+    fun onCardRaised(card: String) {
+        main.post { onRaise?.invoke(card) }
     }
 
     @JvmStatic

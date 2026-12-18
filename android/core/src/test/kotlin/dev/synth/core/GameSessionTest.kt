@@ -925,6 +925,17 @@ class GameSessionTest {
     }
 
     @Test
+    fun `an idle standings disconnect stays quiet on the start screen`() = runTest {
+        val h = harness()
+        h.session.warmStandings("Asha")
+        settle(CONNECT_BEAT_MS)
+        h.session.dropConnection()
+        settle()
+        assertFalse(h.statuses.any { it.contains("Disconnected", ignoreCase = true) })
+        assertEquals(GamePhase.IDLE, h.state.phase)
+    }
+
+    @Test
     fun `a failed connect with no match reports and stays idle`() = runTest {
         val h = harness()
         h.failConnects = 1

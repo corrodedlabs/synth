@@ -7,7 +7,17 @@ import { Table } from "../scene/Table";
 import { SoundService } from "../utils/Sound";
 import { ZenCardTextures } from "../utils/ZenCardTextures";
 import { GameFeel } from "../ui/GameFeel";
-import { bidderDelta, handResultCopy, scoreText } from "../ui/HudModel";
+import {
+  bidderDelta,
+  bustReasonNote,
+  countHumanMembers,
+  handResultCopy,
+  isMatchDecided,
+  matchGoalNote,
+  matchPointsEarned,
+  matchWinBonus,
+  scoreText,
+} from "../ui/HudModel";
 import { playerProfile } from "../ui/PlayerProfile";
 import { ScoreHud } from "../ui/ScoreHud";
 import type { HudTrump } from "../ui/ScoreHud";
@@ -27,6 +37,7 @@ import {
   gameReducer,
   initialGameModel,
   isLegalPlay,
+  unplayableReason,
 } from "./GameModel";
 import { checkTable, forgetActiveMatch, GameSession, storedActiveMatch } from "./GameSession";
 import type { SessionIntent } from "./GameSession";
@@ -94,6 +105,10 @@ export class GameState {
   private finalHandLine = "";
   private hudValues = { score: 0, theirScore: 0, tricks: 0, theirTricks: 0, matchUs: 0, matchThem: 0 };
   private scoreTween: TWEEN.Tween<typeof this.hudValues> | null = null;
+  private raiseHintShown = false;
+  private handsWonInMatch = 0;
+  private lastMatchEarnedPts = 0;
+  private decidedFallbackTimer: number | null = null;
 
   constructor(sceneManager: SceneManager) {
     this.sceneManager = sceneManager;
@@ -107,10 +122,13 @@ export class GameState {
     this.zenTextures = new ZenCardTextures();
     this.dealerDeck = new DealerDeck(
       this.sceneManager.scene,
-      this.sceneManager.camera,
-      this.zenTextures.getBackTexture()
+      this.sceneManager.camera
     );
     this.dealerDeck.setKeepOut(() => this.textKeepOut());
+    void this.zenTextures.waitForLoad().then(
+      () => this.dealerDeck.setBackTexture(this.zenTextures.getFramedBackTexture()),
+      () => this.dealerDeck.setBackTexture(this.zenTextures.getFramedBackTexture())
+    );
     this.feel = new GameFeel(this.sound, () => this.pacing.profile());
 
     this.dragControls = new DragControls(
@@ -128,6 +146,16 @@ export class GameState {
         canPlay: (card) => this.cardIsPlayable(card),
         tryPlay: (card) => this.tryPlayCard(card),
         arrangementChanged: () => this.saveArrangement(),
+        onUnplayableTap: () => {
+          const why = unplayableReason(this.model);
+          if (why) this.ui.showPlayHint(why);
+        },
+        onCardRaised: () => {
+          if (!this.raiseHintShown && this.model.handNumber <= 1 && this.model.tricks + this.model.theirTricks === 0) {
+            this.raiseHintShown = true;
+            this.ui.showPlayHint("Tap again to play", 2000);
+          }
+        },
       }
     );
 
@@ -156,6 +184,13 @@ export class GameState {
       // a reload is the cleanest road home: the match is over, the stored
       // identity survives, and every scrap of scene state resets
       onGoHome: () => window.location.reload(),
+      onPlayAgain: () => {
+        const name = this.ui.currentPlayerName() || this.session?.displayName || "Player";
+        this.session?.destroy();
+        this.session = null;
+        this.dispatch({ _tag: "RoomLeft" });
+        this.playOnline(name);
+      },
       onCyclePacing: () => {
         const pacing = this.pacing.cycleSpeed();
         this.playArea.setPacing(pacing);
@@ -655,6 +690,9 @@ export class GameState {
           if (seat === 0) this.playedForUs = true;
         },
         standings: (data) => {
+          if (this.model.phase === "finished") {
+            this.ui.updateMatchOverStandings(data, this.lastMatchEarnedPts);
+          }
           if (!this.standingsPending) return;
           this.ui.clearStatus("Connecting…");
           this.ui.showStandings(data);
@@ -945,9 +983,17 @@ export class GameState {
     this.ui.status("You left the match.");
   }
 
+  private clearDecidedFallback() {
+    if (this.decidedFallbackTimer !== null) {
+      window.clearTimeout(this.decidedFallbackTimer);
+      this.decidedFallbackTimer = null;
+    }
+  }
+
   // Sweep every scrap of an in-progress game out of the scene and the
   // overlay; the model reset (RoomLeft / idle) happens in the reducer.
   private clearTableScene(clearArrangementStorage = true) {
+    this.clearDecidedFallback();
     this.feel.cancelAll();
     this.dealerDeck.clear();
     this.hand.cancelPendingDeals();
@@ -1455,11 +1501,13 @@ export class GameState {
         break;
 
       case "HandResult": {
-        // when a team has reached the target, match-over is already in
-        // flight — its panel and fanfare replace the between-hands ones
-        const decided =
-          this.model.matchUs >= this.model.matchTarget ||
-          this.model.matchThem >= this.model.matchTarget;
+        // when a team has reached +target or busted at -target, match-over is
+        // already in flight — its panel and fanfare replace the between-hands ones
+        const decided = isMatchDecided(
+          this.model.matchUs,
+          this.model.matchThem,
+          this.model.matchTarget
+        );
         const results = this.model.handResults;
         const matchSwing = results.length === 0 ? 0 : results[results.length - 1];
         const moved =
@@ -1468,6 +1516,8 @@ export class GameState {
         if (!decided && moved && this.feel.enabled) this.heldMatch = { ...this.shownMatch };
         this.renderScore(this.pacing.profile().scoreLandingMs); // match HUD segment just changed
         const bidderOurs = action.bidder === 0 || action.bidder === 2;
+        const handWon = bidderOurs ? action.made : !action.made;
+        if (handWon) this.handsWonInMatch += 1;
         const copy = handResultCopy({
           bidderName: this.seatName(action.bidder),
           bid: action.bid,
@@ -1476,38 +1526,65 @@ export class GameState {
           delta: action.delta ?? bidderDelta(matchSwing, bidderOurs),
           bidderIsOurs: bidderOurs,
         });
+        const showBetweenHands = () => {
+          const humans = countHumanMembers(this.model.members);
+          const winBonus = matchWinBonus(this.model.matchTarget, humans);
+          const goalInfo = matchGoalNote(
+            this.model.matchUs,
+            this.model.matchThem,
+            this.model.matchTarget,
+            winBonus
+          );
+          const note = `You ${scoreText(this.model.matchUs)} · Them ${scoreText(this.model.matchThem)} · ${goalInfo.text}`;
+          this.ui.setLeaveArmPrompt(
+            this.model.matchTarget - this.model.matchUs === 1
+              ? "1 from win — abandon?"
+              : "abandon the match?"
+          );
+          this.sound.result(handWon);
+          this.ui.status("");
+          const parts = this.ui.showHandResult(
+            copy,
+            note,
+            actingHostEmail(this.model.members) === (this.session?.email ?? ""),
+            humans <= 1 ? 5 : 8
+          );
+          const team = bidderOurs ? "us" : "them";
+          const land = () => {
+            this.heldMatch = null;
+            this.syncHud();
+            if (moved) this.feel.popPip(this.hud.pipFor(team));
+          };
+          if (this.feel.enabled) {
+            this.feel.handResult(parts, () => this.hud.pipFor(team), land);
+          } else {
+            land();
+          }
+        };
+        this.clearDecidedFallback();
         if (decided) {
-          this.finalHandLine = `${copy.seal === "MADE" ? "Made" : "Set"}: ${copy.detail}`;
+          const bust = bustReasonNote(
+            this.model.matchUs,
+            this.model.matchThem,
+            this.model.matchTarget
+          );
+          const handSummary = `${copy.seal === "MADE" ? "Made" : "Set"}: ${copy.detail}`;
+          this.finalHandLine = bust ? `${bust} · ${handSummary}` : handSummary;
+          // If an older server keeps the match running (e.g. without -target bust), fall back cleanly after 700ms.
+          this.decidedFallbackTimer = window.setTimeout(() => {
+            this.decidedFallbackTimer = null;
+            if (this.model.phase === "hand-finished") showBetweenHands();
+          }, 700);
           break;
         }
-        const handWon = bidderOurs ? action.made : !action.made;
-        const pointsLeft = this.model.matchTarget - this.model.matchUs;
-        const goalNote = pointsLeft === 1 ? "1 to win" : `First to ${this.model.matchTarget}`;
-        const note = `You ${scoreText(this.model.matchUs)} · Them ${scoreText(this.model.matchThem)} · ${goalNote}`;
-        this.sound.result(handWon);
-        this.ui.status("");
-        const parts = this.ui.showHandResult(
-          copy,
-          note,
-          actingHostEmail(this.model.members) === (this.session?.email ?? "")
-        );
-        const team = bidderOurs ? "us" : "them";
-        const land = () => {
-          this.heldMatch = null;
-          this.syncHud();
-          if (moved) this.feel.popPip(this.hud.pipFor(team));
-        };
-        if (this.feel.enabled) {
-          this.feel.handResult(parts, () => this.hud.pipFor(team), land);
-        } else {
-          land();
-        }
+        showBetweenHands();
         break;
       }
 
       case "HandReset":
         // the next deal is landing: clear the table but keep the seats,
         // their name labels, and the match HUD
+        this.clearDecidedFallback();
         this.feel.cancelAll();
         this.hand.cancelPendingDeals();
         this.dealerDeck.clear();
@@ -1532,7 +1609,11 @@ export class GameState {
         break;
 
       case "MatchOver": {
+        this.clearDecidedFallback();
+        this.heldMatch = null;
         this.feel.cancelAll();
+        this.playArea.clearTable();
+        this.ui.hideTrickOutcome();
         this.renderScore();
         this.resetArrangement();
         this.sound.fanfare(action.winner === "us");
@@ -1547,20 +1628,36 @@ export class GameState {
           : [];
         const rawName = (this.session?.displayName ?? "").trim().toLowerCase();
         const unnamed = rawName === "" || rawName === "player" || rawName === "guest";
-        this.feel.matchOver(
+        const humans = countHumanMembers(this.model.members);
+        const pts = matchPointsEarned(
           action.winner === "us",
-          this.ui.showMatchOver(
-            action.us,
-            action.them,
-            action.winner === "us",
-            action.hands,
-            this.model.matchTarget,
-            this.model.handResults,
-            team,
-            this.finalHandLine,
-            unnamed
-          )
+          this.handsWonInMatch,
+          this.model.matchTarget,
+          humans
         );
+        this.lastMatchEarnedPts = pts;
+        const pointsLine = pts > 0 ? `+${pts} standings pts` : "";
+        const bustLine = bustReasonNote(action.us, action.them, this.model.matchTarget);
+        const finalNote = this.finalHandLine || bustLine;
+        this.handsWonInMatch = 0;
+        this.ui.setLeaveArmPrompt("abandon the match?");
+        const won = action.winner === "us";
+        this.ui.showMatchOver(
+          action.us,
+          action.them,
+          won,
+          action.hands,
+          this.model.matchTarget,
+          this.model.handResults,
+          team,
+          finalNote,
+          unnamed,
+          pointsLine
+        );
+        this.session?.requestStandings("week");
+        if (won && this.feel.enabled) {
+          this.sound.bigThump();
+        }
         break;
       }
 

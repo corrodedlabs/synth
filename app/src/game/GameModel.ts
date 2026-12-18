@@ -430,6 +430,34 @@ export function isLegalPlay(model: GameModel, card: CardModel): boolean {
   return !model.hand.some((handCard) => handCard.suit === request.firstSuit);
 }
 
+const SUIT_LABEL: Record<Suit, string> = {
+  spades: "♠ Spades",
+  hearts: "♥ Hearts",
+  diamonds: "♦ Diamonds",
+  clubs: "♣ Clubs",
+};
+
+// Brief one-line explanation when a player taps an unplayable card.
+export function unplayableReason(model: GameModel): string | null {
+  if (model.phase !== "playing") return null;
+  const request = model.pendingRequest;
+  if (!request || request.kind !== "play") return "Wait for your turn";
+  if (
+    request.mustTrump &&
+    request.trumpSuit !== null &&
+    model.hand.some((handCard) => handCard.suit === request.trumpSuit)
+  ) {
+    return `Must play ${SUIT_LABEL[request.trumpSuit]} trump`;
+  }
+  if (
+    request.firstSuit !== null &&
+    model.hand.some((handCard) => handCard.suit === request.firstSuit)
+  ) {
+    return `Must follow ${SUIT_LABEL[request.firstSuit]}`;
+  }
+  return "Can't play this card";
+}
+
 // Host duties mid-match (the between-hands deal button) belong to the
 // original host — the last member in seat order — while their seat is
 // still human; a botted host seat passes the duty to the first human.
