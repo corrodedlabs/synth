@@ -418,7 +418,8 @@
 
 ;; A match is many hands: each hand moves only the bidding team's game
 ;; points — +1 made / -1 set for bids under 20, +2 / -2 from 20 up. The
-;; defenders never score. First team to +match-target+ wins the match.
+;; defenders never score. A team wins by reaching +target, or when the
+;; other team busts by dropping to -target.
 
 (define +match-target+ 6)
 
@@ -429,12 +430,16 @@
         (if made? 2 -2))))
 
 ;; 'evens, 'odds, or #f while the match is still going. Only one team's
-;; score moves per hand, so both reaching the target at once is impossible.
+;; score moves per hand, so both crossing a bound at once is impossible.
+;; The negative bust bound only applies when target > 0 (test overrides
+;; like MATCH-TARGET=0 keep ending on >= 0).
 (define match-winner
   (λ (evens odds #:target (target +match-target+))
     (cond
       [(>= evens target) 'evens]
       [(>= odds target) 'odds]
+      [(and (> target 0) (<= odds (- target))) 'evens]
+      [(and (> target 0) (<= evens (- target))) 'odds]
       [else #f])))
 
 
@@ -860,15 +865,28 @@
     (check-equal? (hand-game-points 28 #t) 2)
     (check-equal? (hand-game-points 28 #f) -2))
 
-  (test-case "the match ends when a team reaches the target"
+  (test-case "the match ends when a team reaches +target or busts at -target"
     (check-equal? (match-winner 0 0) #f)
     (check-equal? (match-winner 5 -4) #f)
+    (check-equal? (match-winner 5 -5) #f)
     (check-equal? (match-winner +match-target+ 3) 'evens)
     (check-equal? (match-winner -2 +match-target+) 'odds)
     (check-equal? (match-winner 7 0) 'evens)
+    ;; busting at -target (or past it on a 20+ bid) hands the match to the opponent
+    (check-equal? (match-winner 0 (- +match-target+)) 'evens)
+    (check-equal? (match-winner (- +match-target+) 1) 'odds)
+    (check-equal? (match-winner (- (add1 +match-target+)) 0) 'odds)
+    ;; quick matches (+/-2) end on bust too
+    (check-equal? (match-winner 0 -1 #:target 2) #f)
+    (check-equal? (match-winner 0 -2 #:target 2) 'evens)
+    (check-equal? (match-winner -2 0 #:target 2) 'odds)
     ;; the target is tunable (the server reads it from MATCH-TARGET)
     (check-equal? (match-winner 1 0 #:target 1) 'evens)
-    (check-equal? (match-winner 0 0 #:target 1) #f)))
+    (check-equal? (match-winner 0 -1 #:target 1) 'evens)
+    (check-equal? (match-winner 0 0 #:target 1) #f)
+    ;; target 0 keeps ending on >= 0 without triggering negative bust
+    (check-equal? (match-winner 0 -1 #:target 0) 'evens)
+    (check-equal? (match-winner -1 0 #:target 0) 'odds)))
 
 ;; sorts a deck into a canonical order for set comparisons in tests
 (define (sort-deck deck)

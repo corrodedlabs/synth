@@ -32,6 +32,9 @@
          record-search!
          recent-searches
          +search-days+
+         record-abandonment!
+         recent-abandonments
+         +abandonment-days+
          record-session!
          record-match-outcome!
          ops-metrics-json)
@@ -220,7 +223,21 @@
       points INTEGER NOT NULL,
       humans INTEGER NOT NULL DEFAULT 1)"
    "CREATE INDEX IF NOT EXISTS idx_standings_events_at
-      ON standings_events (at)"))
+      ON standings_events (at)"
+   ;; anonymous abandonment log: no email, name, player id, or table name
+   "CREATE TABLE IF NOT EXISTS match_abandonments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      at INTEGER NOT NULL,
+      platform TEXT NOT NULL,
+      mode TEXT NOT NULL,
+      target INTEGER NOT NULL,
+      humans INTEGER NOT NULL,
+      hand_number INTEGER NOT NULL,
+      stage TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      duration_s INTEGER NOT NULL)"
+   "CREATE INDEX IF NOT EXISTS idx_match_abandonments_at
+      ON match_abandonments (at)"))
 
 (define (upsert-player-name! c id name now)
   (unless (or (string=? id "") (unnamed-player? name))
@@ -585,6 +602,51 @@
                           limit)))))
 
 ;; ---------------------------------------------------------------------
+;; anonymous match abandonment diagnostics: where and why matches end
+;; early (abandonments.rkt prints a per-day summary). No email, name,
+;; player id, or room name is stored. Rows are kept 30 days.
+
+(define +abandonment-days+ 30)
+(define +abandonment-modes+ '(online private))
+(define +abandonment-stages+ '(bidding choosing-trump playing between-hands unknown))
+(define +abandonment-reasons+ '(leave disconnect-timeout pause-expired bot-died other))
+
+(define (record-abandonment! platform mode target humans hand-number stage reason duration-s
+                             #:at [at (current-seconds)])
+  (when (and (memq mode +abandonment-modes+)
+             (memq stage +abandonment-stages+)
+             (memq reason +abandonment-reasons+))
+    (let ((now (current-seconds))
+          (plat (normalize-platform platform))
+          (mode-s (symbol->string mode))
+          (stage-s (symbol->string stage))
+          (reason-s (symbol->string reason))
+          (dur (max 0 (inexact->exact (round duration-s)))))
+      (post! (λ (c)
+               (query-exec c "DELETE FROM match_abandonments WHERE at < $1"
+                           (- now (* +abandonment-days+ 86400)))
+               (query-exec c "INSERT INTO match_abandonments
+                              (at, platform, mode, target, humans, hand_number,
+                               stage, reason, duration_s)
+                              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)"
+                           at plat mode-s target humans hand-number stage-s reason-s dur))))))
+
+;; ((at platform mode target humans hand-number stage reason duration-s) ...),
+;; newest first
+(define (recent-abandonments limit)
+  (ask '()
+       (λ (c)
+         (map (λ (row)
+                (match (vector->list row)
+                  ((list at plat mode target humans hand stage reason dur)
+                   (list at plat (string->symbol mode) target humans hand
+                         (string->symbol stage) (string->symbol reason) dur))))
+              (query-rows c "SELECT at, platform, mode, target, humans,
+                                    hand_number, stage, reason, duration_s
+                             FROM match_abandonments ORDER BY id DESC LIMIT $1"
+                          limit)))))
+
+;; ---------------------------------------------------------------------
 ;; anonymous platform rollups for Corroded Ops (web vs. android):
 ;; keyed only by UTC day, platform and the existing random player id —
 ;; no PII, no cookies, honors app/public/privacy/index.html
@@ -929,6 +991,21 @@
       (check-equal? (hash-ref android 'avgFps) 58.5)
       (check-equal? (hash-ref custom 'unsupportedGpu24h) 1)
       (check-equal? (hash-ref custom 'abandonedMatchesWeb) 1)))
+
+  (test-case "abandonment log: anonymous rows, newest first, 30 days kept"
+    (let ((now (current-seconds)))
+      (record-abandonment! "android" 'online 2 1 1 'playing 'leave 95 #:at (- now 10))
+      (record-abandonment! "web" 'private 6 2 3 'between-hands 'disconnect-timeout 420 #:at (- now 5))
+      ;; invalid reason refused
+      (record-abandonment! "android" 'online 2 1 1 'playing 'bogus-reason 10 #:at now)
+      ;; older than 30 days: swept by the next write
+      (record-abandonment! "android" 'online 2 1 1 'bidding 'pause-expired 60
+                           #:at (- now (* 31 86400)))
+      (record-abandonment! "android" 'online 2 1 2 'bidding 'pause-expired 21600 #:at now)
+      (check-equal? (recent-abandonments 10)
+                    (list (list now "android" 'online 2 1 2 'bidding 'pause-expired 21600)
+                          (list (- now 5) "web" 'private 6 2 3 'between-hands 'disconnect-timeout 420)
+                          (list (- now 10) "android" 'online 2 1 1 'playing 'leave 95)))))
 
   (storage-stop!)
   (delete-file test-db))

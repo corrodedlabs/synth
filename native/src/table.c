@@ -1198,6 +1198,11 @@ void table_tap(Table *t, float x, float y, bool touch)
         if (!t->legal[card]) {
             /* An unplayable card under the finger shouldn't leave another raised. */
             tap->result = TABLE_TAP_UNPLAYABLE;
+            if (t->on_unplayable) {
+                char name[16];
+                table_card_name(card, name);
+                t->on_unplayable(t->user, name);
+            }
             return;
         }
         if (touch && !c->armed) {
@@ -1206,6 +1211,11 @@ void table_tap(Table *t, float x, float y, bool touch)
             c->armed = true;
             arrange_hand(t, 0.15f);
             tap->result = TABLE_TAP_RAISED;
+            if (t->on_raise) {
+                char name[16];
+                table_card_name(card, name);
+                t->on_raise(t->user, name);
+            }
             return;
         }
         char name[16];

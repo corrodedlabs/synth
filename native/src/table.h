@@ -133,8 +133,10 @@ typedef struct {
     float drag_x0, drag_y0;/* down position in view pixels */
     bool dragging;         /* moved past slop and lifting drag_card */
 
-    TableEventFn *on_play; /* "<suit>-<rank>" when a play is committed */
-    TableEventFn *on_log;  /* test output */
+    TableEventFn *on_play;       /* "<suit>-<rank>" when a play is committed */
+    TableEventFn *on_unplayable; /* "<suit>-<rank>" when an illegal card is tapped */
+    TableEventFn *on_raise;      /* "<suit>-<rank>" when a touch tap raises a legal card */
+    TableEventFn *on_log;        /* test output */
     void *user;
 } Table;
 

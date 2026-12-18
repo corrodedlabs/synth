@@ -1,4 +1,4 @@
-import type { TableState } from "../net/protocol";
+import type { StandingsData, StandingsRow, TableState } from "../net/protocol";
 // The score HUD, the result wording and the lobby seating as plain data, with
 // no DOM in sight, so the awkward cases (a negative score, a table to 2, a
 // seat nobody has taken yet) can be tested directly.
@@ -14,6 +14,123 @@ export function scoreText(value: number): string {
 export function signedText(value: number): string {
   if (value === 0) return "0";
   return value > 0 ? `+${value}` : `${MINUS}${-value}`;
+}
+
+// Mirrors game.rkt match-winner: +target wins, or -target busts when target > 0.
+export function isMatchDecided(us: number, them: number, target: number): boolean {
+  if (us >= target || them >= target) return true;
+  return target > 0 && (us <= -target || them <= -target);
+}
+
+// Mirrors storage.rkt standings bonus constants (Quick +10, Classic +15, 2+ humans +5).
+export function matchWinBonus(target: number, humans: number): number {
+  return (target >= 6 ? 15 : 10) + (humans >= 2 ? 5 : 0);
+}
+
+export function countHumanMembers(members: readonly string[]): number {
+  return members.filter((m) => !/^bot-\d+$/.test(m)).length;
+}
+
+export function matchGoalNote(
+  us: number,
+  them: number,
+  target: number,
+  winBonus?: number
+): { readonly text: string; readonly urgent: boolean } {
+  const bonus = winBonus && winBonus > 0 ? ` (+${winBonus} pts)` : "";
+  if (target - us === 1) return { text: `1 to win${bonus}`, urgent: true };
+  if (target > 0 && them <= -(target - 1)) {
+    return { text: `Set them to win${bonus}`, urgent: true };
+  }
+  if (target > 0 && us <= -(target - 1)) {
+    return { text: `On the brink (${MINUS}${target} busts)`, urgent: true };
+  }
+  return {
+    text: winBonus && winBonus > 0 ? `±${target} · win for +${winBonus} pts` : `+${target} wins · ${MINUS}${target} busts`,
+    urgent: false,
+  };
+}
+
+export function bustReasonNote(us: number, them: number, target: number): string {
+  if (target <= 0) return "";
+  if (them <= -target) return `They busted at ${scoreText(them)} — you win!`;
+  if (us <= -target) return `Busted at ${scoreText(us)}`;
+  return "";
+}
+
+export function matchPointsEarned(
+  weWon: boolean,
+  handsWon: number,
+  target: number,
+  humans: number
+): number {
+  return handsWon * 2 + (weWon ? matchWinBonus(target, humans) : 0);
+}
+
+export interface MatchStandingsCardData {
+  readonly rank: number;
+  readonly named: boolean;
+  readonly weeklyPoints: number;
+  readonly earnedPts: number;
+  readonly progress: number;
+  readonly goalLabel: string;
+  readonly neighbors: readonly StandingsRow[];
+}
+
+export function matchStandingsCard(
+  data: StandingsData,
+  earnedPts: number
+): MatchStandingsCardData {
+  const { you, rows } = data;
+  const named = you.named;
+  const rank = named ? you.rank : 0;
+  let progress = 1;
+  let goalLabel = "Leading this week ✦";
+  let neighbors: readonly StandingsRow[] = [];
+
+  if (named && rank > 0) {
+    const idx = rows.findIndex((r) => r.isYou || r.rank === rank);
+    if (rank === 1) {
+      progress = 1;
+      goalLabel = "Leading this week ✦";
+    } else {
+      const above = idx > 0 ? rows[idx - 1] : rows.find((r) => r.rank === rank - 1);
+      if (above) {
+        const gap = Math.max(1, above.points - you.points);
+        progress = Math.max(0.1, Math.min(1, you.points / Math.max(1, above.points)));
+        goalLabel = `${gap} pts to #${above.rank} ${above.name}`;
+      } else {
+        progress = 0.5;
+        goalLabel = `Rank #${rank} this week`;
+      }
+    }
+    if (idx >= 0) {
+      const start = Math.max(0, Math.min(idx - 1, rows.length - 3));
+      neighbors = rows.slice(start, start + 3);
+    } else {
+      neighbors = rows.slice(0, 3);
+    }
+  } else {
+    const potentialRank = rows.filter((r) => r.points > you.points).length + 1;
+    const above = potentialRank > 1 ? rows[potentialRank - 2] : undefined;
+    progress = above
+      ? Math.max(0.1, Math.min(1, you.points / Math.max(1, above.points)))
+      : you.points > 0
+        ? 1
+        : 0.15;
+    goalLabel = `Save a name to claim #${potentialRank}`;
+    neighbors = rows.slice(0, 2);
+  }
+
+  return {
+    rank,
+    named,
+    weeklyPoints: you.points,
+    earnedPts,
+    progress,
+    goalLabel,
+    neighbors,
+  };
 }
 
 export interface PipRow {

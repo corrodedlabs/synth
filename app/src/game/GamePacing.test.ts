@@ -4,7 +4,7 @@ import { GamePacing, gamePacing } from "./GamePacing";
 describe("gamePacing", () => {
   it("keeps each normal-speed presentation stage in order", () => {
     const pacing = gamePacing();
-    expect(pacing.bidPauseMs).toBe(3_000);
+    expect(pacing.bidPauseMs).toBe(2_400);
     expect(pacing.cardPauseMs).toBeGreaterThan(pacing.cardTravelMs);
     expect(pacing.dealCompleteMs).toBeGreaterThan(pacing.dealCardStaggerMs * 3);
     expect(pacing.trickResolveMs).toBeGreaterThanOrEqual(
@@ -28,7 +28,7 @@ describe("gamePacing", () => {
     const standard = gamePacing("standard");
     const quick = gamePacing("quick");
     const relaxed = gamePacing("relaxed");
-    expect(quick.bidPauseMs).toBe(2_160);
+    expect(quick.bidPauseMs).toBe(1_728);
     expect(quick.bidPauseMs).toBeLessThan(standard.bidPauseMs);
     expect(standard.bidPauseMs).toBeLessThan(relaxed.bidPauseMs);
     expect(quick.cardTravelMs).toBeLessThan(standard.cardTravelMs);
@@ -44,7 +44,7 @@ describe("gamePacing", () => {
     expect(pacing.dealCompleteMs).toBe(0);
     expect(pacing.shuffleMs).toBe(0);
     expect(pacing.dealRoundMs).toBe(0);
-    expect(pacing.bidPauseMs).toBe(3_000);
+    expect(pacing.bidPauseMs).toBe(2_400);
     expect(pacing.winnerRevealMs).toBeGreaterThanOrEqual(900);
   });
 });

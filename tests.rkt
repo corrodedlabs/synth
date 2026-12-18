@@ -1138,6 +1138,173 @@
        (close-scripted! b)
        (sleep 0.5)))
 
+   ;; --- Solo pause / auto-resume, turn-clock pause, expiry, abandonment log & bust rule ---
+
+   ;; A solo-vs-bot match suspends past RECONNECT-GRACE instead of aborting,
+   ;; redirects find-match with already-in-match, transparently auto-resumes
+   ;; on (rejoin <email>) with carried score and next hand, and logs explicit
+   ;; leave in match_abandonments.
+   (test-begin
+     (putenv "RECONNECT-GRACE" "2")
+     (putenv "SOLO-PAUSE-SECONDS" "60")
+     (let ((init-conn (connect-to-ws)))
+       (connect-user init-conn 'solo-pause-p1)
+       (check-equal? (create-room init-conn 'solo-pause-p1 'solo-pause-room 6)
+                     'room-created)
+       (let ((solo (spawn-scripted 'solo-pause-p1 init-conn)))
+         (for-each (λ (_) (send-msg init-conn '(add-bot-to-room solo-pause-room)))
+                   '(1 2 3))
+         (await solo
+                (λ (events)
+                  (findf (λ (m) (and (pair? m)
+                                     (eq? (car m) 'room-members)
+                                     (= (length (caddr m)) 4)))
+                         events))
+                #:label 'solo-pause-seated)
+         (send-msg init-conn '(start-game solo-pause-room))
+         (let ((hr (await solo (λ (events) (findf (tagged 'hand-result) events))
+                          #:timeout 30 #:label 'solo-pause-hand1)))
+           (define evens1 (result-ref hr 'evens))
+           (define odds1 (result-ref hr 'odds))
+           ;; disconnect while at the between-hands gate (no leave-game)
+           (close-scripted! solo)
+           ;; wait past the 2s grace so the match suspends and releases its bots
+           (sleep 3.5)
+           ;; match is paused on disk, not aborted (target=6 cannot end on hand 1)
+           (check-true (and (findf (λ (s)
+                                     (and (equal? (cdr (assq 'paused s)) #t)
+                                          (findf (λ (m) (equal? (car m) 'solo-pause-p1))
+                                                 (cdr (assq 'members s)))))
+                                   (load-live-matches))
+                            #t)
+                       "suspended solo match stays in live_matches with paused=#t")
+           ;; returning player connects fresh: find-match bounces to rejoin
+           (let ((conn (connect-to-ws)))
+             (connect-user conn 'solo-pause-p1)
+             (send-msg conn '(find-match solo-pause-p1))
+             (check-equal? (recv-until conn (tagged 'error))
+                           '(error already-in-match))
+             (send-msg conn '(rejoin solo-pause-p1))
+             (let* ((snap (recv-until conn (tagged 'game-snapshot)))
+                    (body (cadr snap)))
+               (check-equal? (cdr (assoc 'hand-number body)) 2
+                             "resumes at hand 2 after pausing between hands")
+               (check-equal? (cdr (assoc 'evens body)) evens1)
+               (check-equal? (cdr (assoc 'odds body)) odds1)
+               (check-equal? (cdr (assoc 'target body)) 6)
+               (check-equal? (cdr (assoc 'stage body)) 'bidding)
+               (check-equal? (length (cdr (assoc 'your-hand body))) 4)
+               (check-pred pair? (cdr (assoc 'request body))))
+             ;; explicit leave aborts immediately and logs abandonment diagnostics
+             (send-msg conn '(leave-game solo-pause-p1))
+             (recv-until conn (tagged 'game-aborted) #:attempts 30)
+             (sleep 0.5)
+             (let ((row (car (recent-abandonments 1))))
+               (check-equal? (list-ref row 2) 'private)
+               (check-equal? (list-ref row 3) 6)
+               (check-equal? (list-ref row 4) 1)
+               (check-equal? (list-ref row 5) 2)
+               (check-equal? (list-ref row 6) 'bidding)
+               (check-equal? (list-ref row 7) 'leave))
+             (ws-close! conn)))))
+     (putenv "SOLO-PAUSE-SECONDS" ""))
+
+   ;; While the sole human in a solo-vs-bot match is disconnected, the turn
+   ;; clock pauses so random cards are not auto-played before they reconnect.
+   (test-begin
+     (putenv "RECONNECT-GRACE" "8")
+     (putenv "TURN-SECONDS" "2")
+     (putenv "SOLO-PAUSE-SECONDS" "60")
+     (let ((solo (online-player 'solo-clock-p1 #:mute '(play-card))))
+       (send-msg (scripted-connection solo) '(find-match solo-clock-p1))
+       (await solo (λ (events) (findf (tagged 'play-card) events))
+              #:timeout 30 #:label 'solo-clock-play-turn)
+       ;; drop right on our card turn for 3s (> TURN-SECONDS=2, < GRACE=8)
+       (close-scripted! solo)
+       (sleep 3)
+       (let ((conn (connect-to-ws)))
+         (check-equal? (connect-user conn 'solo-clock-p1) 'user-reconnected)
+         (send-msg conn '(rejoin solo-clock-p1))
+         (let* ((snap (recv-until conn (tagged 'game-snapshot)))
+                (body (cadr snap)))
+           (check-equal? (cdr (assoc 'stage body)) 'playing)
+           (check-equal? (length (cdr (assoc 'your-hand body))) 8
+                         "turn clock paused during disconnect: no card auto-played")
+           (check-true (> (or (cdr (assoc 'turn-ends-in body)) 0) 0)))
+         (send-msg conn '(leave-game solo-clock-p1))
+         (recv-until conn (tagged 'game-aborted) #:attempts 30)
+         (ws-close! conn)))
+     (putenv "TURN-SECONDS" "")
+     (putenv "RECONNECT-GRACE" "2")
+     (putenv "SOLO-PAUSE-SECONDS" ""))
+
+   ;; A paused solo match that sits untouched past SOLO-PAUSE-SECONDS expires
+   ;; cleanly and logs pause-expired in match_abandonments.
+   (test-begin
+     (putenv "RECONNECT-GRACE" "1")
+     (putenv "SOLO-PAUSE-SECONDS" "2")
+     (let ((solo (online-player 'solo-exp-p1 #:mute '(request-bid))))
+       (send-msg (scripted-connection solo) '(find-match solo-exp-p1))
+       (await solo (λ (events) (findf (tagged 'request-bid) events))
+              #:timeout 10 #:label 'solo-exp-bid)
+       (close-scripted! solo)
+       ;; 1s grace to suspend + 2s pause window + 1s sweeper tick
+       (sleep 5.5)
+       (let ((conn (connect-to-ws)))
+         (connect-user conn 'solo-exp-p1)
+         (send-msg conn '(rejoin solo-exp-p1))
+         (check-equal? (recv-until conn (tagged 'no-running-game))
+                       '(no-running-game))
+         (ws-close! conn))
+       (let ((row (car (recent-abandonments 1))))
+         (check-equal? (list-ref row 2) 'online)
+         (check-equal? (list-ref row 5) 1)
+         (check-equal? (list-ref row 6) 'bidding)
+         (check-equal? (list-ref row 7) 'pause-expired)))
+     (putenv "RECONNECT-GRACE" "2")
+     (putenv "SOLO-PAUSE-SECONDS" ""))
+
+   ;; Symmetric bust rule in a real Quick (+/-2) match: dropping to -target
+   ;; ends the match immediately and awards the win to the opposing team.
+   (test-begin
+     (putenv "RECONNECT-GRACE" "30")
+     (save-live-match! 'bust-room
+                       '((room . bust-room)
+                         (online . #t)
+                         (started . 12345)
+                         (hand . 5)
+                         (evens . -1)
+                         (odds . 0)
+                         (target . 2)
+                         (members . ((bust-host . #f) (bot-b1 . #t)
+                                     (bot-b2 . #t) (bot-b3 . #t)))))
+     (restore-live-matches!)
+     (sleep 0.5)
+     (let* ((conn (connect-to-ws))
+            (_ (connect-user conn 'bust-host))
+            (_ (send-msg conn '(rejoin bust-host)))
+            (snap (recv-until conn (tagged 'game-snapshot)))
+            (body (cadr snap))
+            (initial-hand (cdr (assoc 'your-hand body)))
+            (req (cdr (assoc 'request body)))
+            ;; force an impossible 28 bid with naive play so evens (-1) gets set to -3 (<= -2)
+            (player (spawn-scripted 'bust-host conn
+                                    #:initial-hand initial-hand
+                                    #:smart? #f
+                                    #:mute '(request-bid))))
+       (unless (and (pair? req) (eq? (car req) 'request-bid))
+         (await player (λ (events) (findf (tagged 'request-bid) events))
+                #:timeout 10 #:label 'bust-bid-turn))
+       (send-msg conn '(put-bid bust-host 28))
+       (let ((over (await player (λ (events) (findf (tagged 'match-over) events))
+                          #:timeout 30 #:label 'bust-match-over)))
+         (check-equal? (cdr (assoc 'winner (cadr over))) 'odds
+                       "evens busting at <= -2 hands the Quick match to odds")
+         (check-true (<= (cdr (assoc 'evens (cadr over))) -2)))
+       (close-scripted! player)
+       (sleep 0.5))
+     (putenv "RECONNECT-GRACE" "2"))
+
    ;; stop server after tests, release the throwaway database
    (begin (*service*)
           (storage-stop!)

@@ -2,10 +2,17 @@ import { describe, expect, it } from "vitest";
 import {
   bidderDelta,
   bidOwnerLabel,
+  bustReasonNote,
+  countHumanMembers,
   handProgress,
   handResultCopy,
+  isMatchDecided,
   lineFraction,
   lobbySeats,
+  matchGoalNote,
+  matchPointsEarned,
+  matchStandingsCard,
+  matchWinBonus,
   pipRow,
   progressLabel,
   scoreText,
@@ -243,5 +250,78 @@ describe("invite link notes", () => {
     expect(unavailableNote("T", "full")).toBe("“T” is full. Play online, or open a table of your own.");
     expect(unavailableNote("T", "finished")).toBe("The match at “T” has finished. Play online, or open a table of your own.");
     expect(unavailableNote("T", "gone")).toBe("“T” isn't open any more. Play online, or open a table of your own.");
+  });
+});
+
+describe("bust rule & match payoff helpers", () => {
+  it("recognises both +target win and -target bust", () => {
+    expect(isMatchDecided(1, -1, 2)).toBe(false);
+    expect(isMatchDecided(2, 0, 2)).toBe(true);
+    expect(isMatchDecided(0, -2, 2)).toBe(true);
+    expect(isMatchDecided(-2, 0, 2)).toBe(true);
+    expect(isMatchDecided(-1, 0, 0)).toBe(true);
+  });
+
+  it("formats bust reasons and urgency notes", () => {
+    expect(bustReasonNote(0, -2, 2)).toBe("They busted at −2 — you win!");
+    expect(bustReasonNote(-2, 1, 2)).toBe("Busted at −2");
+    expect(bustReasonNote(2, 0, 2)).toBe("");
+    expect(matchGoalNote(1, 0, 2, 10)).toEqual({ text: "1 to win (+10 pts)", urgent: true });
+    expect(matchGoalNote(0, -1, 2, 10)).toEqual({ text: "Set them to win (+10 pts)", urgent: true });
+    expect(matchGoalNote(-1, 0, 2)).toEqual({ text: "On the brink (−2 busts)", urgent: true });
+  });
+
+  it("computes standings points earned", () => {
+    expect(countHumanMembers(["asha-1@game.local", "bot-1", "bot-2", "bot-3"])).toBe(1);
+    expect(matchWinBonus(2, 1)).toBe(10);
+    expect(matchWinBonus(6, 2)).toBe(20);
+    expect(matchPointsEarned(true, 2, 2, 1)).toBe(14);
+    expect(matchPointsEarned(false, 1, 2, 1)).toBe(2);
+  });
+
+  it("builds visual match-over standings card data", () => {
+    const rows = [
+      { rank: 1, name: "Arjun", points: 48, played: 4, won: 3, handsWon: 8, isYou: false },
+      { rank: 2, name: "Asha", points: 42, played: 3, won: 2, handsWon: 6, isYou: true },
+      { rank: 3, name: "Kavi", points: 31, played: 3, won: 1, handsWon: 5, isYou: false },
+      { rank: 4, name: "Nila", points: 18, played: 2, won: 1, handsWon: 2, isYou: false },
+    ];
+    const ranked = matchStandingsCard(
+      {
+        window: "week",
+        you: { rank: 2, name: "Asha", named: true, points: 42, played: 3, won: 2, handsPlayed: 9, handsWon: 6 },
+        rows,
+      },
+      12
+    );
+    expect(ranked.rank).toBe(2);
+    expect(ranked.goalLabel).toBe("6 pts to #1 Arjun");
+    expect(ranked.neighbors.map((r) => r.name)).toEqual(["Arjun", "Asha", "Kavi"]);
+    expect(ranked.progress).toBeCloseTo(42 / 48, 3);
+
+    const leader = matchStandingsCard(
+      {
+        window: "week",
+        you: { rank: 1, name: "Arjun", named: true, points: 48, played: 4, won: 3, handsPlayed: 11, handsWon: 8 },
+        rows: rows.map((r) => ({ ...r, isYou: r.rank === 1 })),
+      },
+      14
+    );
+    expect(leader.rank).toBe(1);
+    expect(leader.progress).toBe(1);
+    expect(leader.goalLabel).toBe("Leading this week ✦");
+
+    const unnamed = matchStandingsCard(
+      {
+        window: "week",
+        you: { rank: 0, name: "Player", named: false, points: 35, played: 2, won: 2, handsPlayed: 6, handsWon: 5 },
+        rows: rows.map((r) => ({ ...r, isYou: false })),
+      },
+      12
+    );
+    expect(unnamed.named).toBe(false);
+    expect(unnamed.rank).toBe(0);
+    expect(unnamed.goalLabel).toBe("Save a name to claim #3");
+    expect(unnamed.neighbors.length).toBe(2);
   });
 });

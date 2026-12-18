@@ -23,7 +23,9 @@
 
 #ifdef __ANDROID__
 #include <sys/system_properties.h>
-void bridge_card_played(const char *card);  /* jni.c */
+void bridge_card_played(const char *card);      /* jni.c */
+void bridge_card_unplayable(const char *card);  /* jni.c */
+void bridge_card_raised(const char *card);      /* jni.c */
 #endif
 
 /* The table needs nothing beyond the engine's base, and runs on the Vulkan 1.1 path too, so it reaches
@@ -184,6 +186,25 @@ static void on_play(void *user, const char *card)
     char line[64];
     snprintf(line, sizeof line, "play 0 %s", card);
     table_command(&app->table, line);
+#endif
+}
+
+static void on_unplayable(void *user, const char *card)
+{
+    (void)user;
+    nm_log("table: unplayable %s", card);
+#ifdef __ANDROID__
+    bridge_card_unplayable(card);
+#endif
+}
+
+static void on_raise(void *user, const char *card)
+{
+    (void)user;
+#ifdef __ANDROID__
+    bridge_card_raised(card);
+#else
+    (void)card;
 #endif
 }
 
@@ -403,6 +424,8 @@ int main(int argc, char **argv)
     static App app;
     table_init(&app.table);
     app.table.on_play = on_play;
+    app.table.on_unplayable = on_unplayable;
+    app.table.on_raise = on_raise;
     app.table.user = &app;
     Platform platform;
     platform_init(&platform, &(PlatformDesc){

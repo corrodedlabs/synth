@@ -764,10 +764,11 @@ class GameSession(
             decodeServerEvent(frame.getOrThrow())?.let(early::addLast)
         }
 
-        // heartbeat — dies with this coroutine when the session ends
+        // heartbeat — dies with this coroutine when the session ends, and stops once the match finishes
         val heartbeat = launch {
-            while (true) {
+            while (callbacks.getModel().phase != GamePhase.FINISHED) {
                 delay(PING_INTERVAL_MS)
+                if (callbacks.getModel().phase == GamePhase.FINISHED) break
                 send(ClientCommand.Ping)
             }
         }
@@ -1023,6 +1024,7 @@ class GameSession(
 
             is ServerEvent.MatchOver -> {
                 store.activeMatch = null
+                inRoom = false
                 val usEvens = myServerIndex % 2 == 0
                 dispatch(
                     GameAction.MatchOver(
@@ -1032,7 +1034,8 @@ class GameSession(
                         hands = event.hands,
                     )
                 )
-                return true
+                // Keep reading so post-match Standings and inline name claims receive their reply.
+                return false
             }
 
             is ServerEvent.PlayerDisconnected ->
@@ -1111,7 +1114,13 @@ class GameSession(
             is ServerEvent.ServerError -> return handleServerError(event.message)
 
             ServerEvent.Disconnected -> {
-                callbacks.status("Disconnected from the game server.")
+                if (callbacks.getModel().phase == GamePhase.FINISHED) {
+                    teardown()
+                    return true
+                }
+                if (!silentStandings && (inRoom || searching || pendingIntent != SessionIntent.STANDINGS)) {
+                    callbacks.status("Disconnected from the game server.")
+                }
                 goIdle()
                 return true
             }

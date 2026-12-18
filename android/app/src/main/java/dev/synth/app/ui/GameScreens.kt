@@ -309,8 +309,8 @@ private fun StartScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 // A narrow column leaves no margin for the unpicked card's tilt.
                 val cardWidth = if (inset < 44.dp) 124.dp else 132.dp
-                TargetChoice("Quick", "first to 2", target == 2, -2f, cardWidth, cardHeight, Modifier.testTag("target-quick")) { target = 2 }
-                TargetChoice("Classic", "first to 6", target == 6, 2f, cardWidth, cardHeight, Modifier.testTag("target-classic")) { target = 6 }
+                TargetChoice("Quick", "+2 wins · −2 busts", target == 2, -2f, cardWidth, cardHeight, Modifier.testTag("target-quick")) { target = 2 }
+                TargetChoice("Classic", "+6 wins · −6 busts", target == 6, 2f, cardWidth, cardHeight, Modifier.testTag("target-classic")) { target = 6 }
             }
             Spacer(Modifier.size(if (squeezed) 6.dp else if (compact) 10.dp else 16.dp))
             BigSealButton("Open a table", Modifier.testTag("create-button").then(buttonModifier), fontSize = buttonFont) {
@@ -1166,7 +1166,7 @@ private fun LobbyScreen(controller: GameController, shareInvite: (String) -> Uni
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Txt(model.roomName.orEmpty(), Modifier.padding(horizontal = 20.dp), size = if (tight) 22 else 26, weight = FontWeight.W500, maxLines = 1)
-                Txt("$kind, first to ${model.matchTarget}", size = if (tight) 15 else 17, opacity = 0.65f)
+                Txt("$kind, ±${model.matchTarget}", size = if (tight) 15 else 17, opacity = 0.65f)
                 Spacer(Modifier.size(if (tight) 2.dp else 8.dp))
                 if (wide) {
                     Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {

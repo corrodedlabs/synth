@@ -47,7 +47,7 @@ fun gamePacing(speed: GameSpeed = GameSpeed.STANDARD, reducedMotion: Boolean = f
             speed = speed,
             reducedMotion = true,
             // Removing motion must not remove the time needed to read an auction.
-            bidPauseMs = 3_000,
+            bidPauseMs = 2_400,
             cardPauseMs = 160,
             dealCardStaggerMs = 0,
             dealCompleteMs = 0,
@@ -64,28 +64,27 @@ fun gamePacing(speed: GameSpeed = GameSpeed.STANDARD, reducedMotion: Boolean = f
     }
 
     val scale = multiplier(speed)
-    val cardTravelMs = round(560 * scale)
-    val dealCardStaggerMs = round(82 * scale)
-    val winnerRevealMs = round(620 * scale)
-    val cardCollectMs = round(650 * scale)
-    val scoreLandingMs = round(280 * scale)
+    val cardTravelMs = round(470 * scale)
+    val dealCardStaggerMs = round(68 * scale)
+    val winnerRevealMs = round(520 * scale)
+    val cardCollectMs = round(540 * scale)
+    val scoreLandingMs = round(240 * scale)
 
     return GamePacingProfile(
         speed = speed,
         reducedMotion = false,
-        bidPauseMs = round(3_000 * scale),
+        bidPauseMs = round(2_400 * scale),
         // A card must finish its flight before a bot can visually answer.
-        cardPauseMs = max(cardTravelMs + 80, round(700 * scale)),
+        cardPauseMs = max(cardTravelMs + 80, round(580 * scale)),
         // The server sends two four-card deals. Let each fan settle before the
         // next auction or trump event is presented.
         dealCardStaggerMs = dealCardStaggerMs,
-        dealCompleteMs = dealCardStaggerMs * 3 + round(430 * scale),
-        // Gather, two overhand shuffles and a cut, then four packets of four:
-        // about two seconds in all at standard speed.
-        shuffleMs = round(3_600 * scale),
-        dealRoundMs = round(1_000 * scale),
+        dealCompleteMs = dealCardStaggerMs * 3 + round(360 * scale),
+        // Gather, two overhand shuffles and a cut, then four packets of four.
+        shuffleMs = round(3_000 * scale),
+        dealRoundMs = round(850 * scale),
         // All four cards remain readable before the winner is announced.
-        trickReadMs = round(1_200 * scale),
+        trickReadMs = round(1_020 * scale),
         // Winner reveal plus collection must finish before the next lead.
         trickResolveMs = winnerRevealMs + cardCollectMs + scoreLandingMs + 80,
         cardTravelMs = cardTravelMs,

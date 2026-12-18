@@ -40,7 +40,11 @@ import dev.synth.core.arrangedCardIds
 import dev.synth.core.canExposeTrump
 import dev.synth.core.gameReducer
 import dev.synth.core.isLegalPlay
+import dev.synth.core.isMatchDecided
+import dev.synth.core.countHumanMembers
+import dev.synth.core.matchPointsEarned
 import dev.synth.core.memberDisplayName
+import dev.synth.core.unplayableReason
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -103,6 +107,16 @@ class GameController(context: Context) : SessionCallbacks {
     var abandonedName by mutableStateOf<String?>(null)
         private set
     var moment by mutableStateOf<TableMoment?>(null)
+    var playHint by mutableStateOf<String?>(null)
+        private set
+    private var playHintClear: Runnable? = null
+    private var raiseHintShown = false
+    var handsWonInMatch by mutableStateOf(0)
+        private set
+    var matchStandings by mutableStateOf<StandingsData?>(null)
+        private set
+    var lastMatchEarnedPts by mutableStateOf(0)
+        private set
 
     // When our card is due (System.currentTimeMillis()): the last seconds show beside "Your turn".
     var turnDeadline by mutableStateOf<Long?>(null)
@@ -176,6 +190,34 @@ class GameController(context: Context) : SessionCallbacks {
 
     init {
         TableBridge.onPlay = { token -> playToken(token) }
+        TableBridge.onUnplayable = {
+            unplayableReason(uiModel)?.let { why ->
+                showPlayHint(why)
+                thump()
+            }
+        }
+        TableBridge.onRaise = {
+            if (!raiseHintShown && uiModel.handNumber <= 1 && uiModel.tricks + uiModel.theirTricks == 0) {
+                raiseHintShown = true
+                showPlayHint("Tap again to play", 2_000L)
+            }
+        }
+    }
+
+    fun showPlayHint(message: String, durationMs: Long = 1_600L) {
+        playHintClear?.let(handler::removeCallbacks)
+        playHint = message
+        val clear = Runnable {
+            if (playHint == message) playHint = null
+        }
+        playHintClear = clear
+        handler.postDelayed(clear, durationMs)
+    }
+
+    fun clearPlayHint() {
+        playHintClear?.let(handler::removeCallbacks)
+        playHintClear = null
+        playHint = null
     }
 
     private fun newSession() = GameSession(this, OkHttpSocketFactory(), store, serverUrl, scope)
@@ -330,6 +372,13 @@ class GameController(context: Context) : SessionCallbacks {
     fun abandonInterrupted() { click(); session.abandonInterruptedMatch() }
     fun sendEmote(id: String) { session.sendEmote(id) }
     fun goHome() { click(); statusText = ""; session.goHome() }
+    fun playAgain() {
+        click()
+        statusText = ""
+        session.goHome()
+        tableNote = null
+        session.findMatch(playerName)
+    }
     fun displayName(member: String): String = memberDisplayName(member)
 
     fun thump() { thumps++ }
@@ -399,6 +448,9 @@ class GameController(context: Context) : SessionCallbacks {
     override fun seatResolved() { abandonedName = null }
     override fun standings(data: StandingsData) {
         standingsCache[data.window] = data
+        if (uiModel.phase == GamePhase.FINISHED && data.window == StandingsWindow.WEEK) {
+            matchStandings = data
+        }
         if (prefetchAllPending && data.window == StandingsWindow.WEEK) {
             prefetchAllPending = false
             // Warm All Time over the same already-open socket so tab switching is instant too.
@@ -465,6 +517,8 @@ class GameController(context: Context) : SessionCallbacks {
                     clearMoments()
                     handResult = null
                     matchHands = null
+                    matchStandings = null
+                    lastMatchEarnedPts = 0
                 }
             }
             is GameAction.RoomLeft -> {
@@ -477,6 +531,10 @@ class GameController(context: Context) : SessionCallbacks {
                 clearMoments()
                 handResult = null
                 matchHands = null
+                matchStandings = null
+                lastMatchEarnedPts = 0
+                handsWonInMatch = 0
+                clearPlayHint()
             }
             is GameAction.SearchStarted, is GameAction.SearchUpdated -> searchHeardAt = SystemClock.uptimeMillis()
             is GameAction.HandDealt -> {
@@ -493,6 +551,7 @@ class GameController(context: Context) : SessionCallbacks {
                 if (current.hand.size == 8) dealOrder = current.hand.map { it.id }
             }
             is GameAction.CardPlayed -> {
+                if (action.playerIndex == 0) clearPlayHint()
                 // The auction is over once cards are down, and its seals would lie on top of them.
                 bidNotes.clear()
                 command("play ${action.playerIndex} ${token(action.card)}")
@@ -554,7 +613,12 @@ class GameController(context: Context) : SessionCallbacks {
                 standingsCache.clear()
                 onHandFinished?.invoke()
                 handResult = action
-                command(if (action.made == (action.bidder % 2 == 0)) "sound win" else "sound lose")
+                clearPlayHint()
+                val wonHand = action.made == (action.bidder % 2 == 0)
+                if (wonHand) handsWonInMatch += 1
+                if (!isMatchDecided(current.matchUs, current.matchThem, current.matchTarget)) {
+                    command(if (wonHand) "sound win" else "sound lose")
+                }
             }
             is GameAction.HandReset -> {
                 handResult = null
@@ -565,8 +629,16 @@ class GameController(context: Context) : SessionCallbacks {
             }
             is GameAction.MatchOver -> {
                 standingsCache.clear()
+                clearMoments()
+                clearPlayHint()
+                command("clear")
                 matchHands = action.hands
                 val won = action.winner == MatchSide.US
+                val humans = countHumanMembers(current.members)
+                lastMatchEarnedPts = matchPointsEarned(won, handsWonInMatch, current.matchTarget, humans)
+                handsWonInMatch = 0
+                matchStandings = null
+                session.requestStandings(StandingsWindow.WEEK)
                 command(if (won) "sound fanfare_win" else "sound fanfare_lose")
                 onMatchFinished?.invoke(won)
             }

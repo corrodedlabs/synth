@@ -193,6 +193,7 @@ export class GameSession {
   private inRoom = false;
   // Play online: the server has us in its pool, and has not seated us yet
   private searching = false;
+  private currentIntent: SessionIntent = "create-room";
   private joinedRoomName: string | null = null;
   private cardsInTrick = 0;
   private trickPoints = 0;
@@ -516,6 +517,7 @@ export class GameSession {
   // --- session program ---
 
   private program(intent: SessionIntent, joinRoom?: string): Effect.Effect<void, SocketError> {
+    this.currentIntent = intent;
     return Effect.gen(this, function* () {
       const { dispatch } = this.callbacks;
       dispatch({ _tag: "PhaseChanged", phase: "connecting" });
@@ -545,11 +547,13 @@ export class GameSession {
       // waiting for the browser to notice leaves the table frozen for a minute or more.
       yield* Effect.fork(
         Effect.forever(
-          Effect.gen(function* () {
+          Effect.gen(this, function* () {
             yield* Effect.sleep(PING_INTERVAL);
+            if (this.callbacks.getModel().phase === "finished") return;
             const sent = Date.now();
             socket.send({ _tag: "Ping" });
             yield* Effect.sleep(PONG_WAIT);
+            if (this.callbacks.getModel().phase === "finished") return;
             if (socket.isOpen() && socket.lastHeard() < sent) {
               console.warn("[ws] no answer to a ping: the connection is dead, reconnecting");
               socket.sever();
@@ -837,6 +841,7 @@ export class GameSession {
 
         case "MatchOver": {
           rememberActiveMatch(null);
+          this.inRoom = false;
           const usEvens = this.myServerIndex % 2 === 0;
           dispatch({
             _tag: "MatchOver",
@@ -845,7 +850,8 @@ export class GameSession {
             them: usEvens ? event.odds : event.evens,
             hands: event.hands,
           });
-          return true;
+          // Stay open so post-match Standings and inline name claims receive their reply.
+          return false;
         }
 
         case "PlayerDisconnected":
@@ -1040,7 +1046,12 @@ export class GameSession {
         }
 
         case "Disconnected":
-          this.callbacks.status("Disconnected from the game server.");
+          if (this.callbacks.getModel().phase === "finished") {
+            return true;
+          }
+          if (this.inRoom || this.searching || this.currentIntent !== "standings") {
+            this.callbacks.status("Disconnected from the game server.");
+          }
           dispatch({ _tag: "PhaseChanged", phase: "idle" });
           return true;
 

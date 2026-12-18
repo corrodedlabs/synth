@@ -5,7 +5,7 @@ import type { GamePacingProfile } from "../game/GamePacing";
 import { savePlayerName } from "../game/GameSession";
 import type { TableStatus } from "../game/GameSession";
 import type { StandingsData, StandingsRow, StandingsWindow, TableState } from "../net/protocol";
-import { lobbySeats, scoreText, searchSeats, seatsNote, secondsShown, signedText, unavailableNote } from "./HudModel";
+import { lobbySeats, matchGoalNote, matchStandingsCard, scoreText, searchSeats, seatsNote, secondsShown, unavailableNote } from "./HudModel";
 import type { HandResultCopy } from "./HudModel";
 import { memberDisplayName, playerProfile } from "./PlayerProfile";
 import type { PlayerProfile } from "./PlayerProfile";
@@ -38,6 +38,7 @@ export interface UiCallbacks {
   readonly onReplaceBot: () => void;
   readonly onEndMatch: () => void;
   readonly onGoHome: () => void;
+  readonly onPlayAgain: () => void;
   readonly onCyclePacing: () => GamePacingProfile;
   readonly onToggleMotion: () => GamePacingProfile;
   readonly onArrangePreset: (preset: ArrangementPreset) => void;
@@ -167,16 +168,24 @@ export class UiOverlay {
   private trumpPanel = element("trump-panel");
   private exposeButton = element("expose-button") as HTMLButtonElement;
   private resultPanel = element("result-panel");
+  private kintsugiHero = element("kintsugi-hero");
+  private kintsugiFx = element("kintsugi-fx") as HTMLCanvasElement;
+  private kintsugiEnsoRaf: number | null = null;
+  private kintsugiFxRaf: number | null = null;
   private resultTitle = element("result-title");
   private resultDetail = element("result-detail");
   private resultDelta = element("result-delta");
   private resultPts = element("result-pts");
+  private resultStandings = element("result-standings");
   private resultHands = element("result-hands");
   private resultClaim = element("result-claim") as HTMLFormElement;
   private resultClaimInput = element("result-claim-input") as HTMLInputElement;
   private resultClaimSaved = element("result-claim-saved");
   private nextHandButton = element("next-hand") as HTMLButtonElement;
+  private playHintEl = element("play-hint");
   private resultWait = element("result-wait");
+  private matchActions = element("match-actions");
+  private playAgainButton = element("play-again") as HTMLButtonElement;
   private goHomeButton = element("go-home") as HTMLButtonElement;
   private leaveMatchButton = element("leave-match") as HTMLButtonElement;
   private speedButton = element("speed-button") as HTMLButtonElement;
@@ -218,6 +227,10 @@ export class UiOverlay {
   private statusTimer: number | null = null;
   private tableMomentTimer: number | null = null;
   private leaveArmTimer: number | null = null;
+  private leaveArmPrompt = "abandon the match?";
+  private playHintTimer: number | null = null;
+  private autoDealTimer: number | null = null;
+  private autoDealRemaining = 0;
   private shareResetTimer: number | null = null;
   private joinTarget: string | null = null;
   private currentRoomName: string | null = null;
@@ -322,14 +335,8 @@ export class UiOverlay {
     });
 
     this.exposeButton.addEventListener("click", () => callbacks.onExpose());
-    this.nextHandButton.addEventListener("click", () => {
-      // one deal per gate: the button goes away as soon as it is used
-      // (the server also drains stale repeats)
-      this.hide(this.nextHandButton);
-      this.resultWait.textContent = "dealing…";
-      this.show(this.resultWait);
-      callbacks.onNextHand();
-    });
+    this.nextHandButton.addEventListener("click", () => this.triggerNextHand());
+    this.playAgainButton.addEventListener("click", () => callbacks.onPlayAgain());
     this.goHomeButton.addEventListener("click", () => callbacks.onGoHome());
 
     // leaving abandons the match for all four seats, so the first click
@@ -337,7 +344,7 @@ export class UiOverlay {
     this.leaveMatchButton.addEventListener("click", () => {
       if (!this.leaveMatchButton.classList.contains("armed")) {
         this.leaveMatchButton.classList.add("armed");
-        this.leaveMatchButton.textContent = "abandon the match?";
+        this.leaveMatchButton.textContent = this.leaveArmPrompt;
         this.leaveArmTimer = window.setTimeout(() => this.disarmLeaveMatch(), 4000);
         return;
       }
@@ -519,6 +526,10 @@ export class UiOverlay {
   // Your seat at the home table wears your initial as soon as you type it.
   refreshHomeAvatar() {
     this.homeAvatar.textContent = this.playerNameInput.value.trim().slice(0, 1).toUpperCase();
+  }
+
+  currentPlayerName(): string {
+    return this.playerNameInput.value.trim();
   }
 
   private clearNameError() {
@@ -1033,9 +1044,9 @@ export class UiOverlay {
       them.className = "them";
       them.textContent = scoreText(match.them);
       const goal = document.createElement("span");
-      const matchPoint = match.target - match.us === 1;
-      goal.className = matchPoint ? "goal match-point" : "goal";
-      goal.textContent = matchPoint ? "1 to win" : `First to ${match.target}`;
+      const goalInfo = matchGoalNote(match.us, match.them, match.target);
+      goal.className = goalInfo.urgent ? "goal match-point" : "goal";
+      goal.textContent = goalInfo.text;
       this.bidMatch.replaceChildren("You ", us, " · Them ", them, " · ", goal);
       this.show(this.bidMatch);
     } else {
@@ -1212,13 +1223,78 @@ export class UiOverlay {
     if (ownCall) this.uiLayer.style.setProperty("--own-call-rise", `${rise(ownCall)}px`);
   }
 
+  showPlayHint(message: string, durationMs = 1600) {
+    if (this.playHintTimer !== null) {
+      window.clearTimeout(this.playHintTimer);
+      this.playHintTimer = null;
+    }
+    this.playHintEl.textContent = message;
+    this.show(this.playHintEl);
+    this.playHintTimer = window.setTimeout(() => this.hidePlayHint(), durationMs);
+  }
+
+  hidePlayHint() {
+    if (this.playHintTimer !== null) {
+      window.clearTimeout(this.playHintTimer);
+      this.playHintTimer = null;
+    }
+    this.hide(this.playHintEl);
+  }
+
+  setLeaveArmPrompt(prompt: string) {
+    this.leaveArmPrompt = prompt;
+  }
+
+  private triggerNextHand() {
+    if (this.nextHandButton.classList.contains("hidden")) return;
+    this.cancelAutoDeal();
+    this.hide(this.nextHandButton);
+    this.resultWait.textContent = "dealing…";
+    this.show(this.resultWait);
+    this.callbacks.onNextHand();
+  }
+
+  private startAutoDeal(seconds: number) {
+    this.cancelAutoDeal();
+    if (seconds <= 0) {
+      this.nextHandButton.textContent = "Next hand";
+      return;
+    }
+    this.autoDealRemaining = seconds;
+    this.nextHandButton.textContent = `Next hand (${this.autoDealRemaining})`;
+    this.autoDealTimer = window.setInterval(() => {
+      this.autoDealRemaining -= 1;
+      if (this.autoDealRemaining <= 0) {
+        this.triggerNextHand();
+      } else {
+        this.nextHandButton.textContent = `Next hand (${this.autoDealRemaining})`;
+      }
+    }, 1000);
+  }
+
+  private cancelAutoDeal() {
+    if (this.autoDealTimer !== null) {
+      window.clearInterval(this.autoDealTimer);
+      this.autoDealTimer = null;
+    }
+    this.autoDealRemaining = 0;
+  }
+
   // Between hands: the verdict, the wording of its points, and either the
   // host's deal button or a waiting note for everyone else. Returns the parts
   // the effects animate. Everything is in place straight away.
-  showHandResult(copy: HandResultCopy, note: string, isHost: boolean) {
+  showHandResult(copy: HandResultCopy, note: string, isHost: boolean, autoDealSeconds = 5) {
+    this.cancelAutoDeal();
+    this.stopKintsugiAnim();
     this.resultPanel.classList.remove("match");
+    this.uiLayer.classList.remove("match-over-up");
+    this.hide(this.kintsugiHero);
+    this.hide(this.kintsugiFx);
     this.hide(this.resultTeam);
     this.hide(this.resultTitle);
+    this.show(this.resultSeal);
+    this.show(this.resultDetail);
+    this.show(this.resultNote);
     this.resultSeal.textContent = copy.seal;
     this.resultDetail.textContent = copy.detail;
     this.resultDelta.textContent = copy.points ?? "";
@@ -1226,13 +1302,16 @@ export class UiOverlay {
     this.resultNote.textContent = note;
     this.resultPts.textContent = "";
     this.hide(this.resultPts);
+    this.hide(this.resultStandings);
     this.hide(this.resultHands);
     this.hide(this.resultClaim);
     this.hide(this.resultClaimSaved);
+    this.hide(this.matchActions);
     this.hide(this.goHomeButton);
     if (isHost) {
       this.show(this.nextHandButton);
       this.hide(this.resultWait);
+      this.startAutoDeal(autoDealSeconds);
     } else {
       this.hide(this.nextHandButton);
       this.resultWait.textContent = "waiting for the host to deal…";
@@ -1250,45 +1329,99 @@ export class UiOverlay {
     ourGamePoints: number,
     theirGamePoints: number,
     weWon: boolean,
-    hands: number,
+    _hands: number,
     target: number,
-    handResults: readonly number[],
-    team: readonly PlayerProfile[],
-    finalHand = "",
-    unnamed = false
+    _handResults: readonly number[],
+    _team: readonly PlayerProfile[],
+    _finalHand = "",
+    unnamed = false,
+    pointsLine = ""
   ) {
+    this.cancelAutoDeal();
+    this.stopKintsugiAnim();
     this.resultPanel.classList.add("match");
-    this.resultTeam.replaceChildren(
-      ...team.map((profile) => {
-        const ring = document.createElement("div");
-        ring.className = `team-ring ${profile.isBot ? "bot" : "human"}`;
-        ring.textContent = profile.avatar;
-        ring.setAttribute("aria-label", profile.displayName);
-        return ring;
-      })
-    );
-    this.resultTeam.classList.toggle("hidden", team.length === 0);
-    this.resultTitle.textContent = weWon ? "You win the match" : "Match lost";
-    this.show(this.resultTitle);
-    this.resultSeal.textContent = `${scoreText(ourGamePoints)} – ${scoreText(theirGamePoints)}`;
-    this.resultDetail.textContent =
-      `first to ${target} · ${hands} hand${hands === 1 ? "" : "s"} played`;
-    this.resultNote.textContent = finalHand;
-    this.hide(this.resultPts);
-    // hand-by-hand swing chips — only when we saw every hand (a mid-match
-    // reconnect starts the tally over)
+    this.uiLayer.classList.add("match-over-up");
+
+    // Hide between-hand elements; keep DOM nodes intact for layout tests
+    this.hide(this.resultTeam);
+    this.hide(this.resultSeal);
+    this.resultDetail.textContent = "";
+    this.hide(this.resultDetail);
+    this.resultNote.textContent = "";
+    this.hide(this.resultNote);
     this.resultHands.innerHTML = "";
-    if (handResults.length === hands && hands > 0) {
-      for (const swing of handResults) {
-        const chip = document.createElement("span");
-        chip.className = `hand-chip ${swing > 0 ? "gain" : "loss"}`;
-        chip.textContent = signedText(swing);
-        this.resultHands.append(chip);
-      }
-      this.show(this.resultHands);
-    } else {
-      this.hide(this.resultHands);
+    this.hide(this.resultHands);
+
+    // Build Sumi-e Kintsugi Hero (3D flipping cards + lacquer disc + live-swept black Enso marker)
+    const bustLabel =
+      target > 0 && theirGamePoints <= -target
+        ? "THEY BUSTED"
+        : target > 0 && ourGamePoints <= -target
+          ? "BUSTED"
+          : "";
+    const scoreStr = `${scoreText(ourGamePoints)} – ${scoreText(theirGamePoints)}`;
+
+    const rays = document.createElement("div");
+    rays.className = weWon ? "ks-rays" : "ks-rays hidden";
+
+    const fan = document.createElement("div");
+    fan.className = "ks-fan-cards";
+    for (const side of ["left", "right"] as const) {
+      const slot = document.createElement("div");
+      slot.className = `ks-card-slot ${side}`;
+      const card3d = document.createElement("div");
+      card3d.className = weWon
+        ? `ks-card-3d flip-win-${side}`
+        : "ks-card-3d stay-facedown";
+      const face = document.createElement("div");
+      face.className = `ks-card-face ${side === "left" ? "jh" : "s9"}`;
+      const back = document.createElement("div");
+      back.className = "ks-card-back";
+      card3d.append(face, back);
+      slot.append(card3d);
+      fan.append(slot);
     }
+
+    const medallion = document.createElement("div");
+    medallion.className = "ks-medallion-wrap";
+    const disc = document.createElement("img");
+    disc.className = "ks-disc-layer";
+    disc.src = weWon ? "/textures/kintsugi-disc-win.webp" : "/textures/kintsugi-disc-loss.webp";
+    disc.alt = "";
+    const enso = document.createElement("img");
+    enso.className = "ks-enso-layer";
+    enso.src = weWon ? "/textures/kintsugi-enso-win.webp" : "/textures/kintsugi-enso-loss.webp";
+    enso.alt = "";
+    const sheen = document.createElement("div");
+    sheen.className = weWon ? "ks-medallion-sheen" : "ks-medallion-sheen hidden";
+
+    const overlay = document.createElement("div");
+    overlay.className = "ks-score-overlay";
+    const scoreEl = document.createElement("div");
+    scoreEl.className = weWon ? "ks-score-text" : "ks-score-text loss";
+    scoreEl.textContent = scoreStr;
+    overlay.append(scoreEl);
+    if (bustLabel) {
+      const bustEl = document.createElement("div");
+      bustEl.className = "ks-bust-stamp";
+      bustEl.textContent = bustLabel;
+      overlay.append(bustEl);
+    }
+    medallion.append(disc, enso, sheen, overlay);
+
+    this.kintsugiHero.replaceChildren(rays, fan, medallion);
+    this.kintsugiHero.onclick = () => {
+      this.kintsugiHero.classList.add("flick");
+      window.setTimeout(() => this.kintsugiHero.classList.remove("flick"), 360);
+    };
+    this.show(this.kintsugiHero);
+
+    this.resultTitle.textContent = weWon ? "You Win" : "Match Lost";
+    this.show(this.resultTitle);
+
+    this.resultPts.textContent = "";
+    this.hide(this.resultPts);
+
     this.hide(this.resultClaimSaved);
     if (unnamed) {
       this.resultClaimInput.value = "";
@@ -1296,29 +1429,327 @@ export class UiOverlay {
     } else {
       this.hide(this.resultClaim);
     }
+    // Keep a fixed-height reserved slot from Frame 0 so arriving Standings never shifts the medallion.
+    this.resultStandings.innerHTML = pointsLine
+      ? `<div class="ks-rank-placeholder">${pointsLine}</div>`
+      : "";
+    this.show(this.resultStandings);
     this.hide(this.nextHandButton);
     this.hide(this.resultWait);
     this.hide(this.resultDelta);
+    this.show(this.matchActions);
     this.show(this.goHomeButton);
     this.showResultPanel();
+    this.startKintsugiAnim(weWon, enso, medallion);
     return { team: this.resultTeam, title: this.resultTitle, seal: this.resultSeal };
+  }
+
+  private isReducedMotion(): boolean {
+    return (
+      document.documentElement.classList.contains("reduced-motion") ||
+      Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches)
+    );
+  }
+
+  private stopKintsugiAnim() {
+    if (this.kintsugiEnsoRaf !== null) {
+      window.cancelAnimationFrame(this.kintsugiEnsoRaf);
+      this.kintsugiEnsoRaf = null;
+    }
+    if (this.kintsugiFxRaf !== null) {
+      window.cancelAnimationFrame(this.kintsugiFxRaf);
+      this.kintsugiFxRaf = null;
+    }
+  }
+
+  private startKintsugiAnim(won: boolean, ensoEl: HTMLElement, medallionEl: HTMLElement) {
+    this.stopKintsugiAnim();
+    if (this.isReducedMotion()) {
+      ensoEl.style.webkitMaskImage = "none";
+      ensoEl.style.maskImage = "none";
+      this.hide(this.kintsugiFx);
+      return;
+    }
+
+    this.show(this.kintsugiFx);
+    const canvas = this.kintsugiFx;
+    const panelRect = this.resultPanel.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const cw = Math.max(320, Math.round(panelRect.width));
+    const ch = Math.max(420, Math.round(panelRect.height));
+    canvas.width = cw * dpr;
+    canvas.height = ch * dpr;
+    const ctx = canvas.getContext("2d");
+    if (ctx) ctx.scale(dpr, dpr);
+
+    interface KsParticle {
+      x: number;
+      y: number;
+      vx: number;
+      vy: number;
+      r: number;
+      rot: number;
+      vrot: number;
+      flake: boolean;
+      color: string;
+      life: number;
+      decay: number;
+    }
+    interface KsMote {
+      x: number;
+      y: number;
+      vx: number;
+      vy: number;
+      r: number;
+      phase: number;
+    }
+    const particles: KsParticle[] = [];
+    const motes: KsMote[] = [];
+    if (won) {
+      for (let i = 0; i < 16; i++) {
+        motes.push({
+          x: Math.random() * cw,
+          y: Math.random() * ch,
+          vy: -(0.16 + Math.random() * 0.24),
+          vx: (Math.random() - 0.5) * 0.15,
+          r: 1.1 + Math.random() * 1.8,
+          phase: Math.random() * Math.PI * 2,
+        });
+      }
+    }
+
+    const setEnsoMask = (deg: number) => {
+      if (deg <= 0) {
+        const mask = "conic-gradient(from 188deg at 50.6% 48.2%, transparent 0deg, transparent 360deg)";
+        ensoEl.style.webkitMaskImage = mask;
+        ensoEl.style.maskImage = mask;
+      } else if (deg >= 360) {
+        ensoEl.style.webkitMaskImage = "none";
+        ensoEl.style.maskImage = "none";
+        ensoEl.classList.add("alive");
+      } else {
+        const soft = Math.min(360, deg + 18);
+        const mask = `conic-gradient(from 188deg at 50.6% 48.2%, #000 0deg, #000 ${deg.toFixed(1)}deg, transparent ${soft.toFixed(1)}deg, transparent 360deg)`;
+        ensoEl.style.webkitMaskImage = mask;
+        ensoEl.style.maskImage = mask;
+      }
+    };
+    setEnsoMask(0);
+
+    const tStart = performance.now() + 230;
+    const sweepDur = 560;
+    let lastSprayDeg = 0;
+
+    const animateEnso = (now: number) => {
+      if (now < tStart) {
+        this.kintsugiEnsoRaf = window.requestAnimationFrame(animateEnso);
+        return;
+      }
+      const t = Math.min(1, (now - tStart) / sweepDur);
+      const eased = 1 - Math.pow(1 - t, 2.35);
+      const deg = eased * 360;
+      setEnsoMask(deg);
+      ensoEl.style.transform = t < 1 ? `rotate(${(-7 * (1 - eased)).toFixed(2)}deg)` : "";
+
+      if (ctx && deg > 10 && deg < 342 && deg - lastSprayDeg >= (won ? 6 : 16)) {
+        lastSprayDeg = deg;
+        const pRect = this.resultPanel.getBoundingClientRect();
+        const mRect = medallionEl.getBoundingClientRect();
+        const cx = mRect.left - pRect.left + mRect.width * 0.506;
+        const cy = mRect.top - pRect.top + mRect.height * 0.482;
+        const brushRadius = mRect.width * 0.345;
+        const rad = (188 + deg - 90) * (Math.PI / 180);
+        const tx = cx + Math.cos(rad) * brushRadius;
+        const ty = cy + Math.sin(rad) * brushRadius;
+        const tanX = -Math.sin(rad);
+        const tanY = Math.cos(rad);
+        const outX = Math.cos(rad);
+        const outY = Math.sin(rad);
+        const count = won ? 2 : 1;
+        for (let k = 0; k < count; k++) {
+          const spd = won ? 1.5 + Math.random() * 3.2 : 0.8 + Math.random() * 1.3;
+          const spread = (Math.random() - 0.35) * 1.35;
+          const isGold = won && Math.random() < 0.48;
+          const isRed = won && !isGold && Math.random() < 0.18;
+          particles.push({
+            x: tx + (Math.random() - 0.5) * 8,
+            y: ty + (Math.random() - 0.5) * 8,
+            vx: (tanX * 0.72 + outX * (0.55 + spread)) * spd,
+            vy: (tanY * 0.72 + outY * (0.55 + spread)) * spd,
+            r: isGold ? 1.7 + Math.random() * 2.9 : 1.2 + Math.random() * 2.8,
+            rot: Math.random() * Math.PI,
+            vrot: (Math.random() - 0.5) * 0.18,
+            flake: isGold,
+            color: isGold ? "#d9ac52" : isRed ? "#a33c2e" : "#1c1714",
+            life: 1,
+            decay: 0.014 + Math.random() * 0.014,
+          });
+        }
+      }
+      if (t < 1) {
+        this.kintsugiEnsoRaf = window.requestAnimationFrame(animateEnso);
+      } else {
+        this.kintsugiEnsoRaf = null;
+      }
+    };
+    this.kintsugiEnsoRaf = window.requestAnimationFrame(animateEnso);
+
+    if (ctx) {
+      const renderFx = () => {
+        ctx.clearRect(0, 0, cw, ch);
+        for (const m of motes) {
+          m.x += m.vx;
+          m.y += m.vy;
+          m.phase += 0.025;
+          if (m.y < -10) {
+            m.y = ch + 10;
+            m.x = Math.random() * cw;
+          }
+          ctx.globalAlpha = 0.13 + Math.sin(m.phase) * 0.1;
+          ctx.fillStyle = "#cfa049";
+          ctx.beginPath();
+          ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        let aliveParticles = 0;
+        for (const p of particles) {
+          if (p.life <= 0) continue;
+          aliveParticles++;
+          p.x += p.vx;
+          p.y += p.vy;
+          p.vx *= 0.95;
+          p.vy = p.vy * 0.95 + 0.04;
+          p.rot += p.vrot;
+          p.life -= p.decay;
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, p.life * 0.88);
+          ctx.translate(p.x, p.y);
+          ctx.rotate(p.rot);
+          ctx.fillStyle = p.color;
+          if (p.flake) {
+            ctx.fillRect(-p.r, -p.r * 0.55, p.r * 2, p.r * 1.1);
+          } else {
+            ctx.beginPath();
+            ctx.arc(0, 0, p.r, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.restore();
+        }
+        ctx.globalAlpha = 1;
+        if (won || aliveParticles > 0 || this.kintsugiEnsoRaf !== null) {
+          this.kintsugiFxRaf = window.requestAnimationFrame(renderFx);
+        } else {
+          this.kintsugiFxRaf = null;
+        }
+      };
+      this.kintsugiFxRaf = window.requestAnimationFrame(renderFx);
+    }
+  }
+
+  updateMatchOverStandings(data: StandingsData, earnedPts: number) {
+    if (!this.resultPanel.classList.contains("match")) return;
+    const card = matchStandingsCard(data, earnedPts);
+    this.hide(this.resultPts);
+    if (card.named) {
+      this.hide(this.resultClaim);
+      this.hide(this.resultClaimSaved);
+    }
+
+    const isLeader = card.named && card.rank === 1;
+    const row = document.createElement("div");
+    row.className = "ks-rank-row";
+
+    const coin = document.createElement("div");
+    coin.className = isLeader
+      ? "ks-rank-coin leader"
+      : card.named && card.rank > 0
+        ? "ks-rank-coin"
+        : "ks-rank-coin unranked";
+    const coinNum = document.createElement("span");
+    coinNum.className = "ks-rank-coin-num";
+    coinNum.textContent = card.named && card.rank > 0 ? `#${card.rank}` : "—";
+    coin.append(coinNum);
+
+    const copy = document.createElement("div");
+    copy.className = "ks-rank-copy";
+
+    const nums = document.createElement("div");
+    nums.className = "ks-rank-nums";
+    const total = document.createElement("span");
+    total.className = "ks-pts-total";
+    const startPts = Math.max(0, card.weeklyPoints - card.earnedPts);
+    const reduced = this.isReducedMotion();
+    total.textContent = `${reduced || card.earnedPts <= 0 ? card.weeklyPoints : startPts} pts`;
+    nums.append(total);
+
+    if (card.earnedPts > 0) {
+      const gain = document.createElement("span");
+      gain.className = "ks-pts-gain";
+      gain.textContent = `+${card.earnedPts}`;
+      nums.append(gain);
+    }
+
+    const svgNS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(svgNS, "svg");
+    svg.setAttribute("class", "ks-brush-line");
+    svg.setAttribute("viewBox", "0 0 156 10");
+    svg.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS(svgNS, "path");
+    path.setAttribute("class", "ks-brush-path");
+    path.setAttribute("d", "M2 6 C 46 3.5, 108 4.2, 154 5.5");
+    path.setAttribute("fill", "none");
+    path.setAttribute("stroke", "#221c19");
+    path.setAttribute("stroke-width", "2.6");
+    path.setAttribute("stroke-linecap", "round");
+    path.setAttribute("opacity", "0.82");
+    svg.append(path);
+
+    const sub = document.createElement("div");
+    sub.className = isLeader ? "ks-rank-sub leader" : "ks-rank-sub";
+    sub.textContent = card.goalLabel;
+
+    copy.append(nums, svg, sub);
+    row.append(coin, copy);
+    this.resultStandings.replaceChildren(row);
+    this.show(this.resultStandings);
+
+    if (!reduced && card.earnedPts > 0) {
+      window.setTimeout(() => {
+        const t0 = performance.now();
+        const dur = 560;
+        const tick = (now: number) => {
+          const p = Math.min(1, (now - t0) / dur);
+          const eased = 1 - Math.pow(1 - p, 3);
+          total.textContent = `${Math.round(startPts + (card.weeklyPoints - startPts) * eased)} pts`;
+          if (p < 1) window.requestAnimationFrame(tick);
+        };
+        window.requestAnimationFrame(tick);
+      }, 420);
+    }
   }
 
   private showResultPanel() {
     this.hideTableMoment();
+    this.hidePlayHint();
     this.show(this.resultPanel);
     this.uiLayer.classList.add("result-up");
   }
 
   hideResult() {
+    this.cancelAutoDeal();
+    this.stopKintsugiAnim();
     this.hideTableMoment();
     this.hide(this.resultPanel);
-    this.uiLayer.classList.remove("result-up");
+    this.uiLayer.classList.remove("result-up", "match-over-up");
   }
 
   // Someone walked out (or timed out of their reconnect grace): the
   // survivors choose between a bot replacement and ending the match.
   showAbandonPanel(name: string) {
+    this.cancelAutoDeal();
+    if (!this.nextHandButton.classList.contains("hidden")) {
+      this.nextHandButton.textContent = "Next hand";
+    }
     this.abandonText.textContent = `${name} abandoned the match.`;
     this.show(this.abandonPanel);
   }
@@ -1333,9 +1764,11 @@ export class UiOverlay {
     if (this.resultPanel.classList.contains("hidden")) return;
     if (this.goHomeButton.classList.contains("hidden") === false) return; // match-over panel
     if (isActingHost) {
+      this.nextHandButton.textContent = "Next hand";
       this.show(this.nextHandButton);
       this.hide(this.resultWait);
     } else {
+      this.cancelAutoDeal();
       this.hide(this.nextHandButton);
       this.resultWait.textContent = "waiting for the host to deal…";
       this.show(this.resultWait);
