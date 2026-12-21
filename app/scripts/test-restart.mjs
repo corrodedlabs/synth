@@ -89,7 +89,8 @@ console.log(
 );
 
 // the deploy: kill the server, bring it back
-execSync("pkill -f 'racket server.rkt --port 8082' || true", { shell: "/bin/bash" });
+// ([r]acket: so the pattern doesn't match the shell that runs it)
+execSync("pkill -f '[r]acket server.rkt --port 8082' || true", { shell: "/bin/bash" });
 await page.waitForTimeout(1500);
 spawn("racket", ["server.rkt", "--port", "8082"], {
   cwd: REPO,

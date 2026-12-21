@@ -160,8 +160,10 @@ cd app && VITE_SERVER_URL=ws://localhost:8080/test npm run build && npm run prev
 - Tables disappear from the "open tables" list the moment their game starts,
   and bots are released (connections closed) when a game ends, when they are
   kicked, or when their table closes.
-- There is still no auth: identity is the self-reported email the client
-  generates. Fine for a friendly game server; do not store anything sensitive.
+- There is no login: a player is an email the app generates, plus a random key it makes on the device.
+  The server keeps a hash of the key and refuses anyone else who sends that id, and it shows an email only
+  to its owner (`docs/agents/architecture-backend.md`, "Who sees whose email"). Android apps from before
+  keys send none, so their players are recognised by id alone. Do not store anything sensitive.
 - Mid-game reconnection: a refreshed or briefly dropped player has
   `RECONNECT-GRACE` seconds (default 45) to come back. Their identity lives
   in localStorage, so the reloaded page auto-rejoins: the server rebinds the

@@ -8,9 +8,15 @@
 (require racket/port)
 (require racket/serialize)
 (require racket/match)
+(require (only-in web-server/http headers-assq* header-value))
 
 (provide start-service
-         restore-live-matches!)
+         restore-live-matches!
+         ;; for tests
+         address-key
+         allow-unproven-id?
+         +unproven-ids+
+         +unproven-window+)
 
 (define port 8081)
 (define idle-timeout #f)
@@ -60,11 +66,51 @@
 
 ;; the player each connection has shown it may play as (connect-user), as a
 ;; string. A message that names a player is only taken from their own
-;; connection: everyone at a table knows everyone else's email.
+;; connection.
 (define *connection-players* (make-hasheq))
 
 (define (connection-player connection)
   (hash-ref *connection-players* connection #f))
+
+;; Where a connection comes from, as Fly's proxy reports it (it replaces any
+;; value a caller sends), or #f when there is no proxy: local runs and tests.
+;; An IPv6 caller holds a whole /64, so that part stands for them.
+(define (connection-address connection)
+  (define header (headers-assq* #"Fly-Client-IP" (ws-conn-headers connection)))
+  (and header (address-key (bytes->string/latin-1 (header-value header)))))
+
+(define (address-key address)
+  (define groups (string-split address ":" #:trim? #f))
+  (if (> (length groups) 2)
+      (string-join (take (append groups (make-list 4 "")) 4) ":")
+      address))
+
+;; An id nobody has proven yet (new, or from an app that sends no key) is taken
+;; on trust, so trying many could hit on a real player's. One address gets this
+;; many different ones per window: plenty for people sharing a network.
+(define +unproven-ids+ 60)
+(define +unproven-window+ 600) ; seconds
+(define *unproven-ids* (make-hash)) ; address -> (id -> when it was first used)
+(define *unproven-lock* (make-semaphore 1))
+
+(define (allow-unproven-id? address id #:now (now (current-seconds)))
+  (or (not address)
+      (call-with-semaphore
+       *unproven-lock*
+       (λ ()
+         (for* (((_ ids) (in-hash *unproven-ids*))
+                (old (for/list (((i at) (in-hash ids))
+                                #:when (> (- now at) +unproven-window+))
+                       i)))
+           (hash-remove! ids old))
+         (for ((a (hash-keys *unproven-ids*))
+               #:when (hash-empty? (hash-ref *unproven-ids* a)))
+           (hash-remove! *unproven-ids* a))
+         (let ((ids (hash-ref! *unproven-ids* address make-hash)))
+           (cond
+             ((hash-has-key? ids id) #t)
+             ((>= (hash-count ids) +unproven-ids+) #f)
+             (else (hash-set! ids id now) #t)))))))
 
 (define (connection-handler c state)
   (displayln  (format "handler called ~a" c))
@@ -81,7 +127,7 @@
           (else
            (define (answer)
              (displayln (format "m is ~a" (loggable m)))
-             (let ((data (dispatch c m)))
+             (let ((data (datum-for (connection-player c) (dispatch c m))))
                (with-handlers ((exn:fail? void)) ; peer may be gone by now
                  (ws-send! c
                            (with-output-to-string (λ () (write data)))))))
@@ -109,6 +155,9 @@
            remove-user
            users-with-connection
            bot-name?
+           public-email
+           email-for
+           datum-for
            bot-key
            bot-user?
            release-user
@@ -125,6 +174,7 @@
   (require racket/async-channel)
   (require racket/random)
   (require (only-in file/sha1 bytes->hex-string))
+  (require (only-in "./storage.rkt" email->player-id email->player-name))
   (require "./client.rkt")
 
   ;; represents a connected user — one struct per identity, shared by the
@@ -201,6 +251,63 @@
 
   (define (bot-user? u)
     (bot-name? (user-email u)))
+
+  ;; Knowing a player's email is halfway to being them, above all in apps that
+  ;; send no key, so only its owner is ever sent it. Everyone else gets a
+  ;; stand-in that looks the same (the name in front, six characters behind, for
+  ;; the avatar colour) and is good for nothing but naming whom to kick. The
+  ;; secret is new on every start: a stand-in only has to last as long as a table.
+  (define mask-secret (crypto-random-bytes 32))
+  (define +mask-digits+ "0123456789abcdefghijklmnopqrstuvwxyz")
+
+  (define (masked-id id)
+    (define digest
+      (sha256-bytes (bytes-append mask-secret (string->bytes/utf-8 id))))
+    (list->string
+     (for/list ((byte (in-bytes digest 0 6)))
+       (string-ref +mask-digits+ (remainder byte (string-length +mask-digits+))))))
+
+  (define (public-email email)
+    (if (bot-name? email)
+        email
+        (format "~a-~a@game.local"
+                (email->player-name email)
+                (masked-id (email->player-id email)))))
+
+  ;; an email as this viewer (an email, or #f for a stranger) may see it;
+  ;; "" is an empty seat
+  (define (email-for viewer email)
+    (if (or (equal? email "")
+            (and viewer (equal? (format "~a" viewer) (format "~a" email))))
+        email
+        (public-email email)))
+
+  ;; a message as this viewer may see it. Every message that names players must
+  ;; be listed here; the "no real ids" test in tests.rkt watches for one that isn't.
+  (define (datum-for viewer datum)
+    (define (show email) (email-for viewer email))
+    (define (show-fields alist)
+      (for/list ((field alist))
+        (case (car field)
+          ((host) (cons 'host (show (cdr field))))
+          ((members) (cons 'members (map show (cdr field))))
+          (else field))))
+    (match datum
+      ((list 'active-rooms rooms) (list 'active-rooms (map show-fields rooms)))
+      ((list 'room-members name members target)
+       (list 'room-members name (map show members) target))
+      ((list 'room-members name members target seats)
+       (list 'room-members name (map show members) target (map show seats)))
+      ((list (and tag (or 'game-snapshot 'search-status)) fields)
+       (list tag (show-fields fields)))
+      ((list 'room-details fields) (list 'room-details (show-fields fields)))
+      ((list 'player-disconnected email grace)
+       (list 'player-disconnected (show email) grace))
+      ((list 'player-reconnected email) (list 'player-reconnected (show email)))
+      ((list 'seat-abandoned seat email) (list 'seat-abandoned seat (show email)))
+      ((list 'seat-replaced seat bot members)
+       (list 'seat-replaced seat bot (map show members)))
+      (_ datum)))
 
   ;; Bots connect over the same port as everyone else, under names the table
   ;; can see, so only a connection with this may use one. New on every start.
@@ -878,7 +985,8 @@
                                                       (user-email player)
                                                       (exn-message e))))))
         (ws-send! (user-connection player)
-                  (with-output-to-string (λ () (write data))))))))
+                  (with-output-to-string
+                    (λ () (write (datum-for (user-email player) data)))))))))
 
 (define send-datum-to-all
   (λ (players data)
@@ -1736,15 +1844,18 @@
      (let ((room (find-room-by-name room-name)))
        (match room
          (#f '(error no-such-room))
-         ((game-room host name _ _)
+         ((game-room host name members _)
           (cond
             ((not (email=? (user-email host) requester-email)) '(error not-host))
             ((email=? requester-email target-email) '(error cannot-kick-host))
-            ((find-member room target-email)
+            ;; the host names the target as the host sees them
+            ((findf (λ (m) (email=? (email-for requester-email (user-email m))
+                                    target-email))
+                    members)
              => (λ (target)
                   (unless (bot-user? target)
                     (send-datum target `(removed-from-room ,name)))
-                  (depart-room! room target-email)
+                  (depart-room! room (user-email target))
                   'user-kicked))
             (else '(error not-a-member)))))))
     (_ '(error invalid-message))))
@@ -2048,7 +2159,11 @@
 ;;   system, and make this connection theirs. <key> is a random secret the app
 ;;   made on the device: the first one an id arrives with is the id's for good
 ;;   (claim-player-id! in storage.rkt), and without it the answer is
-;;   (error wrong-player-key). Bots' names are the server's own.
+;;   (error wrong-player-key). Bots' names are the server's own. An address
+;;   that tries very many ids gets (error too-many-players).
+;;
+;; Players' emails go only to their owners: in every message below, anyone else
+;; sees a stand-in (public-email), and kick-from-room takes that stand-in.
 ;;
 ;; Every message below that names its sender is taken only from the
 ;; connection that connected as them: (error not-your-player), or
@@ -2061,7 +2176,7 @@
 ;; both make-room and join-room answer (error already-in-match) while the
 ;; email is still seated in a running match — the client must (rejoin …)
 ;;
-;; (get-room-details <host-email>) => get game room data associated with host email
+;; (get-room-details <host-email>) => get the sender's own game room data
 ;;
 ;; (get-active-rooms) => list of active rooms
 ;; returns: (listof <room-name>)
@@ -2131,7 +2246,7 @@
 ;; the player a message says it comes from, for the messages that say so
 (define (message-sender message)
   (case (car message)
-    ((make-room find-match cancel-search play-bots-now rejoin leave-game emote
+    ((make-room get-room-details find-match cancel-search play-bots-now rejoin leave-game emote
       put-bid selected-trump card-played turn-seen next-hand replace-with-bot close-game)
      (cadr message))
     ((join-room leave-room kick-from-room) (caddr message))
@@ -2160,7 +2275,12 @@
   (case (cond
           ((not (or (string? email) (symbol? email))) 'invalid)
           ((bot-name? email) (if (equal? key bot-key) 'ok 'refused))
-          (else (claim-player-id! email key)))
+          (else
+           (claim-player-id! email key
+                             #:allow-unproven?
+                             (λ ()
+                               (allow-unproven-id? (connection-address connection)
+                                                   (email->player-id email))))))
     ((ok)
      (hash-set! *connection-players* connection (format "~a" email))
      (set-user-platform! email (connection-platform connection))
@@ -2169,6 +2289,7 @@
      (connect-new-user connection email pic-url))
     ((refused) '(error wrong-player-key))
     ((invalid) '(error invalid-message))
+    ((too-many) '(error too-many-players))
     (else '(error user-not-connected))))
 
 (define (dispatch connection message)
@@ -2261,7 +2382,9 @@
      result))
   ;; tagged so clients can tell the reply apart from other lists
   ((get-active-rooms) `(active-rooms ,(get-active-rooms)))
-  ((get-room-details) (get-room-details (cadr message)))
+  ((get-room-details)
+   (cadr (datum-for (cadr message)
+                    `(room-details ,(get-room-details (cadr message))))))
   ;; needs no user: an invite link asks before its join button shows
   ((room-status)
    (if (and (pair? (cdr message)) (or (string? (cadr message)) (symbol? (cadr message))))
@@ -2323,11 +2446,13 @@
   ((get-leaderboard) `(leaderboard ,(leaderboard 10)))
 
   ;; Rich standings: (get-standings <email> [week|all]) => (standings <alist>)
+  ;; Another player's email gets the board alone: their own figures would
+  ;; confirm a guessed id.
   ((get-standings)
-   (let ((email (if (>= (length message) 2) (cadr message) ""))
-         (window (if (>= (length message) 3) (caddr message) 'week)))
-     `(standings ,(standings email window 20
-                             #:rename? (same-player? connection email)))))
+   (let* ((email (if (>= (length message) 2) (cadr message) ""))
+          (window (if (>= (length message) 3) (caddr message) 'week)))
+     `(standings ,(standings (if (same-player? connection email) email "")
+                             window 20))))
 
   ;; catch all
   (else 'invalid-request)))

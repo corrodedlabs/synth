@@ -1,5 +1,5 @@
-// The secret that proves a player ID is ours. Everyone at a table is sent everyone's ID, so the ID alone
-// would let any of them take our seat. It's made on this device, goes only to the game server (which keeps
+// The secret that proves a player ID is ours, so knowing or guessing the ID isn't enough to take our seat.
+// It's made on this device, goes only to the game server (which keeps
 // a hash of it) and is never shown or logged.
 const PLAYER_KEY_KEY = "game28-player-key";
 

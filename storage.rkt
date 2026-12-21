@@ -312,13 +312,16 @@
 (define *unsaved-keys-lock* (make-semaphore 1))
 
 ;; May whoever holds this key (#f: none sent) play as this email?
-;; 'ok, 'refused, or 'unavailable when the keys can't be read just now
-(define (claim-player-id! email key)
+;; 'ok, 'refused, or 'unavailable when the keys can't be read just now.
+;; allow-unproven? is asked about an id that has no key yet, which would be
+;; taken on trust; when it says no, the answer is 'too-many.
+(define (claim-player-id! email key #:allow-unproven? (allow-unproven? (λ () #t)))
   (define id (email->player-id email))
   (define sent (and (player-key? key) (key-hash key)))
   (define (decide saved save!)
     (cond
       (saved (if (equal? saved sent) 'ok 'refused))
+      ((not (allow-unproven?)) 'too-many)
       (else (when sent (save!)) 'ok)))
   (cond
     ((and key (not sent)) 'refused)

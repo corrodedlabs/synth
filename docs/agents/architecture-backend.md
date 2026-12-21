@@ -56,11 +56,18 @@ All communication uses s-expressions over WebSocket text frames:
 - Responses: symbols or lists — e.g., `'room-created`, `(room-members ...)`
 - Dispatch in `server.rkt` uses `case` on the leading symbol
 - User-scoped messages include email as first argument
-- **Who may say what:** everyone at a table is sent everyone's email, so an email proves nothing. A connection
+- **Who sees whose email:** only its owner. Everyone else gets a stand-in of the same shape (`public-email`:
+  the name, then six characters from a secret made at each start), which is good for the avatar colour and for
+  `kick-from-room`, and nothing else. `datum-for` swaps them in for every push and reply, so **a new message that
+  names players must be added to `datum-for`**; the "no real ids" test in `tests.rkt` watches for one that isn't.
+  Logs and the saved matches keep the real ones. A client finds itself in a member list by its own email.
+- **Who may say what:** an email proves nothing by itself. A connection
   becomes a player with `(connect-user <email> <pic> <key>)`, where the key is a random secret the app made on the
   device. The first key an id arrives with is the id's for good (`claim-player-id!`, hashed in `player_keys`), and
   after that any other key, or none, gets `(error wrong-player-key)`. An id that never had a key still connects
-  without one, for Android apps from before keys. `dispatch` then refuses any message whose sender isn't the
+  without one, for Android apps from before keys; so that ids can't be found by trying them, one address (Fly's
+  `Fly-Client-IP`) gets `+unproven-ids+` of those per ten minutes, then `(error too-many-players)`. Nothing may
+  confirm a guessed id, so `get-standings` gives personal figures only to their owner. `dispatch` then refuses any message whose sender isn't the
   connection's own player (`(error not-your-player)`, or `user-not-connected` from a connection with none), and
   only a table's host may `start-game` or `add-bot-to-room` (`(error not-host)`). **A new message that names its
   sender must be added to `message-sender`.** Bots use `bot-key`, made afresh at each start. Never log a key.

@@ -28,6 +28,9 @@ class PrefsStore(context: Context) : SessionStore {
     override var playerKey: String?
         get() = prefs.getString("player-key", null)
         set(value) = prefs.edit().putString("player-key", value).apply()
+    override var tableTag: String?
+        get() = prefs.getString("table-tag", null)
+        set(value) = prefs.edit().putString("table-tag", value).apply()
     override var playerName: String?
         get() = prefs.getString("player-name", null)
         set(value) = prefs.edit().putString("player-name", value).apply()

@@ -60,6 +60,7 @@ export type SessionIntent = "create-room" | "find-match" | "rejoin" | "join" | "
 // page load that there is a match worth rejoining.
 const PLAYER_ID_KEY = "game28-player-id";
 const PLAYER_NAME_KEY = "game28-player-name";
+const TABLE_TAG_KEY = "game28-table-tag";
 const ACTIVE_MATCH_KEY = "game28-active-match";
 
 function persistentPlayerId(): string {
@@ -70,6 +71,20 @@ function persistentPlayerId(): string {
     localStorage.setItem(PLAYER_ID_KEY, fresh);
   } catch {
     // storage unavailable (private mode): identity lasts one page load
+  }
+  return fresh;
+}
+
+// Tells our table from another player's of the same name. It's kept, so an invite link still works when we
+// open the table again. Everyone sees it, so it must say nothing about our ID.
+function persistentTableTag(): string {
+  const fresh = Math.random().toString(36).slice(2, 5).padEnd(3, "0");
+  try {
+    const existing = localStorage.getItem(TABLE_TAG_KEY);
+    if (existing) return existing;
+    localStorage.setItem(TABLE_TAG_KEY, fresh);
+  } catch {
+    // storage unavailable (private mode): the tag lasts one session
   }
   return fresh;
 }
@@ -232,7 +247,7 @@ export class GameSession {
     this.displayName = playerName.trim() || "Player";
     // a rejoining page must present exactly the email that holds the seat
     this.email = rejoinEmail ?? `${slug}-${id}@game.local`;
-    this.roomName = `${this.displayName}'s table #${id.slice(0, 3)}`;
+    this.roomName = `${this.displayName}'s table #${persistentTableTag()}`;
     const clean = playerName.trim();
     if (clean && clean.toLowerCase() !== "player") {
       try {
@@ -1017,6 +1032,7 @@ export class GameSession {
             "already-in-match": "You're still in a match — taking you back to it…",
             "user-not-connected": "The server lost track of you. Try again in a moment.",
             "wrong-player-key": "This device couldn't be matched to your player, so you'll start as a new one. Try again.",
+            "too-many-players": "Too many new players from your network just now. Try again in a few minutes.",
             "no-such-room": "That table is no longer open.",
             "room-full": "That table is already full.",
             "must-open-bid": "You open the bidding — pick a bid of 16 or more.",
@@ -1036,6 +1052,10 @@ export class GameSession {
           }
           if (match === "wrong-player-key") {
             forgetPlayerId();
+            dispatch({ _tag: "PhaseChanged", phase: "idle" });
+            return true;
+          }
+          if (match === "too-many-players") {
             dispatch({ _tag: "PhaseChanged", phase: "idle" });
             return true;
           }

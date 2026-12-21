@@ -56,9 +56,13 @@ data class StoredMatch(val email: String, val name: String)
 interface SessionStore {
     var playerId: String?
 
-    // The secret that proves playerId is ours: everyone at a table is sent everyone's ID. It goes only to
-    // the game server, which keeps a hash of it.
+    // The secret that proves playerId is ours, so knowing or guessing the ID isn't enough to take our seat.
+    // It goes only to the game server, which keeps a hash of it.
     var playerKey: String?
+
+    // Tells our table from another player's of the same name. It's kept, so an invite link still works when
+    // we open the table again. Everyone sees it, so it must say nothing about our ID.
+    var tableTag: String?
     var playerName: String?
     var activeMatch: String?
 }
@@ -179,10 +183,14 @@ const val EMOTE_GAP_MS = 300L
 
 private const val MAX_PLAYERS = 4
 
-private fun randomPlayerId(): String {
+private fun randomLetters(count: Int): String {
     val alphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
-    return (1..6).map { alphabet.random() }.joinToString("")
+    return (1..count).map { alphabet.random() }.joinToString("")
 }
+
+private fun randomPlayerId(): String = randomLetters(6)
+
+private fun randomTableTag(): String = randomLetters(3)
 
 private fun randomPlayerKey(): String =
     ByteArray(16).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
@@ -202,6 +210,7 @@ class GameSession(
     private val scope: CoroutineScope,
     private val newPlayerId: () -> String = ::randomPlayerId,
     private val newPlayerKey: () -> String = ::randomPlayerKey,
+    private val newTableTag: () -> String = ::randomTableTag,
 ) {
     private var socket: GameSocket? = null
     private var sessionJob: Job? = null
@@ -269,6 +278,12 @@ class GameSession(
         val existing = store.playerKey
         if (!existing.isNullOrEmpty()) return existing
         return newPlayerKey().also { store.playerKey = it }
+    }
+
+    private fun persistentTableTag(): String {
+        val existing = store.tableTag
+        if (!existing.isNullOrEmpty()) return existing
+        return newTableTag().also { store.tableTag = it }
     }
 
     // --- starting a session ---
@@ -380,7 +395,7 @@ class GameSession(
         displayName = name.ifEmpty { "Player" }
         // a rejoining client must present exactly the email that holds the seat
         email = rejoinEmail ?: "$slug-$id@game.local"
-        roomName = "$displayName's table #${id.take(3)}"
+        roomName = "$displayName's table #${persistentTableTag()}"
         if (name.isNotEmpty() && name.lowercase() !in setOf("player", "guest")) {
             store.playerName = name
         }
@@ -1213,6 +1228,7 @@ class GameSession(
             "already-in-match" to "You're still in a match — taking you back to it…",
             "user-not-connected" to "The server lost track of you. Try again in a moment.",
             "wrong-player-key" to "This device couldn't be matched to your player, so you'll start as a new one. Try again.",
+            "too-many-players" to "Too many new players from your network just now. Try again in a few minutes.",
             "no-such-room" to "That table is no longer open.",
             "room-full" to "That table is already full.",
             "must-open-bid" to "You open the bidding — pick a bid of 16 or more.",
@@ -1234,6 +1250,10 @@ class GameSession(
         if (match == "wrong-player-key") {
             store.playerId = null
             store.activeMatch = null
+            goIdle()
+            return true
+        }
+        if (match == "too-many-players") {
             goIdle()
             return true
         }

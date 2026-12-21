@@ -3,8 +3,11 @@
 (require rackunit
          rackunit/text-ui
          net/rfc6455
+         net/url
+         (only-in web-server/http header)
          racket/port
          "./server.rkt"
+         (only-in (submod "./server.rkt" user) public-email)
          "./client.rkt"
          "./game.rkt"
          "./storage.rkt")
@@ -42,6 +45,9 @@
 ;; Tags in `mute` are recorded but never answered — a player gone AFK.
 
 (struct scripted (email connection events))
+
+;; everyone spawn-scripted ever made, for the "no real ids" test at the end
+(define *all-scripted* (box '()))
 
 ;; #:smart? plays with the real bot heuristics (and the per-hand memory
 ;; they need); the default stays rigidly predictable — open at 16, pass
@@ -130,7 +136,9 @@
                    (send-msg connection `(card-played ,email ,choice))))
                 (else (void))))
             (loop)))))))
-  (scripted email connection events))
+  (let ((player (scripted email connection events)))
+    (set-box! *all-scripted* (cons player (unbox *all-scripted*)))
+    player))
 
 ;; connects four scripted users and seats them at a new table; returns them
 ;; in *seat order* — the server seats the newest joiner first and the host
@@ -487,7 +495,7 @@
        (check-equal? (await host (λ (events)
                                    (findf (tagged 'seat-abandoned) events))
                             #:label 'guest-abandons)
-                     '(seat-abandoned 0 abort-j3))
+                     `(seat-abandoned 0 ,(public-email 'abort-j3)))
        (send-msg (scripted-connection host) '(close-game abort-host))
        (check-pred pair?
                    (await host (λ (events)
@@ -514,7 +522,7 @@
        (check-equal? (await guest (λ (events)
                                     (findf (tagged 'seat-abandoned) events))
                             #:label 'host-abandons)
-                     '(seat-abandoned 3 habort-host))
+                     `(seat-abandoned 3 ,(public-email 'habort-host)))
        (send-msg (scripted-connection guest) '(close-game habort-j3))
        (check-pred pair?
                    (await guest (λ (events)
@@ -547,7 +555,7 @@
                                    (findf (tagged 'seat-abandoned) events))
                             #:timeout 10
                             #:label 'leaver-noticed)
-                     '(seat-abandoned 2 leave-j1))
+                     `(seat-abandoned 2 ,(public-email 'leave-j1)))
 
        ;; replace them: the seat becomes a bot, everyone learns the new name
        (send-msg (scripted-connection host) '(replace-with-bot leave-host))
@@ -666,8 +674,8 @@
        (sleep 1.5))
      (putenv "RECONNECT-GRACE" "2"))
 
-   ;; everyone at a table is told everyone's email, so knowing one must not be
-   ;; enough to see that player's cards, act for them or take their seat
+   ;; knowing a player's email must not be enough to see their cards, act for
+   ;; them or take their seat
    (test-begin
      (let* ((victim "victim-seatkey@game.local")
             (key (make-string 32 #\k))
@@ -695,8 +703,11 @@
          (check-equal? (connect-user stranger '(a list)) '(error invalid-message))
          (check-equal? (reply-to `(rejoin ,victim)) '(error user-not-connected)
                        "a refused connection is still nobody")
-         (check-pred pair? (cadr (get-active-rooms stranger))
-                     "and the list of tables still works")
+         (check-equal? (map (λ (room) (cdr (assq 'host room)))
+                            (cadr (get-active-rooms stranger)))
+                       (list (public-email victim))
+                       "the list of tables still works, without the host's real email")
+         (check-equal? (reply-to `(get-room-details ,victim)) '(error user-not-connected))
 
          ;; as a player in their own right, they still act only for themselves
          (check-equal? (connect-user stranger 'mallory) 'user-connected)
@@ -822,8 +833,14 @@
                        (check-equal? (second r) 1 "one match played")
                        (check-equal? (third r) 1 "one match won"))
                      rows))
+         ;; someone else asking gets the board, but not this player's figures
          (send-msg probe '(get-standings "target-host" week))
-         (let* ((reply (recv-until probe (tagged 'standings)))
+         (let ((you (cdr (assoc 'you (cadr (recv-until probe (tagged 'standings)))))))
+           (check-equal? (cdr (assoc 'played you)) 0)
+           (check-false (cdr (assoc 'named you))))
+         (send-msg (scripted-connection host) '(get-standings "target-host" week))
+         (let* ((reply (await host (λ (events) (findf (tagged 'standings) events))
+                              #:label 'own-standings))
                 (body (cadr reply))
                 (you (cdr (assoc 'you body)))
                 (rows (cdr (assoc 'rows body)))
@@ -1066,7 +1083,7 @@
        (let ((members (caddr (await b (λ (events) (findf (tagged 'room-members) events))
                                     #:timeout 6
                                     #:label 'pair-seated))))
-         (check-equal? (first members) 'online-a)
+         (check-equal? (first members) (public-email 'online-a))
          (check-equal? (third members) 'online-b)
          (check-true (bot-email? (second members)))
          (check-true (bot-email? (fourth members))))
@@ -1122,7 +1139,12 @@
                                                  (findf (tagged 'room-members) events))
                                                #:timeout 3
                                                #:label 'four-seated))
-                                 '(four-1 four-3 four-2 four-4)))
+                                 ;; each sees their own email and the others' stand-ins
+                                 (map (λ (email)
+                                        (if (eq? email (scripted-email player))
+                                            email
+                                            (public-email email)))
+                                      '(four-1 four-3 four-2 four-4))))
                  players)
        (check-equal? (map (λ (row) (take (cddr row) 2)) (recent-searches 4))
                      '((4 full) (4 full) (4 full) (4 full)))
@@ -1348,42 +1370,144 @@
    ;; ends the match immediately and awards the win to the opposing team.
    (test-begin
      (putenv "RECONNECT-GRACE" "30")
-     (save-live-match! 'bust-room
-                       '((room . bust-room)
-                         (online . #t)
-                         (started . 12345)
-                         (hand . 5)
-                         (evens . -1)
-                         (odds . 0)
-                         (target . 2)
-                         (members . ((bust-host . #f) (bot-b1 . #t)
-                                     (bot-b2 . #t) (bot-b3 . #t)))))
-     (restore-live-matches!)
-     (sleep 0.5)
-     (let* ((conn (connect-to-ws))
-            (_ (connect-user conn 'bust-host))
-            (_ (send-msg conn '(rejoin bust-host)))
-            (snap (recv-until conn (tagged 'game-snapshot)))
-            (body (cadr snap))
-            (initial-hand (cdr (assoc 'your-hand body)))
-            (req (cdr (assoc 'request body)))
-            ;; force an impossible 28 bid with naive play so evens (-1) gets set to -3 (<= -2)
-            (player (spawn-scripted 'bust-host conn
-                                    #:initial-hand initial-hand
-                                    #:smart? #f
-                                    #:mute '(request-bid))))
-       (unless (and (pair? req) (eq? (car req) 'request-bid))
-         (await player (λ (events) (findf (tagged 'request-bid) events))
-                #:timeout 10 #:label 'bust-bid-turn))
-       (send-msg conn '(put-bid bust-host 28))
-       (let ((over (await player (λ (events) (findf (tagged 'match-over) events))
-                          #:timeout 30 #:label 'bust-match-over)))
-         (check-equal? (cdr (assoc 'winner (cadr over))) 'odds
-                       "evens busting at <= -2 hands the Quick match to odds")
-         (check-true (<= (cdr (assoc 'evens (cadr over))) -2)))
-       (close-scripted! player)
-       (sleep 0.5))
+     (let attempt ((tries 5))
+       (save-live-match! 'bust-room
+                         '((room . bust-room)
+                           (online . #t)
+                           (started . 12345)
+                           (hand . 5)
+                           (evens . -1)
+                           (odds . 0)
+                           (target . 2)
+                           (members . ((bust-host . #f) (bot-b1 . #t)
+                                       (bot-b2 . #t) (bot-b3 . #t)))))
+       (restore-live-matches!)
+       (sleep 0.5)
+       (let* ((conn (connect-to-ws))
+              (_ (connect-user conn 'bust-host))
+              (_ (send-msg conn '(rejoin bust-host)))
+              (snap (recv-until conn (tagged 'game-snapshot)))
+              (body (cadr snap))
+              (initial-hand (cdr (assoc 'your-hand body)))
+              (req (cdr (assoc 'request body)))
+              ;; bid 28 and play naively, so evens (-1) lose 2 and end at -3 (<= -2)
+              (player (spawn-scripted 'bust-host conn
+                                      #:initial-hand initial-hand
+                                      #:smart? #f
+                                      #:mute '(request-bid))))
+         (unless (and (pair? req) (eq? (car req) 'request-bid))
+           (await player (λ (events) (findf (tagged 'request-bid) events))
+                  #:timeout 10 #:label 'bust-bid-turn))
+         (send-msg conn '(put-bid bust-host 28))
+         (let* ((result (await player (λ (events) (nth-hand-result events 1))
+                               #:timeout 30 #:label 'bust-hand))
+                (lucky? (result-ref result 'made)))
+           (cond
+             ;; now and then the cards are good enough to make all 28: play again
+             (lucky?
+              (check-true (> tries 1) "28 was made five times running")
+              (send-msg conn '(leave-game bust-host))
+              (await player (λ (events) (findf (tagged 'game-aborted) events))
+                     #:label 'bust-again))
+             (else
+              (let ((over (await player (λ (events) (findf (tagged 'match-over) events))
+                                 #:timeout 30 #:label 'bust-match-over)))
+                (check-equal? (cdr (assoc 'winner (cadr over))) 'odds
+                              "evens busting at <= -2 hands the Quick match to odds")
+                (check-true (<= (cdr (assoc 'evens (cadr over))) -2)))))
+           (close-scripted! player)
+           (sleep 0.5)
+           (when (and lucky? (> tries 1)) (attempt (sub1 tries))))))
      (putenv "RECONNECT-GRACE" "2"))
+
+   ;; the host kicks a player by the stand-in email they see, and nobody by a real one
+   (test-begin
+     (let* ((host-conn (connect-to-ws))
+            (guest-conn (connect-to-ws))
+            (reply (λ (message)
+                     (send-msg host-conn message)
+                     (recv-until host-conn
+                                 (λ (m) (or (symbol? m) ((tagged 'error) m)))))))
+       (connect-user host-conn 'kick-host)
+       (check-equal? (create-room host-conn 'kick-host 'kick-room) 'room-created)
+       (connect-user guest-conn "guest-kickme@game.local")
+       (send-msg guest-conn '(join-room kick-room "guest-kickme@game.local"))
+       (check-equal? (caddr (recv-until host-conn (tagged 'room-members)))
+                     (list (public-email "guest-kickme@game.local") 'kick-host))
+       (check-equal? (reply '(kick-from-room kick-room kick-host "guest-kickme@game.local"))
+                     '(error not-a-member))
+       (check-equal? (reply `(kick-from-room kick-room kick-host
+                                             ,(public-email "guest-kickme@game.local")))
+                     'user-kicked)
+       (check-equal? (recv-until guest-conn (tagged 'removed-from-room))
+                     '(removed-from-room kick-room))
+       (ws-close! guest-conn)
+       (ws-close! host-conn)
+       (sleep 0.5)))
+
+   ;; the stand-in: same name, same shape, one per player whatever they're called
+   (test-begin
+     (let ((mask (public-email "asha-x7k2p9@game.local")))
+       (check-regexp-match #px"^asha-[a-z0-9]{6}@game\\.local$" mask)
+       (check-not-equal? mask "asha-x7k2p9@game.local")
+       (check-equal? (public-email "asha-x7k2p9@game.local") mask)
+       (check-equal? (string-replace mask "asha-" "birju-")
+                     (public-email "birju-x7k2p9@game.local"))
+       (check-equal? (public-email 'bot-7) 'bot-7)))
+
+   ;; trying ids to find a real player's: one address may use only so many that
+   ;; nobody has a key for
+   (test-begin
+     (check-equal? (address-key "203.0.113.9") "203.0.113.9")
+     (check-equal? (address-key "2001:db8:1:2:3:4:5:6") "2001:db8:1:2")
+     (check-equal? (address-key "2001:db8::1") (address-key "2001:db8::1"))
+     (let ((t 1000))
+       (for ((i +unproven-ids+))
+         (check-true (allow-unproven-id? "a" (format "id~a" i) #:now t)))
+       (check-false (allow-unproven-id? "a" "one-more" #:now t))
+       (check-true (allow-unproven-id? "a" "id0" #:now t) "one already used is no guess")
+       (check-true (allow-unproven-id? "b" "one-more" #:now t) "another address")
+       (check-true (allow-unproven-id? #f "one-more" #:now t) "no proxy, no limit")
+       (check-true (allow-unproven-id? "a" "one-more" #:now (+ t +unproven-window+ 1)))))
+
+   ;; the same through a socket, with the address as Fly's proxy passes it on
+   (test-begin
+     (let* ((connection
+             (ws-connect (string->url (format "ws://localhost:~a/test" test-port))
+                         #:headers (list (header #"Fly-Client-IP" #"198.51.100.7"))))
+            (key (make-string 32 #\q)))
+       (check-equal? (connect-user connection "known-known1@game.local" #:key key)
+                     'user-connected)
+       (for ((i (sub1 +unproven-ids+)))
+         (connect-user connection (format "guess-g~a@game.local" i)))
+       (check-equal? (connect-user connection "guess-toomany@game.local")
+                     '(error too-many-players))
+       (check-equal? (connect-user connection "known-known1@game.local" #:key key)
+                     'user-reconnected
+                     "a player with their key is never held up")
+       (ws-close! connection)
+       (sleep 0.5)))
+
+   ;; no real ids: in every message of every scenario above, the only player's
+   ;; email anyone was sent is their own. search-status names are display names.
+   (test-begin
+     (let* ((players (unbox *all-scripted*))
+            (emails (list->set (map (λ (p) (format "~a" (scripted-email p))) players))))
+       (define (leaks datum own)
+         (cond
+           ((and (pair? datum) (eq? (car datum) 'names)) '())
+           ((pair? datum) (append (leaks (car datum) own) (leaks (cdr datum) own)))
+           ((or (string? datum) (symbol? datum))
+            (let ((text (format "~a" datum)))
+              (if (and (set-member? emails text) (not (equal? text own)))
+                  (list text)
+                  '())))
+           (else '())))
+       (check-true (> (length players) 40))
+       (for* ((player players)
+              (message (unbox (scripted-events player))))
+         (check-equal? (leaks message (format "~a" (scripted-email player))) '()
+                       (format "~a was sent ~a" (scripted-email player) message)))))
 
    ;; stop server after tests, release the throwaway database
    (begin (*service*)

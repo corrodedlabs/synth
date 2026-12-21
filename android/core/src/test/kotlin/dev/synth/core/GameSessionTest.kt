@@ -45,6 +45,7 @@ private class FakeSocket : GameSocket {
 private class FakeStore : SessionStore {
     override var playerId: String? = null
     override var playerKey: String? = null
+    override var tableTag: String? = null
     override var playerName: String? = null
     override var activeMatch: String? = null
 }
@@ -91,6 +92,7 @@ private class Harness(scope: CoroutineScope) : SessionCallbacks {
         scope = scope,
         newPlayerId = { "abc123" },
         newPlayerKey = { "key1" },
+        newTableTag = { "t4g" },
     )
 
     val socket get() = sockets.last()
@@ -193,7 +195,7 @@ class GameSessionTest {
         h.socket.receive("(protocol-ok 1)")
         settle(CONNECT_BEAT_MS)
         assertEquals(before, h.actions)
-        assertEquals(listOf(HELLO, CONNECT, "(make-room \"$ME\" \"Asha's table #abc\" 6)"), h.socket.sent)
+        assertEquals(listOf(HELLO, CONNECT, "(make-room \"$ME\" \"Asha's table #t4g\" 6)"), h.socket.sent)
     }
 
     // --- identity ---
@@ -205,9 +207,10 @@ class GameSessionTest {
         settle()
         assertEquals("asha-b-abc123@game.local", h.session.email)
         assertEquals("Asha B!", h.session.displayName)
-        assertEquals("Asha B!'s table #abc", h.session.roomName)
+        assertEquals("Asha B!'s table #t4g", h.session.roomName)
         assertEquals(2, h.session.tableTarget)
         assertEquals("abc123", h.store.playerId)
+        assertEquals("t4g", h.store.tableTag)
         assertEquals("Asha B!", h.session.storedPlayerName())
     }
 
@@ -235,6 +238,26 @@ class GameSessionTest {
         later.session.createTable("Asha")
         settle()
         assertTrue("(connect-user \"$ME\" \"none\" \"saved-before\")" in later.socket.sent)
+    }
+
+    @Test
+    fun `a table keeps its tag, so an old invite still finds it`() = runTest {
+        val h = harness()
+        h.store.tableTag = "kept"
+        h.session.createTable("Asha")
+        settle()
+        assertEquals("Asha's table #kept", h.session.roomName)
+    }
+
+    @Test
+    fun `a server that takes no more new players sends us back to the start screen`() = runTest {
+        val h = harness()
+        h.session.createTable("Asha")
+        settle(CONNECT_BEAT_MS)
+        h.socket.receive("(error too-many-players)")
+        settle()
+        assertEquals(GamePhase.IDLE, h.state.phase)
+        assertEquals("abc123", h.store.playerId)
     }
 
     @Test
@@ -267,7 +290,7 @@ class GameSessionTest {
         val h = harness()
         h.session.createTable("Asha", target = 2)
         settle(CONNECT_BEAT_MS)
-        assertEquals("(make-room \"$ME\" \"Asha's table #abc\" 2)", h.socket.sent.last())
+        assertEquals("(make-room \"$ME\" \"Asha's table #t4g\" 2)", h.socket.sent.last())
 
         h.socket.receive("room-created")
         settle()
@@ -277,14 +300,14 @@ class GameSessionTest {
         assertEquals("Your table is ready — fill the seats, then start.", h.statuses.last())
 
         h.session.addBot()
-        assertEquals("(add-bot-to-room \"Asha's table #abc\")", h.socket.sent.last())
+        assertEquals("(add-bot-to-room \"Asha's table #t4g\")", h.socket.sent.last())
 
         // not enough players yet: the start guard holds
         val sentBefore = h.socket.sent.size
         h.session.startGame()
         assertEquals(sentBefore, h.socket.sent.size)
 
-        h.socket.receive("(room-members \"Asha's table #abc\" (bot-3 bot-2 bot-1 \"$ME\") 2)")
+        h.socket.receive("(room-members \"Asha's table #t4g\" (bot-3 bot-2 bot-1 \"$ME\") 2)")
         settle()
         assertEquals(listOf("bot-3", "bot-2", "bot-1", ME), h.state.members)
 
@@ -292,7 +315,7 @@ class GameSessionTest {
         h.session.addBot()
         assertEquals(sentBefore, h.socket.sent.size)
         h.session.startGame()
-        assertEquals("(start-game \"Asha's table #abc\")", h.socket.sent.last())
+        assertEquals("(start-game \"Asha's table #t4g\")", h.socket.sent.last())
 
         h.socket.receive("(game-started)", MIN_DEAL, "(request-bid 16)")
         settle()
@@ -1111,7 +1134,7 @@ class GameSessionTest {
         h.socket.receive("room-created")
         settle()
         h.session.kick("bot-1")
-        assertEquals("(kick-from-room \"Asha's table #abc\" \"$ME\" \"bot-1\")", h.socket.sent.last())
+        assertEquals("(kick-from-room \"Asha's table #t4g\" \"$ME\" \"bot-1\")", h.socket.sent.last())
         val sent = h.socket.sent.size
         h.session.kick(ME) // never ourselves
         h.session.sendEmote("fire") // not in a match yet
