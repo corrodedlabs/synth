@@ -8,6 +8,7 @@ import {
   StandingsWindow,
   TableState,
 } from "../net/protocol";
+import { persistentPlayerKey } from "../net/playerKey";
 import { connectSocket, GameSocket, SocketError } from "../net/SocketService";
 import { memberDisplayName } from "../ui/PlayerProfile";
 import {
@@ -71,6 +72,16 @@ function persistentPlayerId(): string {
     // storage unavailable (private mode): identity lasts one page load
   }
   return fresh;
+}
+
+// The server knows our ID by another key, so we can't play as it any more: the next session makes a new one.
+function forgetPlayerId() {
+  try {
+    localStorage.removeItem(PLAYER_ID_KEY);
+  } catch {
+    // nothing was saved, so there is nothing to forget
+  }
+  rememberActiveMatch(null);
 }
 
 // the match (email + display name) the previous page load was playing, if any
@@ -537,7 +548,7 @@ export class GameSession {
       this.socket = socket;
 
       socket.send({ _tag: "ClientHello", platform: "web", version: 1 });
-      socket.send({ _tag: "ConnectUser", email: this.email, picUrl: "none" });
+      socket.send({ _tag: "ConnectUser", email: this.email, picUrl: "none", key: persistentPlayerKey() });
       // connect-user is acked with an unparseable #<void>; give the server a
       // beat so the user exists before the room is created.
       yield* Effect.sleep("300 millis");
@@ -1005,6 +1016,7 @@ export class GameSession {
           const friendly: Record<string, string> = {
             "already-in-match": "You're still in a match — taking you back to it…",
             "user-not-connected": "The server lost track of you. Try again in a moment.",
+            "wrong-player-key": "This device couldn't be matched to your player, so you'll start as a new one. Try again.",
             "no-such-room": "That table is no longer open.",
             "room-full": "That table is already full.",
             "must-open-bid": "You open the bidding — pick a bid of 16 or more.",
@@ -1021,6 +1033,11 @@ export class GameSession {
             this.searching = false;
             this.socket?.send({ _tag: "Rejoin", email: this.email });
             return false;
+          }
+          if (match === "wrong-player-key") {
+            forgetPlayerId();
+            dispatch({ _tag: "PhaseChanged", phase: "idle" });
+            return true;
           }
           // a second find-match while the first still stands: we are searching already
           if (event.message.includes("already-searching")) {

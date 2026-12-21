@@ -24,14 +24,23 @@
 
 ;; A diagnostics report is long, and it belongs in the reports table, not the
 ;; logs, which get its size instead. Ops metrics requests carry a bearer token
-;; that must never reach the logs.
+;; and connect-user a player's key: neither must ever reach the logs.
 (define (loggable text)
   (cond
     ((and (string? text) (regexp-match? #rx"^\\(diagnostics " text))
      (format "(diagnostics … ~a chars)" (string-length text)))
     ((and (string? text) (regexp-match? #rx"^\\(ops-metrics " text))
      "(ops-metrics [redacted])")
+    ((and (string? text) (regexp-match? #rx"^\\(connect-user " text))
+     "(connect-user …)")
     (else text)))
+
+;; the same for a message already read; a connect-user keeps its email
+(define (loggable-message message text)
+  (match message
+    ((cons (or 'diagnostics 'ops-metrics) _) (loggable text))
+    ((list-rest 'connect-user email _) `(connect-user ,email …))
+    (_ message)))
 
 (define *server-started-at* (current-seconds))
 (define *connection-platforms* (make-hasheq))
@@ -49,6 +58,13 @@
 (define (connection-protocol connection)
   (hash-ref *connection-protocols* connection #f))
 
+;; the player each connection has shown it may play as (connect-user), as a
+;; string. A message that names a player is only taken from their own
+;; connection: everyone at a table knows everyone else's email.
+(define *connection-players* (make-hasheq))
+
+(define (connection-player connection)
+  (hash-ref *connection-players* connection #f))
 
 (define (connection-handler c state)
   (displayln  (format "handler called ~a" c))
@@ -63,13 +79,17 @@
            (displayln "connection closed")
            (handle-disconnect c))
           (else
-           (thread
-            (λ ()
-              (displayln (format "m is ~a" (loggable m)))
-              (let ((data (dispatch c m)))
-                (with-handlers ((exn:fail? void)) ; peer may be gone by now
-                  (ws-send! c
-                            (with-output-to-string (λ () (write data))))))))
+           (define (answer)
+             (displayln (format "m is ~a" (loggable m)))
+             (let ((data (dispatch c m)))
+               (with-handlers ((exn:fail? void)) ; peer may be gone by now
+                 (ws-send! c
+                           (with-output-to-string (λ () (write data)))))))
+           ;; who is speaking must be settled before the next message, which
+           ;; is refused on a connection that has no player yet
+           (if (regexp-match? #rx"^\\((client-hello|connect-user) " m)
+               (answer)
+               (thread answer))
            (loop)))))))
   (with-handlers ((exn:fail? void))
     (ws-close! c)))
@@ -88,6 +108,8 @@
            get-user-by-email
            remove-user
            users-with-connection
+           bot-name?
+           bot-key
            bot-user?
            release-user
            create-bot-user
@@ -101,6 +123,8 @@
 
   (require net/rfc6455)
   (require racket/async-channel)
+  (require racket/random)
+  (require (only-in file/sha1 bytes->hex-string))
   (require "./client.rkt")
 
   ;; represents a connected user — one struct per identity, shared by the
@@ -172,8 +196,15 @@
     (filter (λ (u) (eq? (user-connection u) connection))
             (hash-values *connected-users*)))
 
+  (define (bot-name? email)
+    (regexp-match? #rx"^bot-[0-9]+$" (format "~a" email)))
+
   (define (bot-user? u)
-    (regexp-match? #rx"^bot-[0-9]+$" (format "~a" (user-email u))))
+    (bot-name? (user-email u)))
+
+  ;; Bots connect over the same port as everyone else, under names the table
+  ;; can see, so only a connection with this may use one. New on every start.
+  (define bot-key (bytes->hex-string (crypto-random-bytes 16)))
 
   ;; closes a user's connection (bots only have a server-side one) and
   ;; forgets them entirely
@@ -204,7 +235,7 @@
       (parameterize ((current-custodian *bot-custodian*))
         (let* ((bot-name (string->symbol (format "bot-~a" (next-bot-number!))))
                (connection (connect-to-ws)))
-          (connect-user connection bot-name)
+          (connect-user connection bot-name #:key bot-key)
           (spawn-bot bot-name connection)
           (get-user-by-email bot-name)))))
 
@@ -238,7 +269,7 @@
         (set-user-email! seat-user bot-name)
         (set-user-connection! seat-user connection)
         (hash-set! *connected-users* bot-name seat-user)
-        (connect-user connection bot-name)
+        (connect-user connection bot-name #:key bot-key)
         (spawn-bot bot-name connection)
         bot-name))))
 
@@ -311,13 +342,17 @@
         6))
 
   (define (add-game-room host-email room-name requested-target)
-    (hash-remove! *ended-rooms* room-name)
     (let ((host-user (get-user-by-email host-email)))
-      (hash-set! *game-rooms*
-                 host-email
-                 (game-room host-user room-name (list host-user)
-                            (sane-target requested-target)))
-      'room-created))
+      (cond
+        ;; a table with no host would break every list of tables
+        ((not host-user) '(error user-not-connected))
+        (else
+         (hash-remove! *ended-rooms* room-name)
+         (hash-set! *game-rooms*
+                    host-email
+                    (game-room host-user room-name (list host-user)
+                               (sane-target requested-target)))
+         'room-created))))
 
   (define (get-room-details host-email)
     (game-room->list (hash-ref *game-rooms* host-email)))
@@ -1723,6 +1758,7 @@
 (define (handle-disconnect connection)
   (hash-remove! *connection-platforms* connection)
   (hash-remove! *connection-protocols* connection)
+  (hash-remove! *connection-players* connection)
   (define users (users-with-connection connection))
   (for-each
    (λ (u)
@@ -2008,7 +2044,15 @@
 ;;
 ;; User messages:
 ;; 
-;; (connect-user <email> <pic-url>) => connect a new user to the system
+;; (connect-user <email> <pic-url> [<key>]) => connect a new user to the
+;;   system, and make this connection theirs. <key> is a random secret the app
+;;   made on the device: the first one an id arrives with is the id's for good
+;;   (claim-player-id! in storage.rkt), and without it the answer is
+;;   (error wrong-player-key). Bots' names are the server's own.
+;;
+;; Every message below that names its sender is taken only from the
+;; connection that connected as them: (error not-your-player), or
+;; (error user-not-connected) from a connection with no player.
 ;;
 ;; (make-room <host-email> <room-name>) => create a new game room
 ;;
@@ -2024,7 +2068,8 @@
 ;;
 ;; Games messages:
 ;;
-;; (start-game <room-name>)
+;; (start-game <room-name>) => host only, like add-bot-to-room:
+;;   anyone else gets (error not-host)
 ;;
 ;; the following messages are sent to the channel of <user-email>'s user
 ;; and are handled via the game logic
@@ -2083,166 +2128,217 @@
       `(protocol-ok ,version)
       `(update-required ,(min-client-protocol))))
 
+;; the player a message says it comes from, for the messages that say so
+(define (message-sender message)
+  (case (car message)
+    ((make-room find-match cancel-search play-bots-now rejoin leave-game emote
+      put-bid selected-trump card-played turn-seen next-hand replace-with-bot close-game)
+     (cadr message))
+    ((join-room leave-room kick-from-room) (caddr message))
+    (else #f)))
+
+;; the error for a message this connection may not send, or #f to go ahead
+(define (sender-error connection message)
+  (let ((player (connection-player connection)))
+    (define (someone-elses-table?)
+      (let ((room (find-room-by-name (cadr message))))
+        (and room
+             (not (email=? (user-email (game-room-host room)) player)))))
+    (cond
+      ((message-sender message)
+       => (λ (sender)
+            (cond
+              ((not player) '(error user-not-connected))
+              ((not (email=? sender player)) '(error not-your-player))
+              (else #f))))
+      ((and (memq (car message) '(start-game add-bot-to-room))
+            (someone-elses-table?))
+       '(error not-host))
+      (else #f))))
+
+(define (connect-player! connection email pic-url key)
+  (case (cond
+          ((not (or (string? email) (symbol? email))) 'invalid)
+          ((bot-name? email) (if (equal? key bot-key) 'ok 'refused))
+          (else (claim-player-id! email key)))
+    ((ok)
+     (hash-set! *connection-players* connection (format "~a" email))
+     (set-user-platform! email (connection-platform connection))
+     (set-user-protocol! email (connection-protocol connection))
+     (record-session! email (user-platform email))
+     (connect-new-user connection email pic-url))
+    ((refused) '(error wrong-player-key))
+    ((invalid) '(error invalid-message))
+    (else '(error user-not-connected))))
+
 (define (dispatch connection message)
   (with-handlers ((exn:fail? (λ (e)
                                (displayln (format "dispatch error: ~a" (exn-message e)))
                                `(error ,(exn-message e)))))
     (let ((text message)
           (message (read (open-input-string message))))
-      (displayln (format "message is ~a"
-                         (if (and (pair? message)
-                                  (memq (car message) '(diagnostics ops-metrics)))
-                             (loggable text)
-                             message)))
-      (case (car message)
-      ;; liveness probe (keeps proxies from culling idle sockets)
-      ((ping) 'pong)
+      (displayln (format "message is ~a" (loggable-message message text)))
+      (define refusal (sender-error connection message))
+      (if refusal
+          refusal
+          (answer-message connection message)))))
 
-      ;; read-only operational metrics for Corroded Ops (authenticated by OPS_METRICS_TOKEN)
-      ((ops-metrics)
-       (let ((expected (getenv "OPS_METRICS_TOKEN"))
-             (sent (and (pair? (cdr message)) (cadr message))))
-         (if (and expected
-                  (positive? (string-length expected))
-                  (string? sent)
-                  (equal? sent expected))
-             (let* ((emails (get-connected-users-email))
-                    (live-web (for/sum ((e emails))
-                                (if (equal? (user-platform e) "web") 1 0)))
-                    (live-android (for/sum ((e emails))
-                                    (if (equal? (user-platform e) "android") 1 0)))
-                    (live-games (length (load-live-matches)))
-                    (uptime (max 0 (- (current-seconds) *server-started-at*))))
-               `(ops-metrics-ok ,(ops-metrics-json live-web live-android live-games uptime)))
-             '(error unauthorized))))
+;; a message whose sender has been checked
+(define (answer-message connection message)
+  (case (car message)
+  ;; liveness probe (keeps proxies from culling idle sockets)
+  ((ping) 'pong)
 
-      ;; the Android app's diagnostics, for fixing problems on phones we don't
-      ;; have: stored in the reports table (see storage.rkt), linked to no user
-      ((diagnostics)
-       (if (and (pair? (cdr message)) (save-report! (cadr message)))
-           '(done)
-           '(error report-refused)))
+  ;; read-only operational metrics for Corroded Ops (authenticated by OPS_METRICS_TOKEN)
+  ((ops-metrics)
+   (let ((expected (getenv "OPS_METRICS_TOKEN"))
+         (sent (and (pair? (cdr message)) (cadr message))))
+     (if (and expected
+              (positive? (string-length expected))
+              (string? sent)
+              (equal? sent expected))
+         (let* ((emails (get-connected-users-email))
+                (live-web (for/sum ((e emails))
+                            (if (equal? (user-platform e) "web") 1 0)))
+                (live-android (for/sum ((e emails))
+                                (if (equal? (user-platform e) "android") 1 0)))
+                (live-games (length (load-live-matches)))
+                (uptime (max 0 (- (current-seconds) *server-started-at*))))
+           `(ops-metrics-ok ,(ops-metrics-json live-web live-android live-games uptime)))
+         '(error unauthorized))))
 
-      ;; an installed app (or web client) says who it is; see client-hello-reply
-      ((client-hello)
-       (when (pair? (cdr message))
-         (remember-connection-platform! connection (cadr message)))
-       (when (and (pair? (cdr message)) (pair? (cddr message))
-                  (exact-integer? (caddr message)))
-         (hash-set! *connection-protocols* connection (caddr message)))
-       (client-hello-reply (caddr message)))
+  ;; the Android app's diagnostics, for fixing problems on phones we don't
+  ;; have: stored in the reports table (see storage.rkt), linked to no user
+  ((diagnostics)
+   (if (and (pair? (cdr message)) (save-report! (cadr message)))
+       '(done)
+       '(error report-refused)))
 
-      ;; user messages
-      ((connect-user)
-       (let* ((email (cadr message))
-              (plat (connection-platform connection)))
-         (set-user-platform! email plat)
-         (set-user-protocol! email (connection-protocol connection))
-         (record-session! email (user-platform email))
-         (connect-new-user connection email (caddr message))))
+  ;; an installed app (or web client) says who it is; see client-hello-reply
+  ((client-hello)
+   (when (pair? (cdr message))
+     (remember-connection-platform! connection (cadr message)))
+   (when (and (pair? (cdr message)) (pair? (cddr message))
+              (exact-integer? (caddr message)))
+     (hash-set! *connection-protocols* connection (caddr message)))
+   (client-hello-reply (caddr message)))
 
-      ;; room messages — each change pushes the fresh table list to every
-      ;; connected browser-screen user, so "open tables" stays live
-      ((make-room)
-       ;; (make-room <host> <name> [<target>]) — older clients omit the
-       ;; match target and get the classic first-to-6 table. An email
-       ;; still seated in a running match (a phone whose socket died and
-       ;; whose browser fell back to the start screen) must not start a
-       ;; second life: two matches sharing one user struct corrupt both,
-       ;; so the client is bounced back towards (rejoin …) instead.
-       (cond
-         ((or (user-in-running-game? (cadr message)) (user-in-paused-match? (cadr message)))
-          '(error already-in-match))
-         (else
-          (let ((result (add-game-room (cadr message) (caddr message)
-                                       (if (> (length message) 3)
-                                           (cadddr message)
-                                           6))))
-            (broadcast-room-list!)
-            result))))
-      ((join-room)
-       (let ((result (join-room message)))
-         (broadcast-room-list!)
-         result))
-      ((leave-room)
-       (let ((result (leave-room message)))
-         (broadcast-room-list!)
-         result))
-      ((kick-from-room)
-       (let ((result (kick-from-room message)))
-         (broadcast-room-list!)
-         result))
-      ;; tagged so clients can tell the reply apart from other lists
-      ((get-active-rooms) `(active-rooms ,(get-active-rooms)))
-      ((get-room-details) (get-room-details (cadr message)))
-      ;; needs no user: an invite link asks before its join button shows
-      ((room-status)
-       (if (and (pair? (cdr message)) (or (string? (cadr message)) (symbol? (cadr message))))
-           (room-status (cadr message))
-           '(error invalid-message)))
-      ((add-bot-to-room)
-       ;; an optional seat: the table seat the host tapped
-       (let ((result (add-bot-to-room (cadr message)
-                                      (and (pair? (cddr message)) (caddr message)))))
-         (broadcast-room-list!)
-         result))
+  ;; user messages
+  ((connect-user)
+   (connect-player! connection (cadr message) (caddr message)
+                    (and (pair? (cdddr message)) (cadddr message))))
 
-      ;; game messages
-      ((start-game)
-       ;; the match thread must survive any single player's websocket:
-       ;; web-server kills each connection's custodian on disconnect, and
-       ;; this dispatch runs under the custodian of whoever clicked start
-       (begin (parameterize ((current-custodian *game-custodian*))
-                (thread (λ ()
-                          ;; start-game runs the whole match; only failures need
-                          ;; reporting back (success is visible as dealt hands)
-                          (let ((result (start-game (cadr message))))
-                            (when (memq result '(room-not-ready game-already-started))
-                              (with-handlers ((exn:fail? void)) ; requester may be gone
-                                (ws-send! connection
-                                          (with-output-to-string
-                                            (λ () (write `(start-game-failed ,result)))))))))))
-              '(game-started)))
+  ;; room messages — each change pushes the fresh table list to every
+  ;; connected browser-screen user, so "open tables" stays live
+  ((make-room)
+   ;; (make-room <host> <name> [<target>]) — older clients omit the
+   ;; match target and get the classic first-to-6 table. An email
+   ;; still seated in a running match (a phone whose socket died and
+   ;; whose browser fell back to the start screen) must not start a
+   ;; second life: two matches sharing one user struct corrupt both,
+   ;; so the client is bounced back towards (rejoin …) instead.
+   (cond
+     ((or (user-in-running-game? (cadr message)) (user-in-paused-match? (cadr message)))
+      '(error already-in-match))
+     (else
+      (let ((result (add-game-room (cadr message) (caddr message)
+                                   (if (> (length message) 3)
+                                       (cadddr message)
+                                       6))))
+        (broadcast-room-list!)
+        result))))
+  ((join-room)
+   (let ((result (join-room message)))
+     (broadcast-room-list!)
+     result))
+  ((leave-room)
+   (let ((result (leave-room message)))
+     (broadcast-room-list!)
+     result))
+  ((kick-from-room)
+   (let ((result (kick-from-room message)))
+     (broadcast-room-list!)
+     result))
+  ;; tagged so clients can tell the reply apart from other lists
+  ((get-active-rooms) `(active-rooms ,(get-active-rooms)))
+  ((get-room-details) (get-room-details (cadr message)))
+  ;; needs no user: an invite link asks before its join button shows
+  ((room-status)
+   (if (and (pair? (cdr message)) (or (string? (cadr message)) (symbol? (cadr message))))
+       (room-status (cadr message))
+       '(error invalid-message)))
+  ((add-bot-to-room)
+   ;; an optional seat: the table seat the host tapped
+   (let ((result (add-bot-to-room (cadr message)
+                                  (and (pair? (cddr message)) (caddr message)))))
+     (broadcast-room-list!)
+     result))
 
-      ((put-bid selected-trump card-played turn-seen next-hand replace-with-bot close-game)
-       (begin (displayln (format "got game message ~a" message))
-              ;; async put: a stray message must never block this thread; the
-              ;; game loop drops anything it is not waiting for
-              (async-channel-put (user-comm (get-user-by-email (cadr message)))
-                                 message)
-              '(done)))
+  ;; game messages
+  ((start-game)
+   ;; the match thread must survive any single player's websocket:
+   ;; web-server kills each connection's custodian on disconnect, and
+   ;; this dispatch runs under the custodian of whoever clicked start
+   (begin (parameterize ((current-custodian *game-custodian*))
+            (thread (λ ()
+                      ;; start-game runs the whole match; only failures need
+                      ;; reporting back (success is visible as dealt hands)
+                      (let ((result (start-game (cadr message))))
+                        (when (memq result '(room-not-ready game-already-started))
+                          (with-handlers ((exn:fail? void)) ; requester may be gone
+                            (ws-send! connection
+                                      (with-output-to-string
+                                        (λ () (write `(start-game-failed ,result)))))))))))
+          '(game-started)))
 
-      ((leave-game)
-       (let ((email (cadr message)))
-         (cond
-           ((user-in-running-game? email)
-            (request-leave! email)
-            '(leaving))
-           ((abandon-paused-match! email 'leave)
-            '(leaving))
-           ;; bare symbol: an Ignored no-op, not the rejoin teardown reply
-           (else 'not-in-a-game))))
+  ((put-bid selected-trump card-played turn-seen next-hand replace-with-bot close-game)
+   (begin (displayln (format "got game message ~a" message))
+          ;; async put: a stray message must never block this thread; the
+          ;; game loop drops anything it is not waiting for
+          (async-channel-put (user-comm (get-user-by-email (cadr message)))
+                             message)
+          '(done)))
 
-      ((rejoin) (rejoin-snapshot (cadr message)))
+  ((leave-game)
+   (let ((email (cadr message)))
+     (cond
+       ((user-in-running-game? email)
+        (request-leave! email)
+        '(leaving))
+       ((abandon-paused-match! email 'leave)
+        '(leaving))
+       ;; bare symbol: an Ignored no-op, not the rejoin teardown reply
+       (else 'not-in-a-game))))
 
-      ;; Play online
-      ((find-match) (find-match (cadr message)))
-      ((cancel-search) (cancel-search (cadr message)))
-      ((play-bots-now) (play-bots-now (cadr message)))
+  ((rejoin) (rejoin-snapshot (cadr message)))
 
-      ((emote) (broadcast-emote (cadr message) (caddr message)))
+  ;; Play online
+  ((find-match) (find-match (cadr message)))
+  ((cancel-search) (cancel-search (cadr message)))
+  ((play-bots-now) (play-bots-now (cadr message)))
 
-      ;; Legacy ((name played won) ...) for older Android clients (v0.1-v0.4)
-      ((get-leaderboard) `(leaderboard ,(leaderboard 10)))
+  ((emote) (broadcast-emote (cadr message) (caddr message)))
 
-      ;; Rich standings: (get-standings <email> [week|all]) => (standings <alist>)
-      ((get-standings)
-       (let ((email (if (>= (length message) 2) (cadr message) ""))
-             (window (if (>= (length message) 3) (caddr message) 'week)))
-         `(standings ,(standings email window 20))))
+  ;; Legacy ((name played won) ...) for older Android clients (v0.1-v0.4)
+  ((get-leaderboard) `(leaderboard ,(leaderboard 10)))
 
-      ;; catch all
-      (else 'invalid-request)))))
+  ;; Rich standings: (get-standings <email> [week|all]) => (standings <alist>)
+  ((get-standings)
+   (let ((email (if (>= (length message) 2) (cadr message) ""))
+         (window (if (>= (length message) 3) (caddr message) 'week)))
+     `(standings ,(standings email window 20
+                             #:rename? (same-player? connection email)))))
+
+  ;; catch all
+  (else 'invalid-request)))
+
+;; does this email carry the id of the connection's own player? The name in
+;; front may differ: that's how a rename arrives.
+(define (same-player? connection email)
+  (let ((player (connection-player connection)))
+    (and player
+         (equal? (email->player-id player)
+                 (email->player-id (string-trim (format "~a" email)))))))
 
 (when idle-timeout
   (ws-idle-timeout idle-timeout))

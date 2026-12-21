@@ -27,7 +27,7 @@
   <body>
     <main>
       <h1>Privacy policy</h1>
-      <p class="date">Twenty-Eight, on the web at 28.corrodedlabs.com and on Android. Effective 18 December 2026.</p>
+      <p class="date">Twenty-Eight, on the web at 28.corrodedlabs.com and on Android. Effective 21 December 2026.</p>
 
       <p>
         Twenty-Eight is a card game run by Corroded Labs ("we"). This policy covers the website at
@@ -48,6 +48,11 @@
           <td><strong>A random player ID</strong>, created on your device the first time you play</td>
           <td>Lets the game recognise you when you reconnect or rename yourself. It isn't linked to your
             name, email, phone number or any other identity.</td>
+        </tr>
+        <tr>
+          <td><strong>A random key</strong> that goes with your player ID, created on your device</td>
+          <td>Stops anyone else from playing as you. The game server keeps only a scrambled copy (a hash) that
+            can't be turned back into the key, with your player ID and the date it first saw it.</td>
         </tr>
         <tr>
           <td><strong>Your game activity</strong>: the tables you join, your bids and cards, and the table
@@ -97,7 +102,7 @@
 
       <h2>What stays on your device</h2>
       <p>
-        Your display name, player ID, the match you're in (so you can rejoin it), and your sound, speed,
+        Your display name, player ID and its key, the match you're in (so you can rejoin it), and your sound, speed,
         motion and diagnostics settings are saved on your device: in the browser's local storage on the web, and in the app's
         private storage on Android. The app's data isn't included in Android backups. The website sets no
         cookies.
@@ -127,7 +132,7 @@
       <p>
         A match in progress is saved so it survives server restarts (and solo-vs-bot matches can pause for up to
         6 hours if you leave the app), and is removed when the match ends or expires.
-        Match results, your name and your matches played and won are kept for the leaderboard until you ask
+        Match results, your name, your matches played and won and the scrambled copy of your key are kept until you ask
         us to delete them. Diagnostics reports, search timings and unfinished-match summaries are deleted after 30 days. Data on your device stays until you
         clear the site's data or uninstall the app.
       </p>

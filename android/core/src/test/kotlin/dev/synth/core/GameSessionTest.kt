@@ -44,6 +44,7 @@ private class FakeSocket : GameSocket {
 
 private class FakeStore : SessionStore {
     override var playerId: String? = null
+    override var playerKey: String? = null
     override var playerName: String? = null
     override var activeMatch: String? = null
 }
@@ -89,6 +90,7 @@ private class Harness(scope: CoroutineScope) : SessionCallbacks {
         serverUrl = "ws://test",
         scope = scope,
         newPlayerId = { "abc123" },
+        newPlayerKey = { "key1" },
     )
 
     val socket get() = sockets.last()
@@ -112,7 +114,7 @@ private class Harness(scope: CoroutineScope) : SessionCallbacks {
 
 private const val ME = "asha-abc123@game.local"
 private const val HELLO = "(client-hello \"android\" 2)"
-private const val CONNECT = "(connect-user \"$ME\" \"none\")"
+private const val CONNECT = "(connect-user \"$ME\" \"none\" \"key1\")"
 private const val FIND = "(find-match \"$ME\")"
 private const val MIN_DEAL = "(hand \"$ME\" (#s(card jack 7 club 3) #s(card seven 0 heart 0)))"
 
@@ -217,6 +219,45 @@ class GameSessionTest {
         settle()
         assertEquals("player-zzz999@game.local", h.session.email)
         assertEquals("Player", h.session.displayName)
+    }
+
+    @Test
+    fun `the player key is made once and sent with every connection`() = runTest {
+        val h = harness()
+        h.session.createTable("Asha")
+        settle()
+        assertEquals("key1", h.store.playerKey)
+        assertTrue(CONNECT in h.socket.sent)
+
+        val later = harness()
+        later.store.playerId = "abc123"
+        later.store.playerKey = "saved-before"
+        later.session.createTable("Asha")
+        settle()
+        assertTrue("(connect-user \"$ME\" \"none\" \"saved-before\")" in later.socket.sent)
+    }
+
+    @Test
+    fun `an ID the server knows by another key is given up for a new one`() = runTest {
+        val h = harness()
+        h.store.playerId = "taken1"
+        h.store.playerKey = "mine"
+        h.store.activeMatch = "asha-taken1@game.local"
+        h.session.rejoinMatch("Asha", "asha-taken1@game.local")
+        settle(CONNECT_BEAT_MS)
+        h.socket.receive("(error wrong-player-key)")
+        settle()
+        assertEquals(GamePhase.IDLE, h.state.phase)
+        assertNull(h.store.activeMatch)
+        assertTrue(h.socket.closed)
+
+        // the next try is a new player, and not a retry of the refused seat
+        settle(REJOIN_RETRY_MS * 2)
+        assertEquals(1, h.sockets.size)
+        h.session.createTable("Asha")
+        settle()
+        assertEquals(ME, h.session.email)
+        assertEquals("mine", h.store.playerKey)
     }
 
     // --- lobby to deal ---

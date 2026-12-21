@@ -52,10 +52,18 @@ tests.rkt.
 ### Message Protocol
 
 All communication uses s-expressions over WebSocket text frames:
-- Requests: `(symbol arg1 arg2 ...)` — e.g., `(connect-user "email" "pic-url")`
+- Requests: `(symbol arg1 arg2 ...)` — e.g., `(connect-user "email" "pic-url" "key")`
 - Responses: symbols or lists — e.g., `'room-created`, `(room-members ...)`
 - Dispatch in `server.rkt` uses `case` on the leading symbol
 - User-scoped messages include email as first argument
+- **Who may say what:** everyone at a table is sent everyone's email, so an email proves nothing. A connection
+  becomes a player with `(connect-user <email> <pic> <key>)`, where the key is a random secret the app made on the
+  device. The first key an id arrives with is the id's for good (`claim-player-id!`, hashed in `player_keys`), and
+  after that any other key, or none, gets `(error wrong-player-key)`. An id that never had a key still connects
+  without one, for Android apps from before keys. `dispatch` then refuses any message whose sender isn't the
+  connection's own player (`(error not-your-player)`, or `user-not-connected` from a connection with none), and
+  only a table's host may `start-game` or `add-bot-to-room` (`(error not-host)`). **A new message that names its
+  sender must be added to `message-sender`.** Bots use `bot-key`, made afresh at each start. Never log a key.
 - Play online: `(find-match <email>)` → pushed `(search-status …)` (the reply frame is a bare `searching` ack), `(error already-in-match)`, `(error already-searching)` or `(error user-not-connected)`; `(cancel-search <email>)` → `search-cancelled`; `(play-bots-now <email>)` → `match-starting` (or `not-searching` once the group has gone)
 - `(room-status <name>)` → `(room-status <name> <state> <seated> <target>)`, state one of `open`, `full`,
   `playing`, `finished`, `closed` or `gone` (unknown). It needs no user: an invite link asks it on a

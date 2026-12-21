@@ -758,7 +758,7 @@ function decodeStandings(body: SExpr | undefined): StandingsData | null {
 
 export type ClientCommand =
   | { readonly _tag: "ClientHello"; readonly platform: "web"; readonly version: number }
-  | { readonly _tag: "ConnectUser"; readonly email: string; readonly picUrl: string }
+  | { readonly _tag: "ConnectUser"; readonly email: string; readonly picUrl: string; readonly key: string }
   | {
       readonly _tag: "MakeRoom";
       readonly hostEmail: string;
@@ -802,7 +802,7 @@ export function encodeCommand(command: ClientCommand): string {
     case "ClientHello":
       return writeSExpr([sym("client-hello"), command.platform, command.version]);
     case "ConnectUser":
-      return writeSExpr([sym("connect-user"), command.email, command.picUrl]);
+      return writeSExpr([sym("connect-user"), command.email, command.picUrl, command.key]);
     case "MakeRoom":
       return writeSExpr([sym("make-room"), command.hostEmail, command.roomName, command.target]);
     case "JoinRoom":

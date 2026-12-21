@@ -632,7 +632,7 @@ private fun decodeStandings(body: SExpr?): StandingsData? {
 
 sealed interface ClientCommand {
     data class ClientHello(val platform: String, val version: Int) : ClientCommand
-    data class ConnectUser(val email: String, val picUrl: String) : ClientCommand
+    data class ConnectUser(val email: String, val picUrl: String, val key: String) : ClientCommand
     data class MakeRoom(val hostEmail: String, val roomName: String, val target: Int) : ClientCommand
     data class JoinRoom(val roomName: String, val email: String) : ClientCommand
     data class LeaveRoom(val roomName: String, val email: String) : ClientCommand
@@ -671,7 +671,7 @@ private fun message(head: String, vararg args: SExpr): String =
 
 fun encodeCommand(command: ClientCommand): String = when (command) {
     is ClientCommand.ClientHello -> message("client-hello", SStr(command.platform), SNum(command.version))
-    is ClientCommand.ConnectUser -> message("connect-user", SStr(command.email), SStr(command.picUrl))
+    is ClientCommand.ConnectUser -> message("connect-user", SStr(command.email), SStr(command.picUrl), SStr(command.key))
     is ClientCommand.MakeRoom ->
         message("make-room", SStr(command.hostEmail), SStr(command.roomName), SNum(command.target))
     is ClientCommand.JoinRoom -> message("join-room", SStr(command.roomName), SStr(command.email))

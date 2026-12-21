@@ -21,6 +21,7 @@
          standings
          email->player-id
          email->player-name
+         claim-player-id!
          unnamed-player?
          display-player-name
          +hand-win-points+
@@ -40,6 +41,7 @@
          ops-metrics-json)
 
 (require db)
+(require (only-in file/sha1 bytes->hex-string))
 (require json)
 (require racket/async-channel)
 (require racket/date)
@@ -212,6 +214,11 @@
       player_id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
       updated_at INTEGER NOT NULL)"
+   ;; The secret that proves a player id is theirs, hashed: see claim-player-id!
+   "CREATE TABLE IF NOT EXISTS player_keys (
+      player_id TEXT PRIMARY KEY,
+      key_hash TEXT NOT NULL,
+      created_at INTEGER NOT NULL)"
    ;; Append-only hand and match scoring events for weekly and all-time standings.
    "CREATE TABLE IF NOT EXISTS standings_events (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -282,6 +289,59 @@
                             (player_id, name, at, kind, won, points, humans)
                             VALUES ($1, $2, $3, 'match', $4, $5, $6)"
                            id name ended-at (if won? 1 0) pts human-count)))))))))
+
+;; ---------------------------------------------------------------------
+;; player keys: everyone at a table sees everyone's email, so an email alone
+;; proves nothing. Each app makes a random key on the device and sends it with
+;; connect-user. The first key an id arrives with is the id's for good, and
+;; only its hash is kept. An id that has never had a key still connects
+;; without one: Android apps from before keys send none.
+
+(define +player-key-length+ '(16 . 200)) ; fewest and most characters
+
+(define (player-key? key)
+  (and (string? key)
+       (<= (car +player-key-length+) (string-length key) (cdr +player-key-length+))))
+
+;; keys are long and random, so a plain hash can't be guessed back
+(define (key-hash key)
+  (bytes->hex-string (sha256-bytes (string->bytes/utf-8 key))))
+
+;; player id -> key hash, only while storage is off
+(define *unsaved-keys* (make-hash))
+(define *unsaved-keys-lock* (make-semaphore 1))
+
+;; May whoever holds this key (#f: none sent) play as this email?
+;; 'ok, 'refused, or 'unavailable when the keys can't be read just now
+(define (claim-player-id! email key)
+  (define id (email->player-id email))
+  (define sent (and (player-key? key) (key-hash key)))
+  (define (decide saved save!)
+    (cond
+      (saved (if (equal? saved sent) 'ok 'refused))
+      (else (when sent (save!)) 'ok)))
+  (cond
+    ((and key (not sent)) 'refused)
+    ((storage-running?)
+     (ask 'unavailable
+          (λ (c)
+            (decide (query-maybe-value
+                     c "SELECT key_hash FROM player_keys WHERE player_id = $1" id)
+                    (λ ()
+                      ;; a full disk must not keep new players out
+                      (with-handlers ((exn:fail?
+                                       (λ (e)
+                                         (displayln (format "player key not saved: ~a"
+                                                            (exn-message e))))))
+                        (query-exec c "INSERT INTO player_keys (player_id, key_hash, created_at)
+                                       VALUES ($1, $2, $3)"
+                                    id sent (current-seconds))))))))
+    (else
+     (call-with-semaphore
+      *unsaved-keys-lock*
+      (λ ()
+        (decide (hash-ref *unsaved-keys* id #f)
+                (λ () (hash-set! *unsaved-keys* id sent))))))))
 
 ;; ---------------------------------------------------------------------
 ;; live matches: one row per running match, replaced wholesale at match
@@ -429,7 +489,11 @@
 ;; Rich standings for web and Android 0.5+: returns ((window . week|all) (you . alist) (rows . (alist ...))).
 ;; Server computes ranking, filters unnamed default accounts from the public board,
 ;; and returns the caller's personal stats even if unranked or outside top N.
-(define (standings email [window 'week] [limit 20] #:now [now (current-seconds)])
+;; rename?: save the name in the email as the player's latest. Only for a caller
+;; known to be that player.
+(define (standings email [window 'week] [limit 20]
+                   #:now [now (current-seconds)]
+                   #:rename? [rename? #t])
   (let* ((window-sym (if (or (eq? window 'all) (equal? window "all")) 'all 'week))
          (since (if (eq? window-sym 'all) 0 (- now +standings-week-seconds+)))
          (email-s (if (or (string? email) (symbol? email)) (string-trim (format "~a" email)) ""))
@@ -441,7 +505,7 @@
                                     (and has-viewer? (not (unnamed-player? my-raw))))))
     (ask fallback
          (λ (c)
-           (when (and my-id (not (unnamed-player? my-raw)))
+           (when (and rename? my-id (not (unnamed-player? my-raw)))
              (upsert-player-name! c my-id my-raw now))
            (define agg (make-hash))
            (for ([row (query-rows
@@ -839,6 +903,29 @@
     (check-equal? (email->player-id 'scripted-user) "scripted-user")
     (check-equal? (email->player-name 'scripted-user) "scripted-user"))
 
+  (define key-a (make-string 32 #\a))
+  (define key-b (make-string 32 #\b))
+
+  ;; the same rules with storage off and on; ids differ so runs don't meet
+  (define (check-player-keys id)
+    (define (email slug) (format "~a-~a@game.local" slug id))
+    ;; an app from before keys sends none, and may until the id has one
+    (check-equal? (claim-player-id! (email "asha") #f) 'ok)
+    (check-equal? (claim-player-id! (email "asha") key-a) 'ok "the first key is kept")
+    (check-equal? (claim-player-id! (email "asha") key-a) 'ok)
+    (check-equal? (claim-player-id! (email "asha") key-b) 'refused)
+    (check-equal? (claim-player-id! (email "asha") #f) 'refused)
+    ;; the key belongs to the id, whatever name comes with it
+    (check-equal? (claim-player-id! (email "birju") key-a) 'ok)
+    (check-equal? (claim-player-id! (email "birju") key-b) 'refused)
+    ;; things that aren't keys are refused, and never saved
+    (for ((junk (list "" "short" 42 '(a) (make-string 201 #\x))))
+      (check-equal? (claim-player-id! (format "new-~a9@game.local" id) junk) 'refused))
+    (check-equal? (claim-player-id! (format "new-~a9@game.local" id) key-b) 'ok))
+
+  (test-case "player keys hold with storage off"
+    (check-player-keys "memkey"))
+
   (test-case "everything no-ops gracefully before storage starts"
     (check-false (storage-running?))
     (save-live-match! 'a-room '((hand . 1)))
@@ -849,6 +936,21 @@
     (check-equal? (recent-reports 10) '()))
 
   (storage-start! test-db)
+
+  (test-case "player keys: the first one is the id's, and survives a restart"
+    (check-player-keys "dbkey")
+    (storage-stop!)
+    (storage-start! test-db)
+    (check-equal? (claim-player-id! "asha-dbkey@game.local" key-b) 'refused)
+    (check-equal? (claim-player-id! "asha-dbkey@game.local" key-a) 'ok))
+
+  (test-case "standings rename a player only for a caller known to be them"
+    (define (saved-name)
+      (cdr (assq 'name (cdr (assq 'you (standings "player-rename1@game.local"))))))
+    (standings "asha-rename1@game.local")
+    (check-equal? (saved-name) "Asha")
+    (standings "mallory-rename1@game.local" #:rename? #f)
+    (check-equal? (saved-name) "Asha"))
 
   (test-case "live rows round-trip and clear"
     (save-live-match! 'room-a '((room . room-a) (hand . 3) (evens . -2) (odds . 1)))

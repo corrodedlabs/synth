@@ -417,8 +417,8 @@ describe("encodeCommand", () => {
   });
 
   it("encodes every command", () => {
-    expect(encodeCommand({ _tag: "ConnectUser", email: "a@b", picUrl: "p.png" })).toBe(
-      '(connect-user "a@b" "p.png")'
+    expect(encodeCommand({ _tag: "ConnectUser", email: "a@b", picUrl: "p.png", key: "k1" })).toBe(
+      '(connect-user "a@b" "p.png" "k1")'
     );
     expect(encodeCommand({ _tag: "MakeRoom", hostEmail: "a@b", roomName: "r1", target: 2 })).toBe(
       '(make-room "a@b" "r1" 2)'

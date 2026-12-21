@@ -4,6 +4,7 @@
 // Keep in step with both.
 package dev.synth.core
 
+import java.security.SecureRandom
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -54,6 +55,10 @@ data class StoredMatch(val email: String, val name: String)
 // next launch that there is a match worth rejoining.
 interface SessionStore {
     var playerId: String?
+
+    // The secret that proves playerId is ours: everyone at a table is sent everyone's ID. It goes only to
+    // the game server, which keeps a hash of it.
+    var playerKey: String?
     var playerName: String?
     var activeMatch: String?
 }
@@ -179,6 +184,9 @@ private fun randomPlayerId(): String {
     return (1..6).map { alphabet.random() }.joinToString("")
 }
 
+private fun randomPlayerKey(): String =
+    ByteArray(16).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+
 /**
  * One player's connection to the game server, across reconnects.
  *
@@ -193,6 +201,7 @@ class GameSession(
     private val serverUrl: String,
     private val scope: CoroutineScope,
     private val newPlayerId: () -> String = ::randomPlayerId,
+    private val newPlayerKey: () -> String = ::randomPlayerKey,
 ) {
     private var socket: GameSocket? = null
     private var sessionJob: Job? = null
@@ -254,6 +263,12 @@ class GameSession(
         val existing = store.playerId
         if (!existing.isNullOrEmpty()) return existing
         return newPlayerId().also { store.playerId = it }
+    }
+
+    private fun persistentPlayerKey(): String {
+        val existing = store.playerKey
+        if (!existing.isNullOrEmpty()) return existing
+        return newPlayerKey().also { store.playerKey = it }
     }
 
     // --- starting a session ---
@@ -749,7 +764,7 @@ class GameSession(
         // Never wait for the answer: a server that predates client-hello
         // replies invalid-request, which decodes to Ignored.
         send(ClientCommand.ClientHello(CLIENT_PLATFORM, PROTOCOL_VERSION))
-        send(ClientCommand.ConnectUser(email, "none"))
+        send(ClientCommand.ConnectUser(email, "none", persistentPlayerKey()))
         // Standings reads straight from SQLite and does not need connect-user to finish first.
         if (pendingIntent != SessionIntent.STANDINGS) {
             delay(CONNECT_BEAT_MS)
@@ -1197,6 +1212,7 @@ class GameSession(
         val friendly = linkedMapOf(
             "already-in-match" to "You're still in a match — taking you back to it…",
             "user-not-connected" to "The server lost track of you. Try again in a moment.",
+            "wrong-player-key" to "This device couldn't be matched to your player, so you'll start as a new one. Try again.",
             "no-such-room" to "That table is no longer open.",
             "room-full" to "That table is already full.",
             "must-open-bid" to "You open the bidding — pick a bid of 16 or more.",
@@ -1213,6 +1229,13 @@ class GameSession(
             searching = false
             send(ClientCommand.Rejoin(email))
             return false
+        }
+        // the server knows our ID by another key, so we can't play as it any more: the next session makes a new one
+        if (match == "wrong-player-key") {
+            store.playerId = null
+            store.activeMatch = null
+            goIdle()
+            return true
         }
         // a second find-match while the first still stands: we are searching already
         if (message.contains("already-searching")) {

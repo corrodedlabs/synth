@@ -335,9 +335,12 @@
     (send-ws-message connection '(get-active-rooms))
     (receive-data connection)))
 
+;; key: the secret that proves the caller may use this name (see
+;; claim-player-id! in storage.rkt); the server's own bots send bot-key
 (define connect-user
-  (lambda (connection user-id)
-    (send-ws-message connection `(connect-user ,user-id "./bot.jpeg"))
+  (lambda (connection user-id #:key (key #f))
+    (send-ws-message connection `(connect-user ,user-id "./bot.jpeg"
+                                               ,@(if key (list key) '())))
     (receive-data connection)))
 
 (define create-room

@@ -381,21 +381,26 @@
        ;; another table under a seated email is refused (the client answers
        ;; the error with a rejoin) — two matches sharing one user struct
        ;; would deal into the same hand and read the same channel
-       (let ((wanderer (connect-to-ws)))
-         (send-msg wanderer '(make-room match-j1 second-life-room))
-         (check-equal? (recv-until wanderer (tagged 'error))
-                       '(error already-in-match)
+       (let ((seated (caddr players)) ; seat 2 = match-j1
+             (onlooker (connect-to-ws)))
+         (define (refusals n)
+           (await seated
+                  (λ (events)
+                    (let ((errors ((events-tagged 'error) events)))
+                      (and (= (length errors) n) errors)))
+                  #:label 'refused-second-life))
+         (send-msg (scripted-connection seated) '(make-room match-j1 second-life-room))
+         (check-equal? (refusals 1) '((error already-in-match))
                        "make-room is refused while seated in a running match")
-         (send-msg wanderer '(join-room match-room match-j1))
-         (check-equal? (recv-until wanderer (tagged 'error))
-                       '(error already-in-match)
+         (send-msg (scripted-connection seated) '(join-room match-room match-j1))
+         (check-equal? (refusals 2) '((error already-in-match) (error already-in-match))
                        "join-room is refused while seated in a running match")
          (check-pred null?
                      (filter (λ (room)
                                (eq? (cdr (assoc 'name room)) 'second-life-room))
-                             (cadr (get-active-rooms wanderer)))
+                             (cadr (get-active-rooms onlooker)))
                      "the refused table was never created")
-         (ws-close! wanderer)
+         (ws-close! onlooker)
          (sleep 0.3))
 
        ;; only the host can advance the match
@@ -660,6 +665,81 @@
        (for-each close-scripted! players)
        (sleep 1.5))
      (putenv "RECONNECT-GRACE" "2"))
+
+   ;; everyone at a table is told everyone's email, so knowing one must not be
+   ;; enough to see that player's cards, act for them or take their seat
+   (test-begin
+     (let* ((victim "victim-seatkey@game.local")
+            (key (make-string 32 #\k))
+            (owner (connect-to-ws))
+            (stranger (connect-to-ws))
+            ;; the stranger's reply, past any table list pushed meanwhile
+            (reply-to (λ (message)
+                        (send-msg stranger message)
+                        (recv-until stranger (λ (m) (not ((tagged 'active-rooms) m)))))))
+       (check-equal? (connect-user owner victim #:key key) 'user-connected)
+       (check-equal? (create-room owner victim 'key-room 2) 'room-created)
+       (let ((player (spawn-scripted victim owner #:mute '(request-bid))))
+         ;; a connection that never said who it is speaks for nobody
+         (check-equal? (reply-to `(rejoin ,victim)) '(error user-not-connected))
+         (check-equal? (reply-to '(make-room nobody-here ghost-room))
+                       '(error user-not-connected))
+         (check-equal? (reply-to '(add-bot-to-room key-room)) '(error not-host))
+         ;; nor can it become somebody else, by any name with their id in it
+         (check-equal? (connect-user stranger victim) '(error wrong-player-key))
+         (check-equal? (connect-user stranger victim #:key (make-string 32 #\z))
+                       '(error wrong-player-key))
+         (check-equal? (connect-user stranger "other-seatkey@game.local")
+                       '(error wrong-player-key))
+         (check-equal? (connect-user stranger 'bot-1) '(error wrong-player-key))
+         (check-equal? (connect-user stranger '(a list)) '(error invalid-message))
+         (check-equal? (reply-to `(rejoin ,victim)) '(error user-not-connected)
+                       "a refused connection is still nobody")
+         (check-pred pair? (cadr (get-active-rooms stranger))
+                     "and the list of tables still works")
+
+         ;; as a player in their own right, they still act only for themselves
+         (check-equal? (connect-user stranger 'mallory) 'user-connected)
+         (check-equal? (reply-to '(start-game key-room)) '(error not-host))
+         (check-equal? (reply-to '(add-bot-to-room key-room)) '(error not-host))
+         (check-equal? (reply-to `(kick-from-room key-room ,victim ,victim))
+                       '(error not-your-player))
+         (check-equal? (reply-to `(leave-room key-room ,victim)) '(error not-your-player))
+
+         ;; the owner's own messages go through: the match reaches their bid
+         (for ((_ 3)) (send-msg owner '(add-bot-to-room key-room)))
+         (await player
+                (λ (events)
+                  (findf (λ (m) (and ((tagged 'room-members) m)
+                                     (= (length (caddr m)) 4)))
+                         events))
+                #:label 'key-room-full)
+         (send-msg owner '(start-game key-room))
+         (await player (λ (events) (findf (tagged 'request-bid) events))
+                #:label 'key-room-bid)
+         (for ((message `((rejoin ,victim)
+                          (put-bid ,victim pass)
+                          (leave-game ,victim)
+                          (emote ,victim laugh)
+                          (close-game ,victim))))
+           (check-equal? (reply-to message) '(error not-your-player)))
+
+         ;; the owner's page reloads: with their key, the seat is still theirs
+         ;; and still waiting on the bid nobody else could make
+         (let ((reloaded (connect-to-ws)))
+           (check-equal? (connect-user reloaded victim) '(error wrong-player-key))
+           (check-equal? (connect-user reloaded victim #:key key) 'user-reconnected)
+           (send-msg reloaded `(rejoin ,victim))
+           (let ((body (cadr (recv-until reloaded (tagged 'game-snapshot)))))
+             (check-equal? (cdr (assoc 'your-seat body)) 3)
+             (check-equal? (length (cdr (assoc 'your-hand body))) 4)
+             (check-equal? (cdr (assoc 'awaiting body)) 3))
+           (send-msg reloaded `(leave-game ,victim))
+           (recv-until reloaded (tagged 'game-aborted) #:attempts 30)
+           (ws-close! reloaded))
+         (ws-close! stranger)
+         (close-scripted! player)
+         (sleep 1))))
 
    ;; a server restart: a synthetic resume row becomes a running match —
    ;; ghost seats wait inside their grace, a fresh bot fills the bot seat,

@@ -55,7 +55,8 @@ export const connectSocket = (
       events,
       send: (command: ClientCommand) => {
         const frame = encodeCommand(command);
-        console.debug("[ws] →", frame);
+        // the console ends up in error reports, and connect-user carries the player's key
+        console.debug("[ws] →", command._tag === "ConnectUser" ? "(connect-user …)" : frame);
         ws.send(frame);
       },
       close: () => {

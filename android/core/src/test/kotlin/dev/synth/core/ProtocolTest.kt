@@ -302,7 +302,7 @@ class ProtocolTest {
 
     @Test
     fun `encodes every command`() {
-        assertEquals("(connect-user \"a@b\" \"p.png\")", encodeCommand(ClientCommand.ConnectUser("a@b", "p.png")))
+        assertEquals("(connect-user \"a@b\" \"p.png\" \"k1\")", encodeCommand(ClientCommand.ConnectUser("a@b", "p.png", "k1")))
         assertEquals("(make-room \"a@b\" \"r1\" 2)", encodeCommand(ClientCommand.MakeRoom("a@b", "r1", 2)))
         assertEquals("(add-bot-to-room \"r1\")", encodeCommand(ClientCommand.AddBot("r1")))
         assertEquals("(start-game \"r1\")", encodeCommand(ClientCommand.StartGame("r1")))
