@@ -116,7 +116,9 @@
                                                          (exn-message e)))
                                       #f)))
                      (proc connection))))
-       (when reply (channel-put reply result))))))
+       ;; an async channel: whoever asked may be gone, and waiting for them would
+       ;; stop every job after this one
+       (when reply (async-channel-put reply result))))))
 
 ;; fire-and-forget write
 (define (post! proc)
@@ -129,9 +131,9 @@
     (cond
       ((not jobs) fallback)
       (else
-       (let ((reply (make-channel)))
+       (let ((reply (make-async-channel)))
          (async-channel-put jobs (cons reply proc))
-         (or (channel-get reply) fallback))))))
+         (or (async-channel-get reply) fallback))))))
 
 (define (storage-start! db-path)
   (unless (unbox *jobs*)
@@ -1111,6 +1113,14 @@
                     (list (list now "android" 'online 2 1 2 'bidding 'pause-expired 21600)
                           (list (- now 5) "web" 'private 6 2 3 'between-hands 'disconnect-timeout 420)
                           (list (- now 10) "android" 'online 2 1 1 'playing 'leave 95)))))
+
+  (test-case "an asker who goes before the answer doesn't stop the jobs after it"
+    (let ((asker (thread (λ () (ask #f (λ (_) (sleep 0.2) 'too-late))))))
+      (sleep 0.05)
+      (kill-thread asker)
+      (let ((answer (make-channel)))
+        (thread (λ () (channel-put answer (ask #f (λ (_) 'answered)))))
+        (check-equal? (sync/timeout 5 answer) 'answered))))
 
   (storage-stop!)
   (delete-file test-db))

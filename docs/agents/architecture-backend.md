@@ -41,13 +41,29 @@ room and the match and mutated in place (connection rebinds on reconnect,
 hands reset per hand, email changes on bot takeover) — never copy it.
 
 **Custodian rule (learned the hard way):** web-server shuts down each
-connection's custodian on disconnect, silently killing any thread or socket
-created while dispatching that connection's messages. Anything long-lived
-spawned from `dispatch` — match threads, bot sockets/threads — MUST be
-wrapped in `(parameterize ((current-custodian *game-custodian*)) …)` (or
-`*bot-custodian*`); a bare `(thread …)` there dies with the websocket that
-sent the message. Regression coverage: the host-at-gate scenario in
-tests.rkt.
+connection's custodian the moment it ends, silently killing any thread and
+socket that belongs to it. A thread killed while it holds a lock, or while it is
+inside an `equal?`-based hash table, leaves that locked for everyone until a
+restart. So `connection-handler` runs every message, and the cleaning up after a
+connection, in a `detached` thread under `*game-custodian*`, and threads started
+from `dispatch` inherit that. Bot sockets and threads go under `*bot-custodian*`.
+Still name the custodian where something long-lived starts: match threads, the
+search clock. Regression coverage: the host-at-gate scenario in tests.rkt.
+
+**Sending:** never call `ws-send!` on a player's connection. `send-datum`, or
+`send-message!` for a bare connection, puts the message in that connection's
+queue (the `outbox` module) and returns at once; one thread per connection writes
+it out. That keeps two messages from mixing on the wire, and keeps a player who
+has stopped reading from holding up a match, the search lock or a broadcast. A
+connection with over a million characters waiting is ended.
+
+**However a connection ends** (closed, reset, unreadable, silent past the idle
+timeout, or given up on), the same detached thread notices, lets the messages
+already sent finish, and runs `handle-disconnect`.
+
+**Messages for a match** are checked by `game-message?` before they reach the
+player's channel, because an error inside the match thread ends the game for the
+whole table. A new one that carries a value needs a line there.
 
 ### Message Protocol
 

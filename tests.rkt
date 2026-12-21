@@ -8,6 +8,7 @@
          racket/port
          "./server.rkt"
          (only-in (submod "./server.rkt" user) public-email)
+         (submod "./server.rkt" outbox)
          "./client.rkt"
          "./game.rkt"
          "./storage.rkt")
@@ -209,6 +210,21 @@
       (if (and message (pred message))
           message
           (loop (sub1 n))))))
+
+;; an event that gives what thunk returns, however long that takes
+(define (thread-result thunk)
+  (let ((result (make-channel)))
+    (thread (λ () (channel-put result (thunk))))
+    result))
+
+;; a server-side connection whose sending is up to the test
+(struct fake-connection (send)
+  #:methods gen:ws-conn
+  ((define (ws-send! c payload
+                     #:final-fragment? (_final? #t)
+                     #:payload-type (_type 'text)
+                     #:flush? (_flush? #t))
+     ((fake-connection-send c) payload))))
 
 ;; --- Play online helpers ---
 
@@ -1486,6 +1502,163 @@
                      'user-reconnected
                      "a player with their key is never held up")
        (ws-close! connection)
+       (sleep 0.5)))
+
+   ;; a game message with its value missing, or a trump that is no suit, is
+   ;; refused and the match goes on waiting for a real one
+   (test-begin
+     (let* ((players (seat-scripted-table
+                      'shape-room '(shape-host shape-j1 shape-j2 shape-j3)
+                      #:mute (hash 'shape-j3 '(request-bid choose-trump play-card))))
+            (host (last players))
+            (opener (first players))
+            (conn (scripted-connection opener))
+            (asked (λ (tag)
+                     (await opener (λ (events) (findf (tagged tag) events)) #:label tag)))
+            (refused 0)
+            (check-refused
+             (λ (message)
+               (set! refused (add1 refused))
+               (send-msg conn message)
+               (check-true
+                (await opener
+                       (λ (events)
+                         (>= (count (λ (m) (equal? m '(error invalid-message))) events)
+                             refused))
+                       #:timeout 5 #:label message)))))
+       (send-msg (scripted-connection host) '(start-game shape-room))
+       (asked 'request-bid)
+       (check-refused '(put-bid shape-j3))
+       (check-refused '(put-bid shape-j3 . 16))
+       (send-msg conn '(put-bid shape-j3 16))
+       (asked 'choose-trump)
+       (check-refused '(selected-trump shape-j3))
+       (check-refused '(selected-trump shape-j3 none))
+       (send-msg conn '(selected-trump shape-j3 spade))
+       (asked 'play-card)
+       (check-refused '(card-played shape-j3))
+       (let* ((events (unbox (scripted-events opener)))
+              (card (car (caddr (findf (tagged 'hand) events)))))
+         (send-msg conn `(card-played shape-j3 ,card))
+         (check-equal? (await host (λ (events) (findf (tagged 'played) events))
+                              #:label 'shape-played)
+                       `(played 0 ,card)))
+       (check-false (findf (tagged 'game-aborted) (unbox (scripted-events host))))
+       (for-each close-scripted! players)
+       (sleep 3)))
+
+   ;; someone searching whose app has stopped reading holds nobody else up
+   (test-begin
+     (putenv "SEARCH-WAIT-ALONE" "20")
+     (let* ((phone (make-custodian)) ; the stuck player's
+            (stuck (parameterize ((current-custodian phone)) (connect-to-ws)))
+            (big-name (make-string 60000 #\x)))
+       (connect-user stuck 'stuck-searcher)
+       (send-msg stuck '(find-match stuck-searcher))
+       ;; answers nobody reads fill the connection until nothing more fits
+       (let ((sending (parameterize ((current-custodian phone))
+                        (thread (λ ()
+                                  (for ((_ 300))
+                                    (send-msg stuck `(room-status ,big-name))))))))
+         (check-false (sync/timeout 4 sending) "the connection is full"))
+       (let ((searcher (sync/timeout 10 (thread-result
+                                         (λ () (online-player 'free-searcher))))))
+         (check-true (and searcher #t) "others can still connect")
+         (send-msg (scripted-connection searcher) '(find-match free-searcher))
+         (check-equal? (await searcher (λ (events) (findf (λ (m) (eq? m 'searching)) events))
+                              #:timeout 5 #:label 'search-not-held-up)
+                       'searching)
+         ;; and once the stuck one's connection ends, they leave the group
+         (custodian-shutdown-all phone)
+         (await searcher
+                (λ (events)
+                  (let ((statuses ((events-tagged 'search-status) events)))
+                    (and (pair? statuses)
+                         (= 1 (status-ref (last statuses) 'found)))))
+                #:timeout 10 #:label 'stuck-dropped)
+         (send-msg (scripted-connection searcher) '(cancel-search free-searcher))
+         (sleep 0.5)
+         (close-scripted! searcher)))
+     (putenv "SEARCH-WAIT-ALONE" "")
+     (sleep 0.5))
+
+   ;; messages sent to one connection at the same moment go out one at a time
+   (test-begin
+     (let* ((writing? #f)
+            (mixed? #f)
+            (sent '())
+            (connection (fake-connection
+                         (λ (text)
+                           (when writing? (set! mixed? #t))
+                           (set! writing? #t)
+                           (sleep 0.001)
+                           (set! sent (cons text sent))
+                           (set! writing? #f)))))
+       (open-outbox! connection void)
+       (for-each thread-wait
+                 (for/list ((i 100))
+                   (thread (λ () (send-message! connection i)))))
+       (sleep 1)
+       (check-equal? (length sent) 100)
+       (check-false mixed?)))
+
+   ;; a connection that takes nothing never holds the sender up, and is ended
+   ;; once too much is waiting for it
+   (test-begin
+     (let* ((ended (make-semaphore 0))
+            (connection (fake-connection (λ (_) (sync never-evt))))
+            (sending (thread (λ ()
+                               (for ((_ 12))
+                                 (send-message! connection (make-string 100000 #\x)))))))
+       (check-pred thread? (sync/timeout 5 sending) "with no queue it does nothing")
+       (open-outbox! connection (λ () (semaphore-post ended)))
+       (send-message! connection 'small)
+       (check-false (sync/timeout 0.2 ended))
+       (check-pred thread?
+                   (sync/timeout 5 (thread (λ ()
+                                             (for ((_ 12))
+                                               (send-message! connection
+                                                              (make-string 100000 #\x)))))))
+       (check-true (and (sync/timeout 5 ended) #t))))
+
+   ;; a connection that fails is noticed like one that closes
+   (test-begin
+     (let ((host-conn (connect-to-ws))
+           (guest-conn (connect-to-ws)))
+       (connect-user host-conn 'failing-host)
+       (check-equal? (create-room host-conn 'failing-host 'failing-room) 'room-created)
+       (connect-user guest-conn 'failing-guest)
+       (send-msg guest-conn '(join-room failing-room failing-guest))
+       (check-equal? (length (caddr (recv-until host-conn (tagged 'room-members)))) 2)
+       ;; text that isn't UTF-8 breaks the server's reading, as a reset does
+       (ws-send! guest-conn #"\377" #:payload-type 'text)
+       (let ((news (sync/timeout 5 (thread-result
+                                    (λ () (recv-until host-conn (tagged 'room-members)))))))
+         (check-true (and news #t) "the host hears that the guest has gone")
+         (when news (check-equal? (length (caddr news)) 1)))
+       (ws-close! host-conn)
+       (sleep 0.5)))
+
+   ;; and so is one that goes silent until the idle timeout ends it
+   (test-begin
+     (let* ((silent-port (+ test-port 1000))
+            (stop (parameterize ((ws-idle-timeout 1)) (start-service silent-port)))
+            (watcher (connect-to-ws)))
+       (sleep 1)
+       (connect-user watcher 'silent-watcher)
+       (let ((silent (ws-connect (string->url (format "ws://localhost:~a/test" silent-port)))))
+         (connect-user silent 'silent-host)
+         (create-room silent 'silent-host 'silent-room)
+         (recv-until watcher (λ (m) (and ((tagged 'active-rooms) m) (pair? (cadr m)))))
+         (check-true
+          (and (sync/timeout 5 (thread-result
+                                (λ () (recv-until watcher
+                                                  (λ (m) (and ((tagged 'active-rooms) m)
+                                                              (null? (cadr m))))))))
+               #t)
+          "the table of a player who vanished is closed"))
+       (stop)
+       (ws-close! watcher)
        (sleep 0.5)))
 
    ;; no real ids: in every message of every scenario above, the only player's

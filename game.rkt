@@ -1,6 +1,7 @@
 #lang racket
 
-(provide initial-deck
+(provide suits
+         initial-deck
          fresh-deck
          valid-deck?
          riffle-shuffle

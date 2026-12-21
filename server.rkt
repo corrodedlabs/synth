@@ -31,6 +31,9 @@
 ;; A diagnostics report is long, and it belongs in the reports table, not the
 ;; logs, which get its size instead. Ops metrics requests carry a bearer token
 ;; and connect-user a player's key: neither must ever reach the logs.
+;; Anything else long is cut short, so nobody can fill the logs.
+(define +loggable-length+ 1000)
+
 (define (loggable text)
   (cond
     ((and (string? text) (regexp-match? #rx"^\\(diagnostics " text))
@@ -39,6 +42,8 @@
      "(ops-metrics [redacted])")
     ((and (string? text) (regexp-match? #rx"^\\(connect-user " text))
      "(connect-user …)")
+    ((and (string? text) (> (string-length text) +loggable-length+))
+     (format "~a … ~a chars" (substring text 0 100) (string-length text)))
     (else text)))
 
 ;; the same for a message already read; a connect-user keeps its email
@@ -46,7 +51,7 @@
   (match message
     ((cons (or 'diagnostics 'ops-metrics) _) (loggable text))
     ((list-rest 'connect-user email _) `(connect-user ,email …))
-    (_ message)))
+    (_ (if (> (string-length text) +loggable-length+) (loggable text) message))))
 
 (define *server-started-at* (current-seconds))
 (define *connection-platforms* (make-hasheq))
@@ -112,33 +117,131 @@
              ((>= (hash-count ids) +unproven-ids+) #f)
              (else (hash-set! ids id now) #t)))))))
 
+;; Everything a message sets off runs under *game-custodian*, never under its
+;; connection's: that one is shut down the moment the connection ends, and a
+;; thread killed while it holds a lock (or an equal-based hash table) leaves it
+;; locked for everyone until a restart.
+(define (detached thunk)
+  (parameterize ((current-custodian *game-custodian*))
+    (thread thunk)))
+
+;; seconds a closing connection gets to say goodbye, and its last messages get
+;; to finish, before cleaning up goes ahead without them
+(define +goodbye-seconds+ 2)
+(define +last-answers-seconds+ 10)
+
+;; Reads one connection's messages until it ends. However that happens (closed,
+;; reset, silent past the idle timeout, which kills this thread, or its queue
+;; giving up on it), the detached thread below cleans up after it.
 (define (connection-handler c state)
   (displayln  (format "handler called ~a" c))
-  (let loop ()
-    (sync
-     (handle-evt
-      (ws-recv-evt c #:payload-type 'text)
-      (lambda (m)
-        (cond
-          ;; eof means the peer is gone: clean up instead of spinning
-          ((eof-object? m)
-           (displayln "connection closed")
-           (handle-disconnect c))
-          (else
-           (define (answer)
-             (displayln (format "m is ~a" (loggable m)))
-             (let ((data (datum-for (connection-player c) (dispatch c m))))
-               (with-handlers ((exn:fail? void)) ; peer may be gone by now
-                 (ws-send! c
-                           (with-output-to-string (λ () (write data)))))))
-           ;; who is speaking must be settled before the next message, which
-           ;; is refused on a connection that has no player yet
-           (if (regexp-match? #rx"^\\((client-hello|connect-user) " m)
-               (answer)
-               (thread answer))
-           (loop)))))))
-  (with-handlers ((exn:fail? void))
-    (ws-close! c)))
+  (define own-custodian (current-custodian))
+  (define reader (current-thread))
+  (define finished (make-semaphore 0))
+  (define answers (box '())) ; threads still answering a message
+  (define (answer m)
+    (displayln (format "m is ~a" (loggable m)))
+    (send-message! c (datum-for (connection-player c) (dispatch c m))))
+  (open-outbox! c (λ () (semaphore-post finished)))
+  (detached
+   (λ ()
+     (sync finished (thread-dead-evt reader))
+     (displayln "connection closed")
+     ;; a peer that has stopped reading would hold the goodbye up for good
+     (let ((goodbye (thread (λ () (ws-close! c)))))
+       (sync/timeout +goodbye-seconds+ goodbye)
+       (kill-thread goodbye))
+     (custodian-shutdown-all own-custodian)
+     ;; what it asked for before it went still counts, and must not land after
+     ;; the cleaning up: that would seat a player who has gone
+     (let ((deadline (alarm-evt (+ (current-inexact-milliseconds)
+                                   (* 1000 +last-answers-seconds+)))))
+       (for ((answering (unbox answers)))
+         (sync deadline answering)))
+     (close-outbox! c)
+     (handle-disconnect c)))
+  (with-handlers ((exn:fail? (λ (e)
+                               (displayln (format "connection failed: ~a"
+                                                  (exn-message e))))))
+    (let loop ()
+      (define m (sync (ws-recv-evt c #:payload-type 'text)))
+      ;; eof means the peer is gone
+      (unless (eof-object? m)
+        (define answering (detached (λ () (answer m))))
+        (set-box! answers (cons answering
+                                (filter (negate thread-dead?) (unbox answers))))
+        ;; who is speaking must be settled before the next message, which
+        ;; is refused on a connection that has no player yet
+        (when (regexp-match? #rx"^\\((client-hello|connect-user) " m)
+          (thread-wait answering))
+        (loop))))
+  (semaphore-post finished)
+  ;; the detached thread ends this one, with the rest of the connection
+  (sync never-evt))
+
+;; Outgoing messages
+
+(module outbox racket
+  (provide open-outbox!
+           close-outbox!
+           send-message!)
+
+  (require net/rfc6455)
+  (require racket/async-channel)
+
+  ;; Each connection's messages wait in a queue that one thread writes out. So
+  ;; two threads never write to one connection at once, which would mix their
+  ;; frames, and nobody who sends (a match, or the search under its lock) can
+  ;; be held up by a player whose connection has stalled.
+  ;; queue => async channel of the texts to send
+  ;; waiting => box: characters in the queue
+  ;; give-up => ends the connection
+  (struct outbox (queue waiting give-up))
+
+  ;; far more than a playing client ever has waiting; past this it isn't reading
+  (define +outbox-limit+ 1000000)
+
+  (define *outboxes* (make-weak-hasheq)) ; connection -> outbox
+
+  ;; The writing thread belongs to the connection and dies with it, even in the
+  ;; middle of a write that would never finish.
+  (define (open-outbox! connection give-up)
+    (define out (outbox (make-async-channel) (box 0) give-up))
+    (hash-set! *outboxes* connection out)
+    (thread
+     (λ ()
+       (with-handlers ((exn:fail? (λ (e)
+                                    (displayln (format "send failed: ~a" (exn-message e)))
+                                    (give-up))))
+         (let loop ()
+           (define text (async-channel-get (outbox-queue out)))
+           (ws-send! connection text)
+           (add-waiting! out (- (string-length text)))
+           (loop)))))
+    (void))
+
+  (define (close-outbox! connection)
+    (hash-remove! *outboxes* connection))
+
+  ;; adds to the count and returns the new one; many threads send at once
+  (define (add-waiting! out characters)
+    (define waiting (outbox-waiting out))
+    (let retry ()
+      (define now (unbox waiting))
+      (define then (+ now characters))
+      (if (box-cas! waiting now then) then (retry))))
+
+  ;; Never waits and never fails; to a connection that has ended it does nothing.
+  (define (send-message! connection message)
+    (define out (hash-ref *outboxes* connection #f))
+    (when out
+      (define text (with-output-to-string (λ () (write message))))
+      (cond
+        ((<= (add-waiting! out (string-length text)) +outbox-limit+)
+         (async-channel-put (outbox-queue out) text))
+        (else
+         (displayln "a connection has stopped reading: ending it")
+         ((outbox-give-up out)))))))
 
 ;; Users
 
@@ -617,6 +720,7 @@
   (require racket/control)
   (require racket/list)
 
+  (require (submod ".." outbox))
   (require (submod ".." user))
   (require (submod ".." room))
   (require "./game.rkt")
@@ -975,7 +1079,8 @@
               (set-match-state-trick! state '())))
            (else (set-match-state-trick! state trick)))))))
 
-  ;; send data over connection; a dead member must not break a broadcast
+  ;; queue data for a player (see the outbox module): this never waits, and a
+  ;; dead member must not break a broadcast
 (define send-datum
   (λ (player data)
     (unless (hash-ref *resuming-emails* (email-key (user-email player)) #f)
@@ -984,9 +1089,8 @@
                                    (displayln (format "send to ~a failed: ~a"
                                                       (user-email player)
                                                       (exn-message e))))))
-        (ws-send! (user-connection player)
-                  (with-output-to-string
-                    (λ () (write (datum-for (user-email player) data)))))))))
+        (send-message! (user-connection player)
+                       (datum-for (user-email player) data))))))
 
 (define send-datum-to-all
   (λ (players data)
@@ -1780,9 +1884,11 @@
                                     (equal? seat (car awaiting))
                                     (cdr awaiting))))))))))))))
 
+(require 'outbox)
 (require 'user)
 (require 'room)
 (require 'game)
+(require (only-in "./game.rkt" suits))
 (require "./storage.rkt")
 
 (define (email=? a b)
@@ -2304,6 +2410,18 @@
           refusal
           (answer-message connection message)))))
 
+;; does this message for a match carry the value the match will take from it?
+;; Anything else would raise an error there, and end the game for the table. The
+;; rules (game.rkt) judge a bid or a card, but not the choice of trump.
+(define (game-message? message)
+  (and (list? message)
+       (case (car message)
+         ((put-bid card-played) (>= (length message) 3))
+         ((selected-trump) (and (>= (length message) 3)
+                                (memq (caddr message) suits)
+                                #t))
+         (else #t))))
+
 ;; a message whose sender has been checked
 (define (answer-message connection message)
   (case (car message)
@@ -2408,19 +2526,19 @@
                       ;; reporting back (success is visible as dealt hands)
                       (let ((result (start-game (cadr message))))
                         (when (memq result '(room-not-ready game-already-started))
-                          (with-handlers ((exn:fail? void)) ; requester may be gone
-                            (ws-send! connection
-                                      (with-output-to-string
-                                        (λ () (write `(start-game-failed ,result)))))))))))
+                          (send-message! connection `(start-game-failed ,result)))))))
           '(game-started)))
 
   ((put-bid selected-trump card-played turn-seen next-hand replace-with-bot close-game)
-   (begin (displayln (format "got game message ~a" message))
-          ;; async put: a stray message must never block this thread; the
-          ;; game loop drops anything it is not waiting for
-          (async-channel-put (user-comm (get-user-by-email (cadr message)))
-                             message)
-          '(done)))
+   (cond
+     ((not (game-message? message)) '(error invalid-message))
+     (else
+      (displayln (format "got game message ~a" message))
+      ;; async put: a stray message must never block this thread; the
+      ;; game loop drops anything it is not waiting for
+      (async-channel-put (user-comm (get-user-by-email (cadr message)))
+                         message)
+      '(done))))
 
   ((leave-game)
    (let ((email (cadr message)))
