@@ -482,6 +482,10 @@ async function newTouchPage({ gate = false } = {}) {
       "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36",
   });
   await context.addInitScript(() => {
+    // The page deals the next hand by itself after some seconds, looking four times a second. __holdDeal stops
+    // it, so that the result stays while every size is measured.
+    const every = window.setInterval.bind(window);
+    window.setInterval = (tick, ms, ...rest) => every(ms === 250 ? () => window.__holdDeal || tick() : tick, ms, ...rest);
     try {
       localStorage.setItem("game28-animation-speed", "quick");
     } catch {
@@ -1006,6 +1010,7 @@ async function walkMatch() {
   }
   if (!revealed) console.log("play-reveal: this deal never left us void; state not measured");
 
+  await page.evaluate(() => (window.__holdDeal = true));
   await page.waitForSelector("#result-panel:not(.hidden)", { timeout: 15_000 });
   await page.waitForTimeout(1500);
   await sweep(page, "result");
@@ -1028,7 +1033,10 @@ async function walkMatch() {
   table.all.forEach((player) => {
     player.hand = [];
   });
-  await page.evaluate(() => window.__game.nextHand());
+  await page.evaluate(() => {
+    window.__holdDeal = false;
+    window.__game.nextHand();
+  });
   await page.waitForFunction(
     () => window.__game.state().phase !== "hand-finished" && window.__game.state().hand.length > 0,
     null,
