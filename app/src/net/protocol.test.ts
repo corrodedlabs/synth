@@ -395,6 +395,43 @@ describe("Play online", () => {
   });
 });
 
+describe("what the server says about seats, votes and time", () => {
+  it("reads who is away from a waiting table, and why a start was refused", () => {
+    expect(decodeServerEvent('(room-members "t" ("b@x" "a@x") 6 ("a@x" "" "" "b@x") ("b@x"))')).toEqual({
+      _tag: "RoomMembers", members: ["b@x", "a@x"], target: 6, seats: ["a@x", null, null, "b@x"], away: ["b@x"],
+    });
+    expect(decodeServerEvent('(start-game-failed room-not-ready ("b@x"))')).toEqual({
+      _tag: "StartGameFailed", reason: "room-not-ready", away: ["b@x"],
+    });
+  });
+
+  it("reads the suit in the bidder's own copy", () => {
+    expect(decodeServerEvent("(trump-selected club)")).toEqual({ _tag: "TrumpSelected", suit: "clubs" });
+  });
+
+  it("reads that a bot took the seat", () => {
+    expect(decodeServerEvent("(no-running-game replaced)")).toEqual({ _tag: "NoRunningGame", replaced: true });
+  });
+
+  it("reads hands won, and leaves them out when the server doesn't know", () => {
+    const over = (won: string) =>
+      decodeServerEvent(`(match-over ((winner . odds) (evens . 1) (odds . 6) (hands . 7) (hands-won . ${won})))`);
+    expect(over("((evens . 3) (odds . 4))")).toMatchObject({ handsWon: { evens: 3, odds: 4 } });
+    expect(over("#f")).not.toHaveProperty("handsWon");
+  });
+
+  it("reads a snapshot's vote, next deal and hands won", () => {
+    const event = decodeServerEvent(
+      '(game-snapshot ((room . "t") (members "a@x" bot-1 "b@x" bot-2) (your-seat . 0) (hand-number . 2) (evens . 1) ' +
+        "(odds . 0) (target . 6) (hands-won (evens . 1) (odds . 0)) (stage . between-hands) (trick-leader . 0) " +
+        '(turn-ends-in . #f) (next-hand-in . 41) (vote (seat . 2) (email . "b@x"))))'
+    );
+    expect(event).toMatchObject({
+      snapshot: { nextHandIn: 41, turnEndsIn: null, handsWon: { evens: 1, odds: 0 }, vote: { seat: 2, email: "b@x" } },
+    });
+  });
+});
+
 describe("encodeCommand", () => {
   it("encodes lobby commands", () => {
     expect(encodeCommand({ _tag: "JoinRoom", roomName: "a's table", email: "b@x" })).toBe(

@@ -80,6 +80,12 @@ export interface RoomInfo {
   readonly target: number; // game points this table plays to
 }
 
+// Hands each team has won in this match, by server seat; null when a match saved by an older server doesn't say.
+export interface HandsWon {
+  readonly evens: number;
+  readonly odds: number;
+}
+
 // Mid-match view for a reconnecting client, straight from the server's
 // shadow of the running game. Seats are *server* indices throughout.
 export interface MatchSnapshot {
@@ -102,7 +108,10 @@ export interface MatchSnapshot {
   readonly tricks: ReadonlyMap<number, number>; // seat → tricks taken
   readonly lastResult: ServerEvent | null; // hand-result, between hands
   readonly awaiting: number | null; // whose answer the server wants
-  readonly turnEndsIn: number | null; // seconds left on the awaited card, when one is due
+  readonly turnEndsIn: number | null; // seconds left on the awaited bid, trump or card, when one is due
+  readonly nextHandIn?: number; // between hands: seconds until the next one deals itself
+  readonly handsWon?: HandsWon;
+  readonly vote?: { readonly seat: number; readonly email: string }; // the lost seat the table is voting on
   readonly request: ServerEvent | null; // the pending request, when it is ours
 }
 
@@ -141,6 +150,14 @@ export interface StandingsData {
 }
 
 export type ServerEvent =
+  // connect-user was accepted: the server takes our other messages from here on
+  | { readonly _tag: "UserConnected" }
+  // a newer connection of ours (another tab) has taken over, and this one may no longer play
+  | { readonly _tag: "SessionReplaced" }
+  // leave-game was read: we are on our way out, or weren't in a match
+  | { readonly _tag: "LeaveAnswered" }
+  // comes before RoomCreated when the name we asked for was taken: the table's name, for its invite link too
+  | { readonly _tag: "TableName"; readonly name: string }
   | { readonly _tag: "RoomCreated" }
   | { readonly _tag: "RoomJoined" }
   | { readonly _tag: "RoomLeft" }
@@ -154,13 +171,18 @@ export type ServerEvent =
     }
   | { readonly _tag: "RemovedFromRoom" }
   | { readonly _tag: "ActiveRooms"; readonly rooms: readonly RoomInfo[] }
-  | { readonly _tag: "StartGameFailed"; readonly reason: string }
+  | {
+      readonly _tag: "StartGameFailed";
+      readonly reason: string;
+      readonly away?: readonly string[]; // whose connection has dropped, when that is why
+    }
   | {
       readonly _tag: "RoomMembers";
       readonly members: readonly string[];
       readonly target?: number; // what the table plays to, when broadcast
       // who sits where, in the seat order the match will use: null is an empty seat
       readonly seats?: readonly (string | null)[];
+      readonly away?: readonly string[]; // members whose connection dropped, their seats kept for a while
     }
   | { readonly _tag: "GameStarted" }
   | { readonly _tag: "GameAborted" }
@@ -170,7 +192,7 @@ export type ServerEvent =
   | { readonly _tag: "BidPlaced"; readonly playerIndex: number; readonly bid: BidValue }
   | { readonly _tag: "BidResult"; readonly bid: number; readonly playerIndex: number }
   | { readonly _tag: "ChooseTrumpRequested" }
-  | { readonly _tag: "TrumpSelected" }
+  | { readonly _tag: "TrumpSelected"; readonly suit?: Suit } // the suit reaches only the bidder
   | { readonly _tag: "CardPlayed"; readonly playerIndex: number; readonly card: CardModel }
   | { readonly _tag: "TrumpExposed"; readonly playerIndex: number; readonly suit: Suit }
   | {
@@ -192,6 +214,7 @@ export type ServerEvent =
       readonly evens: number;
       readonly odds: number;
       readonly target: number;
+      readonly handsWon?: HandsWon;
     }
   | {
       readonly _tag: "MatchOver";
@@ -199,23 +222,25 @@ export type ServerEvent =
       readonly evens: number;
       readonly odds: number;
       readonly hands: number;
+      readonly handsWon?: HandsWon;
     }
   | { readonly _tag: "PlayerDisconnected"; readonly email: string; readonly graceSeconds: number }
   | { readonly _tag: "PlayerReconnected"; readonly email: string }
   | { readonly _tag: "EmotePlayed"; readonly seat: number; readonly emote: string }
-  // a card is due from this seat within this many seconds, or the server plays one for them
+  // a bid, trump, card or (after a hand-result) the next deal is due from this seat within this many
+  // seconds, or the server does it for them
   | { readonly _tag: "TurnTimer"; readonly seat: number; readonly seconds: number }
-  // the seat's time ran out: the card the server plays for them follows
+  // the seat's time ran out: the bid, trump or card the server picks for them follows
   | { readonly _tag: "TimedOut"; readonly seat: number }
   | { readonly _tag: "SeatAbandoned"; readonly seat: number; readonly email: string }
   | {
       readonly _tag: "SeatReplaced";
       readonly seat: number;
-      readonly email: string; // the bot now in the seat
+      readonly email: string; // the bot now in the seat, or its own player, back before the vote was decided
       readonly members: readonly string[]; // full seat list, post-replacement
     }
   | { readonly _tag: "GameSnapshot"; readonly snapshot: MatchSnapshot }
-  | { readonly _tag: "NoRunningGame" }
+  | { readonly _tag: "NoRunningGame"; readonly replaced?: true } // replaced: a bot took our seat
   | {
       readonly _tag: "Leaderboard";
       readonly rows: ReadonlyArray<{
@@ -236,6 +261,8 @@ export type ServerEvent =
   | { readonly _tag: "SearchCancelled" }
   | { readonly _tag: "ServerError"; readonly message: string }
   | { readonly _tag: "Disconnected" }
+  // a frame that couldn't be read or shown as it arrived (raised by the socket, like Disconnected)
+  | { readonly _tag: "Broken"; readonly error: unknown }
   | { readonly _tag: "Ignored"; readonly raw: string };
 
 function memberName(expr: SExpr): string {
@@ -260,6 +287,8 @@ export function decodeServerEvent(frame: string): ServerEvent | null {
 // Also used to decode messages embedded inside a game-snapshot (the pending
 // request, the between-hands result).
 export function decodeServerExpr(expr: SExpr, trimmed = writeSExpr(expr)): ServerEvent | null {
+  if (isSym(expr, "user-connected") || isSym(expr, "user-reconnected")) return { _tag: "UserConnected" };
+  if (isSym(expr, "not-in-a-game")) return { _tag: "LeaveAnswered" };
   if (isSym(expr, "room-created")) return { _tag: "RoomCreated" };
   if (isSym(expr, "room-joined")) return { _tag: "RoomJoined" };
   if (isSym(expr, "room-left")) return { _tag: "RoomLeft" };
@@ -270,6 +299,12 @@ export function decodeServerExpr(expr: SExpr, trimmed = writeSExpr(expr)): Serve
 
   const [head, ...rest] = expr;
   switch ((head as Sym).name) {
+    case "session-replaced":
+      return { _tag: "SessionReplaced" };
+
+    case "leaving":
+      return { _tag: "LeaveAnswered" };
+
     case "room-members": {
       const members = rest[1];
       if (!Array.isArray(members)) return { _tag: "Ignored", raw: trimmed };
@@ -282,6 +317,7 @@ export function decodeServerExpr(expr: SExpr, trimmed = writeSExpr(expr)): Serve
         ...(Array.isArray(seats)
           ? { seats: seats.map((seat) => (seat === "" ? null : memberName(seat))) }
           : {}),
+        ...(Array.isArray(rest[4]) ? { away: rest[4].map(memberName) } : {}),
       };
     }
 
@@ -312,9 +348,16 @@ export function decodeServerExpr(expr: SExpr, trimmed = writeSExpr(expr)): Serve
     case "removed-from-room":
       return { _tag: "RemovedFromRoom" };
 
+    case "table-name":
+      return typeof rest[0] === "string" ? { _tag: "TableName", name: rest[0] } : { _tag: "Ignored", raw: trimmed };
     case "start-game-failed": {
       const reason = rest[0];
-      return { _tag: "StartGameFailed", reason: reason instanceof Sym ? reason.name : "unknown" };
+      const away = rest[1];
+      return {
+        _tag: "StartGameFailed",
+        reason: reason instanceof Sym ? reason.name : "unknown",
+        ...(Array.isArray(away) ? { away: away.map(memberName) } : {}),
+      };
     }
 
     case "active-rooms": {
@@ -379,8 +422,10 @@ export function decodeServerExpr(expr: SExpr, trimmed = writeSExpr(expr)): Serve
     case "choose-trump":
       return { _tag: "ChooseTrumpRequested" };
 
-    case "trump-selected":
-      return { _tag: "TrumpSelected" };
+    case "trump-selected": {
+      const suit = decodeSuit(rest[0] ?? false);
+      return { _tag: "TrumpSelected", ...(suit === null ? {} : { suit }) };
+    }
 
     case "played": {
       const card = rest[1];
@@ -442,6 +487,7 @@ export function decodeServerExpr(expr: SExpr, trimmed = writeSExpr(expr)): Serve
         hand, bidder, bid,
         made: assocValue(body, "made") === true,
         delta, evens, odds, target,
+        ...decodeHandsWon(body),
       };
     }
 
@@ -467,7 +513,7 @@ export function decodeServerExpr(expr: SExpr, trimmed = writeSExpr(expr)): Serve
     }
 
     case "no-running-game":
-      return { _tag: "NoRunningGame" };
+      return { _tag: "NoRunningGame", ...(isSym(rest[0] ?? false, "replaced") ? { replaced: true as const } : {}) };
 
     case "leaderboard": {
       const body = rest[0];
@@ -541,7 +587,12 @@ export function decodeServerExpr(expr: SExpr, trimmed = writeSExpr(expr)): Serve
       ) {
         return { _tag: "Ignored", raw: trimmed };
       }
-      return { _tag: "MatchOver", winner: (winner as Sym).name as "evens" | "odds", evens, odds, hands };
+      return {
+        _tag: "MatchOver",
+        winner: (winner as Sym).name as "evens" | "odds",
+        evens, odds, hands,
+        ...decodeHandsWon(body),
+      };
     }
 
     case "search-status": {
@@ -583,6 +634,14 @@ function decodeBidPair(value: SExpr | undefined): { value: number; seat: number 
     return { value: value.car, seat: value.cdr };
   }
   return null;
+}
+
+// The body's hands-won field, or nothing when it is #f or absent.
+function decodeHandsWon(body: SExpr | undefined): { handsWon?: HandsWon } {
+  const handsWon = assocValue(body ?? false, "hands-won") ?? false;
+  const evens = assocValue(handsWon, "evens");
+  const odds = assocValue(handsWon, "odds");
+  return typeof evens === "number" && typeof odds === "number" ? { handsWon: { evens, odds } } : {};
 }
 
 // ((0 . 5) (1 . 0) …) → Map seat → number
@@ -655,6 +714,10 @@ function decodeSnapshot(body: SExpr | undefined): MatchSnapshot | null {
 
   const awaitingRaw = assocValue(body, "awaiting");
   const turnEndsInRaw = assocValue(body, "turn-ends-in");
+  const nextHandIn = num("next-hand-in");
+  const vote = assocValue(body, "vote") ?? false;
+  const voteSeat = assocValue(vote, "seat");
+  const voteEmail = assocValue(vote, "email");
 
   return {
     room: memberName(room),
@@ -677,6 +740,11 @@ function decodeSnapshot(body: SExpr | undefined): MatchSnapshot | null {
     lastResult: lastResult && lastResult._tag !== "Ignored" ? lastResult : null,
     awaiting: typeof awaitingRaw === "number" ? awaitingRaw : null,
     turnEndsIn: typeof turnEndsInRaw === "number" ? turnEndsInRaw : null,
+    ...(nextHandIn === null ? {} : { nextHandIn }),
+    ...decodeHandsWon(body),
+    ...(typeof voteSeat === "number" && (typeof voteEmail === "string" || voteEmail instanceof Sym)
+      ? { vote: { seat: voteSeat, email: memberName(voteEmail) } }
+      : {}),
     request: request && request._tag !== "Ignored" ? request : null,
   };
 }

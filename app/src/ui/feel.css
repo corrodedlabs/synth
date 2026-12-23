@@ -512,8 +512,8 @@ body {
   font-weight: 600;
   opacity: 1;
 }
-/* The last seconds before the server plays a card for us. */
-#status-line.your-turn[data-clock]::after {
+/* The last seconds before the server bids, chooses or plays a card for us. */
+#status-line[data-clock]::after {
   content: " · " attr(data-clock);
   color: var(--red);
   font-variant-numeric: tabular-nums;
@@ -2391,6 +2391,10 @@ body {
 #seat-list .seat-label {
   font-size: 14px;
   color: var(--ink-soft);
+}
+/* Their connection dropped, and their seat is kept. */
+#seat-list .away-seat .player-identity {
+  opacity: 0.45;
 }
 /* A finger's width to press; what shows is the small coin in the middle. */
 #seat-list .kick-button {
