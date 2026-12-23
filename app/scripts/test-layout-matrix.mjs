@@ -81,7 +81,7 @@ function measureScreen() {
     bottom: Math.round(rect.bottom * 10) / 10,
   });
   const shown = (el) => {
-    if (!(el instanceof Element) || el.getClientRects().length === 0) return false;
+    if (!(el instanceof Element) || el.getClientRects().length === 0 || el.closest(".unseen") !== null) return false;
     if (getComputedStyle(el).visibility !== "visible") return false;
     let opacity = 1;
     for (let node = el; node && node !== document.documentElement; node = node.parentElement) {

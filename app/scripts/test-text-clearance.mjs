@@ -69,7 +69,7 @@ function measure(slack) {
   };
   // Seen at all: laid out, visible, and not faded out along its ancestors.
   const shown = (el) => {
-    if (!(el instanceof Element) || el.getClientRects().length === 0) return false;
+    if (!(el instanceof Element) || el.getClientRects().length === 0 || el.closest(".unseen") !== null) return false;
     if (getComputedStyle(el).visibility !== "visible") return false;
     let opacity = 1;
     for (let node = el; node && node !== document.documentElement; node = node.parentElement) {
@@ -271,7 +271,7 @@ function screenCheck({ root, slack }) {
   }
   if (!container) return found;
   const shown = (el) => {
-    if (el.getClientRects().length === 0 || getComputedStyle(el).visibility !== "visible") return false;
+    if (el.getClientRects().length === 0 || el.closest(".unseen") !== null || getComputedStyle(el).visibility !== "visible") return false;
     let opacity = 1;
     for (let node = el; node && node !== document.documentElement; node = node.parentElement) {
       opacity *= Number.parseFloat(getComputedStyle(node).opacity);

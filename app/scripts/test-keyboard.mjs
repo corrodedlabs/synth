@@ -31,7 +31,9 @@ const finish = async () => {
 };
 // Without this there is no going on: the match can't be played further.
 const must = async (label, ok, got) => {
-  if (!check(label, ok, got)) await finish();
+  if (check(label, ok, got)) return;
+  await shot("stopped");
+  await finish();
 };
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -127,6 +129,10 @@ for (let tab = 0; tab < 9; tab++) {
 check("...and holds it", kept);
 await press("Escape");
 check("Escape closes it, back to its button", await until(async () => (await focus()).id === "standings-button", 2000), await focus());
+if (await page.evaluate(() => !document.getElementById("leaderboard-panel").classList.contains("hidden"))) {
+  await go((at) => at.id === "leaderboard-close");
+  await press("Enter");
+}
 await go((at) => at.id === "friends-button", "Shift+Tab");
 await press("Enter");
 await go((at) => at.name.startsWith("Quick"), "Shift+Tab");
