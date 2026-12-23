@@ -454,4 +454,14 @@ class ProtocolTest {
             decodeServerEvent("(room-members \"r1\" (\"a\" \"host\") 6 (\"host\" \"\" \"\" \"a\"))"),
         )
     }
+
+    @Test
+    fun `names travel in any script`() {
+        assertEquals(ServerEvent.NameSet(""), decodeServerEvent("(name-set \"\")"))
+        assertEquals(
+            ServerEvent.PlayerNames(mapOf("player-a1b2c3@game.local" to "ന്‍ \"x\\", "b@x" to "")),
+            decodeServerEvent("(player-names ((\"player-a1b2c3@game.local\" \"ന്‍ \\\"x\\\\\") (\"b@x\" \"\") (bot-1 \"no\")))"),
+        )
+        assertEquals("(set-name \"👨‍👩‍👧‍👦 \\\"A\\\\\")", encodeCommand(ClientCommand.SetName("👨‍👩‍👧‍👦 \"A\\")))
+    }
 }

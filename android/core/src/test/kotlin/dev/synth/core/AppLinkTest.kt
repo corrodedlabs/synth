@@ -40,4 +40,12 @@ class AppLinkTest {
         )
         for (link in odd) assertNull(readAppLink(link), "$link")
     }
+
+    @Test
+    fun `an invite may hold any script`() {
+        assertEquals(
+            AppLink.Invite("മീര's table #a1b (2)"),
+            readAppLink("https://28.corrodedlabs.com/?join=%E0%B4%AE%E0%B5%80%E0%B4%B0's%20table%20%23a1b%20%282%29"),
+        )
+    }
 }

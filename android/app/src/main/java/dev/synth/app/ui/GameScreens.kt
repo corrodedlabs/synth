@@ -105,13 +105,15 @@ import dev.synth.core.StandingsData
 import dev.synth.core.StandingsRow
 import dev.synth.core.StandingsWindow
 import dev.synth.core.StandingsYou
-import dev.synth.core.memberDisplayName
+import dev.synth.core.NAME_LIMIT
+import dev.synth.core.firstCharacters
+import dev.synth.core.initial
+import dev.synth.core.isRealName
 import dev.synth.core.searchSeats
 import dev.synth.core.secondsShown
 import dev.synth.core.playerProfile
 import kotlinx.coroutines.delay
 
-private const val NAME_LIMIT = 20
 private val HOME_TABLE_WIDTH = 300.dp
 private val HOME_TABLE_HEIGHT = 190.dp
 private val START_REST_HEIGHT = 432.dp // the start screen below its table, with the small title, at its taller (friends) step
@@ -162,7 +164,7 @@ fun GameScreens(controller: GameController, backLayers: BackLayers, shareInvite:
                 failed = controller.standingsFailed,
                 onWindow = { next -> controller.showStandings(name, next) },
                 onClaimName = { claimed ->
-                    name = claimed.take(NAME_LIMIT)
+                    name = firstCharacters(claimed, NAME_LIMIT)
                     controller.claimPlayerName(name, refreshStandings = true)
                 },
                 onClose = {
@@ -175,7 +177,7 @@ fun GameScreens(controller: GameController, backLayers: BackLayers, shareInvite:
                 controller,
                 name,
                 onName = {
-                    val clipped = it.take(NAME_LIMIT)
+                    val clipped = firstCharacters(it, NAME_LIMIT)
                     name = clipped
                     controller.updatePlayerName(clipped)
                 },
@@ -455,7 +457,7 @@ private fun HomeTable(name: String, scale: Float) {
             Box(place(264, 92), contentAlignment = Alignment.Center) { BrushedEnso(false, Modifier.alpha(0.55f)) }
             Box(place(150, 164), contentAlignment = Alignment.Center) {
                 BrushedEnso(false)
-                Txt(name.trim().take(1).uppercase().ifEmpty { "?" }, size = 19, weight = FontWeight.W600, color = Red, spacing = 0f)
+                Txt(initial(name).ifEmpty { "?" }, size = 19, weight = FontWeight.W600, color = Red, spacing = 0f)
             }
             if (atlas != null) {
                 // Jack of spades, ace of hearts, nine of diamonds, ten of clubs: the cards that carry the points.
@@ -594,13 +596,16 @@ private fun TargetChoice(title: String, caption: String, selected: Boolean, tilt
 @Composable
 private fun SearchScreen(controller: GameController, typedName: String, found: Boolean) {
     val search = controller.uiModel.search
-    val selfNames = listOf(typedName.trim().ifEmpty { "You" }, memberDisplayName(controller.selfEmail))
+    val called = controller.uiModel.names[controller.selfEmail]?.let { controller.displayName(controller.selfEmail) }
+    val selfNames = listOf(called ?: typedName.trim().ifEmpty { "You" }, controller.displayName(controller.selfEmail))
     // Once seated the search is gone, and the seats the server gave stand in for it.
     val seats = if (search != null) {
-        searchSeats(search.found, search.names, selfNames, search.members, controller.selfEmail)
+        // Its names are only the letters in the emails, so they come from the ids when it has those.
+        val names = if (search.members.size == search.names.size) search.members.map(controller::displayName) else search.names
+        searchSeats(search.found, names, selfNames, search.members, controller.selfEmail)
     } else {
         val members = controller.uiModel.members.filter { it != controller.selfEmail && !it.startsWith("bot-") }
-        searchSeats(1 + members.size, members.map { memberDisplayName(it) }, selfNames, members, controller.selfEmail)
+        searchSeats(1 + members.size, members.map(controller::displayName), selfNames, members, controller.selfEmail)
     }
     val humans = seats.count { it.name != null }
     var botsAsked by remember { mutableStateOf(false) }
@@ -623,10 +628,10 @@ private fun SearchScreen(controller: GameController, typedName: String, found: B
             // A newcomer sits down; anyone already here stays still on a redraw.
             key(name) {
                 val profile = if (seat.self) {
-                    playerProfile(controller.selfEmail).copy(displayName = name, avatar = name.take(1).uppercase())
+                    playerProfile(controller.selfEmail).copy(displayName = name, avatar = initial(name))
                 } else {
                     // the colour they will have at the table comes from their id
-                    seat.member?.let { playerProfile(it).copy(displayName = name, avatar = name.take(1).uppercase()) }
+                    seat.member?.let { playerProfile(it).copy(displayName = name, avatar = initial(name)) }
                         ?: playerProfile(name)
                 }
                 TakenSeat(profile, if (seat.self) "you" else null, false, null, modifier.testTag(if (seat.self) "search-seat-self" else "search-seat-found"))
@@ -967,8 +972,7 @@ internal fun InlineNameClaimRow(placeholder: String, onSave: (String) -> Unit) {
     val focus = LocalFocusManager.current
     val submit = {
         val clean = draft.trim()
-        val low = clean.lowercase()
-        if (clean.isNotEmpty() && low != "player" && low != "guest") {
+        if (isRealName(clean)) {
             focus.clearFocus()
             onSave(clean)
         }
@@ -993,7 +997,7 @@ internal fun InlineNameClaimRow(placeholder: String, onSave: (String) -> Unit) {
             }
             BasicTextField(
                 value = draft,
-                onValueChange = { draft = it.take(NAME_LIMIT) },
+                onValueChange = { draft = firstCharacters(it, NAME_LIMIT) },
                 modifier = Modifier.fillMaxWidth().semantics { contentDescription = placeholder },
                 singleLine = true,
                 textStyle = fieldStyle,
@@ -1107,7 +1111,7 @@ private fun StandingsRankBadge(rank: Int) {
 @Composable
 private fun StandingsMonogram(name: String, size: Dp, isYou: Boolean) {
     val accent = if (isYou) Red else standingsAccentColor(name)
-    val initial = name.firstOrNull()?.uppercaseChar()?.toString() ?: "•"
+    val initial = initial(name).ifEmpty { "•" }
     Box(
         Modifier
             .size(size)
@@ -1191,7 +1195,7 @@ private fun LobbyScreen(controller: GameController, shareInvite: (String) -> Uni
                 else -> null
             }
             TakenSeat(
-                playerProfile(member, model.members),
+                playerProfile(member, model.members, model.names),
                 listOfNotNull(if (away) "away" else null, role).joinToString(" · ").ifEmpty { null },
                 away,
                 if (model.isHost && member != controller.selfEmail) ({ controller.kick(member) }) else null,

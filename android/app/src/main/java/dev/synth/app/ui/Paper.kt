@@ -107,6 +107,10 @@ internal fun sans(
     textAlign = align,
 )
 
+// Arabic, Hindi, Malayalam and their neighbours join their letters, and letter spacing would pull them apart.
+private val JOINED = Regex("[\u0590-\u109F\u1780-\u1CFF\uA8E0-\uA8FF\uFB50-\uFEFF]")
+private fun spaced(text: String, spacing: Float): Float = if (JOINED.containsMatchIn(text)) 0f else spacing
+
 @Composable
 internal fun SansTxt(
     text: String,
@@ -122,7 +126,7 @@ internal fun SansTxt(
     BasicText(
         text = text,
         modifier = modifier,
-        style = sans(size, weight, color.copy(alpha = color.alpha * opacity), spacing, align),
+        style = sans(size, weight, color.copy(alpha = color.alpha * opacity), spaced(text, spacing), align),
         maxLines = maxLines,
         overflow = if (maxLines == Int.MAX_VALUE) TextOverflow.Clip else TextOverflow.Ellipsis,
     )
@@ -144,7 +148,7 @@ internal fun Txt(
     BasicText(
         text = text,
         modifier = modifier,
-        style = serif(size, weight, color.copy(alpha = color.alpha * opacity), spacing, italic, align),
+        style = serif(size, weight, color.copy(alpha = color.alpha * opacity), spaced(text, spacing), italic, align),
         maxLines = maxLines,
         overflow = if (maxLines == Int.MAX_VALUE) TextOverflow.Clip else TextOverflow.Ellipsis,
     )

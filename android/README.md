@@ -144,6 +144,15 @@ of the trick. In the screens:
 - buttons smaller than 48 dp get a touch area of 48 dp from Compose by themselves. Cards and bids side by side
   can't: there is no room beside them.
 
+## Names
+
+Players' names come apart from their emails, in any script (`player-names`, `docs/agents/architecture-backend.md`).
+`GameModel.names` holds them for as long as the connection lasts, and `playerProfile` and `memberDisplayName` turn a
+member into a name everywhere, so pass them the names. The app sends its own with `set-name` ahead of
+`connect-user`, and again when it changes, without a new connection. The email keeps its random ID whatever the name:
+that is the player. A table is opened under the name the server answers with. `characters` (`Names.kt`) counts length
+as the server does. `scrubPlayers` takes names out of whatever goes to Sentry, so give it any new source of them.
+
 ## The protocol version
 
 The app sends `(client-hello "android" <version>)` when it connects, using `PROTOCOL_VERSION` in

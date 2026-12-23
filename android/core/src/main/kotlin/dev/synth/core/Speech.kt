@@ -88,8 +88,8 @@ class Narrator {
                 return "Back at the table."
             }
             is GameAction.MembersChanged -> if (after.phase == GamePhase.LOBBY && !after.online && before.members.isNotEmpty()) {
-                val came = (after.members - before.members.toSet()).map { "${memberDisplayName(it, after.members)} sits down." }
-                val left = (before.members - after.members.toSet()).map { "${memberDisplayName(it, before.members)} left the table." }
+                val came = (after.members - before.members.toSet()).map { "${memberDisplayName(it, after.members, after.names)} sits down." }
+                val left = (before.members - after.members.toSet()).map { "${memberDisplayName(it, before.members, before.names)} left the table." }
                 return (came + left).joinToString(" ").ifEmpty { null }
             }
             is GameAction.HandReset, is GameAction.RoomLeft -> heard.clear()

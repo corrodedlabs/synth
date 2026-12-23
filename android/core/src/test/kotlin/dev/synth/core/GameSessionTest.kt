@@ -133,6 +133,7 @@ private class Harness(scope: CoroutineScope) : SessionCallbacks {
 private const val ME = "asha-abc123@game.local"
 private const val HELLO = "(client-hello \"android\" 3)"
 private const val CONNECT = "(connect-user \"$ME\" \"none\" \"key1\")"
+private const val NAME = "(set-name \"Asha\")"
 private const val FIND = "(find-match \"$ME\")"
 private const val MIN_DEAL = "(hand \"$ME\" (#s(card jack 7 club 3) #s(card seven 0 heart 0)))"
 
@@ -185,10 +186,10 @@ class GameSessionTest {
         val h = harness()
         h.session.findMatch("Asha")
         settle()
-        assertEquals(listOf(HELLO, CONNECT), h.socket.sent)
+        assertEquals(listOf(HELLO, NAME, CONNECT), h.socket.sent)
         // the beat passes with no reply at all, as with an old server
         settle(CONNECT_BEAT_MS)
-        assertEquals(listOf(HELLO, CONNECT, FIND), h.socket.sent)
+        assertEquals(listOf(HELLO, NAME, CONNECT, FIND), h.socket.sent)
     }
 
     @Test
@@ -208,10 +209,10 @@ class GameSessionTest {
         h.session.createTable("Asha")
         settle()
         val before = h.actions.toList()
-        h.socket.receive("(protocol-ok 1)")
+        h.socket.receive("(protocol-ok 1)", "(name-set \"Asha\")")
         settle(CONNECT_BEAT_MS)
         assertEquals(before, h.actions)
-        assertEquals(listOf(HELLO, CONNECT, "(make-room \"$ME\" \"Asha's table #t4g\" 6)"), h.socket.sent)
+        assertEquals(listOf(HELLO, NAME, CONNECT, "(make-room \"$ME\" \"Asha's table #t4g\" 6)"), h.socket.sent)
     }
 
     // --- identity ---
@@ -305,6 +306,8 @@ class GameSessionTest {
     fun `lobby to deal`() = runTest {
         val h = harness()
         h.session.createTable("Asha", target = 2)
+        settle()
+        h.socket.receive("(name-set \"Asha\")")
         settle(CONNECT_BEAT_MS)
         assertEquals("(make-room \"$ME\" \"Asha's table #t4g\" 2)", h.socket.sent.last())
 
@@ -484,16 +487,15 @@ class GameSessionTest {
     }
 
     @Test
-    fun `a renamed player searches on a fresh connection`() = runTest {
+    fun `a renamed player searches on the same connection`() = runTest {
         val h = harness()
         h.session.showStandings("Asha")
         settle(CONNECT_BEAT_MS)
         h.session.findMatch("Birju")
         settle(CONNECT_BEAT_MS)
-        assertEquals(2, h.sockets.size)
-        assertTrue(h.sockets[0].closed)
+        assertEquals(1, h.sockets.size)
         assertEquals("Birju", h.session.displayName)
-        assertEquals("(find-match \"birju-abc123@game.local\")", h.socket.sent.last())
+        assertEquals(listOf("(set-name \"Birju\")", FIND), h.socket.sent.takeLast(2))
     }
 
     @Test
@@ -538,15 +540,15 @@ class GameSessionTest {
         h.session.showStandings("Asha", StandingsWindow.ALL)
         assertEquals(1, h.sockets.size)
         assertEquals("(get-standings \"$ME\" all)", h.socket.sent.last())
-        // renaming on the home screen reconnects with the new name
+        // renaming on the home screen says so on the same connection
         h.session.showStandings("Kabir", StandingsWindow.WEEK)
         settle(CONNECT_BEAT_MS)
-        assertEquals(2, h.sockets.size)
-        assertEquals("(get-standings \"kabir-abc123@game.local\" week)", h.socket.sent.last())
+        assertEquals(1, h.sockets.size)
+        assertEquals(listOf("(set-name \"Kabir\")", "(get-standings \"$ME\" week)"), h.socket.sent.takeLast(2))
         // claiming a name over an active socket persists it and registers it with the server
         h.session.claimName("Meera")
         assertEquals("Meera", h.store.playerName)
-        assertEquals("(get-standings \"meera-abc123@game.local\" week)", h.socket.sent.last())
+        assertEquals(listOf("(set-name \"Meera\")", "(get-standings \"$ME\" week)"), h.socket.sent.takeLast(2))
     }
 
     @Test
@@ -903,7 +905,7 @@ class GameSessionTest {
         settle(REJOIN_RETRY_MS)
         val second = h.socket
         assertTrue(second !== first)
-        assertEquals(listOf(HELLO, CONNECT), second.sent)
+        assertEquals(listOf(HELLO, NAME, CONNECT), second.sent)
         settle(CONNECT_BEAT_MS)
         assertEquals("(rejoin \"$ME\")", second.sent.last())
         assertEquals("Rejoining your match…", h.statuses.last())
@@ -1192,7 +1194,7 @@ class GameSessionTest {
         settle()
         h.socket.receive("(update-required 3)")
         settle(CONNECT_BEAT_MS)
-        assertEquals(listOf(HELLO, CONNECT), h.socket.sent)
+        assertEquals(listOf(HELLO, NAME, CONNECT), h.socket.sent)
         assertEquals(listOf(3), h.updates)
         assertTrue(h.socket.closed)
     }
@@ -1581,6 +1583,103 @@ class GameSessionTest {
         h.socket.receive(midHandSnapshot.dropLast(2) + " (hands-won . #f)))", "(match-over ((winner . odds) (evens . 0) (odds . 6) (hands . 6) (hands-won . #f)))")
         settle()
         assertNull(h.state.handsWon)
+    }
+
+    // --- names (17) ---
+
+    @Test
+    fun `the name goes ahead of connect-user on every connection, and the id stays the same`() = runTest {
+        val h = harness()
+        h.store.playerId = "zzz999"
+        h.session.findMatch("മീര")
+        settle(CONNECT_BEAT_MS)
+        assertEquals(
+            listOf(HELLO, "(set-name \"മീര\")", "(connect-user \"player-zzz999@game.local\" \"none\" \"key1\")"),
+            h.socket.sent.take(3),
+        )
+        assertEquals("zzz999", h.store.playerId)
+        assertEquals("മീര", h.store.playerName)
+
+        val nameless = harness()
+        nameless.session.warmStandings("")
+        settle()
+        assertEquals("(set-name \"\")", nameless.socket.sent[1])
+    }
+
+    @Test
+    fun `a rename stays on the same connection with the same email`() = runTest {
+        val h = harness()
+        h.session.showStandings("Asha")
+        settle(CONNECT_BEAT_MS)
+        h.session.findMatch("ആശ")
+        settle()
+        assertEquals(1, h.sockets.size)
+        assertEquals(listOf("(set-name \"ആശ\")", FIND), h.socket.sent.takeLast(2))
+    }
+
+    @Test
+    fun `a rename in a match changes only the name`() = runTest {
+        val h = harness()
+        seatedAtTwo(h)
+        val before = h.state
+        h.session.rename("ആശ")
+        assertEquals("(set-name \"ആശ\")", h.socket.sent.last())
+        h.socket.receive("(name-set \"ആശ\")", "(player-names ((\"$ME\" \"ആശ\")))")
+        settle()
+        assertEquals("ആശ", h.state.seatNames?.first())
+        assertEquals(before.copy(names = h.state.names, seatNames = h.state.seatNames), h.state)
+        assertEquals(1, h.sockets.size)
+    }
+
+    @Test
+    fun `our table is called what the server calls us`() = runTest {
+        val h = harness()
+        h.session.createTable("Bot 7", target = 2)
+        settle()
+        h.socket.receive("(name-set \"\")")
+        settle(CONNECT_BEAT_MS)
+        assertEquals("(make-room \"bot-7-abc123@game.local\" \"Player's table #t4g\" 2)", h.socket.sent.last())
+    }
+
+    @Test
+    fun `a table waits for the answer to a rename, but not for ever`() = runTest {
+        val h = harness()
+        h.session.showStandings("Asha")
+        settle(CONNECT_BEAT_MS)
+        h.socket.receive("(name-set \"Asha\")")
+        settle()
+        h.session.createTable("  Zoë   Ann")
+        settle(NAME_WAIT_MS - 1)
+        assertTrue(h.socket.sent.none { it.startsWith("(make-room") })
+        h.socket.receive("(name-set \"Zoë Ann\")")
+        settle()
+        assertEquals("(make-room \"$ME\" \"Zoë Ann's table #t4g\" 6)", h.socket.sent.last())
+        settle(NAME_WAIT_MS)
+        assertEquals(1, h.socket.sent.count { it.startsWith("(make-room") })
+    }
+
+    @Test
+    fun `the names the server tells are used for seats and notes, and for this connection only`() = runTest {
+        val h = harness()
+        h.session.joinByLink("Asha", "their table")
+        settle(CONNECT_BEAT_MS)
+        h.socket.receive(
+            "(player-names ((\"$ME\" \"Asha\") (\"player-q1w2e3@x\" \"അരുൺ\") (\"jos-r4t5y6@game.local\" \"José\")))",
+            "(room-members \"their table\" (\"player-q1w2e3@x\" bot-1 \"$ME\" \"jos-r4t5y6@game.local\"))",
+            "(game-started)",
+            MIN_DEAL,
+        )
+        settle()
+        settle(h.profile.dealCompleteMs)
+        assertEquals(listOf("Asha", "José", "അരുൺ", "Mira"), h.state.seatNames)
+        h.socket.receive("(player-disconnected \"jos-r4t5y6@game.local\" 60)")
+        settle()
+        assertTrue(h.statuses.last().startsWith("José lost connection"))
+        h.socket.drop()
+        settle()
+        settle(REJOIN_RETRY_MS)
+        assertEquals(2, h.sockets.size)
+        assertEquals(emptyMap(), h.state.names)
     }
 }
 

@@ -750,7 +750,7 @@ private fun MenuPanel(controller: GameController, modifier: Modifier, onHelp: ()
 private fun SeatMarker(controller: GameController, seat: Int, spot: Spot, landscape: Boolean, screenWidth: Dp, insetLeft: Dp, insetRight: Dp) {
     val model = controller.uiModel
     val member = model.seatMembers?.getOrNull(seat) ?: return
-    val profile = playerProfile(member, model.members)
+    val profile = playerProfile(member, model.members, model.names)
     val active = model.activePlayer == seat
     val ring = if (landscape) LANDSCAPE_RING else PORTRAIT_RING
     val cx = seatCentre(spot, ring, screenWidth, insetLeft, insetRight)

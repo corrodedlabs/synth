@@ -6,6 +6,8 @@
 
     { "wire": "(table-name \"Asha's table #q7z (2)\")", "expected": { "_tag": "TableName", "name": "Asha's table #q7z (2)" }, "webExpected": { "_tag": "Ignored", "raw": "(table-name \"Asha's table #q7z (2)\")" } },
     { "wire": "(session-replaced)", "expected": { "_tag": "SessionReplaced" }, "webExpected": { "_tag": "Ignored", "raw": "(session-replaced)" } },
+    { "wire": "(name-set \"മീര\")", "expected": {"_tag": "NameSet", "name": "മീര"}, "webExpected": {"_tag": "Ignored", "raw": "(name-set \"മീര\")"}},
+    { "wire": "(player-names ((\"player-k3x9ab@game.local\" \"മീര\") (\"jos-d8ukc6@game.local\" \"\")))", "expected": {"_tag": "PlayerNames", "names": {"player-k3x9ab@game.local": "മീര", "jos-d8ukc6@game.local": ""}}, "webExpected": {"_tag": "Ignored", "raw": "(player-names ((\"player-k3x9ab@game.local\" \"മീര\") (\"jos-d8ukc6@game.local\" \"\")))"}},
     { "wire": "room-created", "expected": { "_tag": "RoomCreated" } },
     { "wire": "room-joined", "expected": { "_tag": "RoomJoined" } },
     { "wire": "room-left", "expected": { "_tag": "RoomLeft" } },

@@ -56,6 +56,8 @@ data class SearchState(
 
 data class GameModel(
     val phase: GamePhase = GamePhase.IDLE,
+    // What players go by, by member id, as the server told this connection. Bots aren't in it.
+    val names: Map<String, String> = emptyMap(),
     val search: SearchState? = null,
     // An online match: the server seated us, so there is no lobby to show.
     val online: Boolean = false,
@@ -126,6 +128,7 @@ sealed interface GameAction {
     ) : GameAction
     data object SearchEnded : GameAction
     data class SeatNamesSet(val members: List<String>, val names: List<String>) : GameAction
+    data class NamesChanged(val names: Map<String, String>) : GameAction
     data class HandDealt(val cards: List<CardModel>) : GameAction
     data class CardPlayed(val card: CardModel, val playerIndex: PlayerIndex) : GameAction
     data class ActivePlayerChanged(val playerIndex: PlayerIndex?) : GameAction
@@ -167,12 +170,15 @@ sealed interface GameAction {
 
 val initialGameModel: GameModel = GameModel()
 
+// A game ends, but the names belong to the connection, which can go on.
+private fun cleared(state: GameModel): GameModel = initialGameModel.copy(names = state.names)
+
 fun gameReducer(state: GameModel, action: GameAction): GameModel = when (action) {
     // idle means the session died (socket drop, connect failure, server
     // gone): wipe everything so a stale hand can never leak into a game
     // started later on a fresh session
     is GameAction.PhaseChanged ->
-        if (action.phase == GamePhase.IDLE) initialGameModel else state.copy(phase = action.phase)
+        if (action.phase == GamePhase.IDLE) cleared(state) else state.copy(phase = action.phase)
 
     is GameAction.RoomEntered -> state.copy(
         phase = GamePhase.LOBBY,
@@ -198,16 +204,21 @@ fun gameReducer(state: GameModel, action: GameAction): GameModel = when (action)
 
     // back to the start screen — also wipes any in-progress game state
     // (hand, trick, scores) so an aborted game leaves nothing behind
-    GameAction.RoomLeft -> initialGameModel
+    GameAction.RoomLeft -> cleared(state)
 
-    GameAction.SearchStarted -> initialGameModel.copy(phase = GamePhase.SEARCHING, search = SearchState())
+    GameAction.SearchStarted -> cleared(state).copy(phase = GamePhase.SEARCHING, search = SearchState())
 
     // a status that arrives after we stopped searching changes nothing
     is GameAction.SearchUpdated ->
         if (state.phase != GamePhase.SEARCHING) state
         else state.copy(search = SearchState(action.found, action.names, action.secondsLeft, action.members))
 
-    GameAction.SearchEnded -> if (state.phase == GamePhase.SEARCHING) initialGameModel else state
+    GameAction.SearchEnded -> if (state.phase == GamePhase.SEARCHING) cleared(state) else state
+
+    is GameAction.NamesChanged -> state.copy(
+        names = action.names,
+        seatNames = state.seatMembers?.let { seated -> seated.map { memberDisplayName(it, seated, action.names) } } ?: state.seatNames,
+    )
 
     is GameAction.SeatNamesSet -> state.copy(seatMembers = action.members, seatNames = action.names)
 

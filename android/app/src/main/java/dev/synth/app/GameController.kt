@@ -45,6 +45,7 @@ import dev.synth.core.canExposeTrump
 import dev.synth.core.gameReducer
 import dev.synth.core.isLegalPlay
 import dev.synth.core.isMatchDecided
+import dev.synth.core.isRealName
 import dev.synth.core.countHumanMembers
 import dev.synth.core.matchPointsEarned
 import dev.synth.core.memberDisplayName
@@ -208,18 +209,18 @@ class GameController(context: Context) : SessionCallbacks {
     private var emoteKey = 0L
 
     var savedPlayerName by mutableStateOf(
-        store.playerName?.trim()?.takeUnless { it.lowercase() in setOf("", "player", "guest") }.orEmpty()
+        store.playerName?.trim()?.takeIf(::isRealName).orEmpty()
     )
         private set
     val playerName: String get() = savedPlayerName
     val isUnnamed: Boolean
-        get() = savedPlayerName.trim().lowercase() in setOf("", "player", "guest")
+        get() = !isRealName(savedPlayerName)
     val selfEmail: String get() = session.email
 
     fun updatePlayerName(name: String) {
         val clean = name.trim()
         savedPlayerName = clean
-        if (clean.isNotEmpty() && clean.lowercase() !in setOf("player", "guest")) {
+        if (isRealName(clean)) {
             store.playerName = clean
         }
     }
@@ -340,7 +341,7 @@ class GameController(context: Context) : SessionCallbacks {
 
     private fun syncSavedName(name: String) {
         val clean = name.trim()
-        if (clean.isNotEmpty() && clean.lowercase() !in setOf("player", "guest")) {
+        if (isRealName(clean)) {
             savedPlayerName = clean
             store.playerName = clean
         }
@@ -348,8 +349,7 @@ class GameController(context: Context) : SessionCallbacks {
 
     fun claimPlayerName(name: String, refreshStandings: Boolean) {
         val clean = name.trim()
-        val low = clean.lowercase()
-        if (clean.isEmpty() || low == "player" || low == "guest") return
+        if (!isRealName(clean)) return
         click()
         store.playerName = clean
         savedPlayerName = clean
@@ -502,7 +502,7 @@ class GameController(context: Context) : SessionCallbacks {
         tableNote = null
         session.findMatch(playerName)
     }
-    fun displayName(member: String): String = memberDisplayName(member)
+    fun displayName(member: String): String = memberDisplayName(member, names = current.names)
 
     fun thump() { thumps++ }
 
@@ -707,6 +707,8 @@ class GameController(context: Context) : SessionCallbacks {
                 forgetClocks()
                 clearPlayHint()
             }
+            // A crash report mustn't hold any of them.
+            is GameAction.NamesChanged -> CrashReports.names = (CrashReports.names + action.names.values.filter(::isRealName)).distinct().takeLast(40)
             is GameAction.SearchStarted, is GameAction.SearchUpdated -> searchHeardAt = SystemClock.uptimeMillis()
             is GameAction.HandDealt -> {
                 shuffling = false

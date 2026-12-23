@@ -66,6 +66,8 @@ class SharedProtocolCasesTest {
     private fun jsonForm(event: ServerEvent): JsonElement = when (event) {
         ServerEvent.SessionReplaced -> tagged("SessionReplaced")
         is ServerEvent.TableName -> tagged("TableName", "name" to str(event.name))
+        is ServerEvent.NameSet -> tagged("NameSet", "name" to str(event.name))
+        is ServerEvent.PlayerNames -> tagged("PlayerNames", "names" to JsonObject(event.names.mapValues { str(it.value) }))
         ServerEvent.RoomCreated -> tagged("RoomCreated")
         ServerEvent.RoomJoined -> tagged("RoomJoined")
         ServerEvent.RoomLeft -> tagged("RoomLeft")

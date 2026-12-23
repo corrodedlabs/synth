@@ -23,6 +23,10 @@ object CrashReports {
     // Stopping can wait on Sentry's own threads, so the switch works off the main thread, in order.
     private val worker = Executors.newSingleThreadExecutor()
 
+    /** What the players met lately go by, to be taken out of whatever is sent. */
+    @Volatile
+    var names: List<String> = emptyList()
+
     /** At launch, so a crash while starting is caught too. */
     fun launch(context: Context) = if (PrefsStore(context).diagnostics) start(context) else clear(context)
 
@@ -40,7 +44,7 @@ object CrashReports {
         if (BuildConfig.DEBUG || Sentry.isEnabled()) return
         File(context.filesDir, "INSTALLATION").delete()
         val store = PrefsStore(context)
-        val scrub = { text: String -> scrubPlayers(text, listOf(store.playerName, store.playerId, store.playerKey)) }
+        val scrub = { text: String -> scrubPlayers(text, listOf(store.playerName, store.playerId, store.playerKey) + names) }
         SentryAndroid.init(context) { options ->
             options.beforeSend = SentryOptions.BeforeSendCallback { event, _ -> event.also { strip(it, scrub) } }
             options.beforeSendTransaction = SentryOptions.BeforeSendTransactionCallback { trace, _ -> trace.also { strip(it, scrub) } }

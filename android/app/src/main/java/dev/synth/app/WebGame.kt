@@ -38,10 +38,10 @@ fun openWebUrl(context: Context, rawUrl: String) {
     val url = Uri.parse(rawUrl)
     val browser = browserPackage(context)
     if (browser == null) {
-        Log.w("synth", "no browser to open $url")
+        Log.w("synth", "no browser to open ${url.host}${url.path}")  // an invite holds its host's name
         return
     }
-    Log.i("synth", "opening $url in $browser")
+    Log.i("synth", "opening ${url.host}${url.path} in $browser")
     val tab = CustomTabsIntent.Builder().setShowTitle(true).build()
     tab.intent.setPackage(browser)
     try {

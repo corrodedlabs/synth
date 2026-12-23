@@ -250,6 +250,10 @@ sealed interface ServerEvent {
     ) : ServerEvent
     data class GameSnapshot(val snapshot: MatchSnapshot) : ServerEvent
     data class NoRunningGame(val replaced: Boolean = false) : ServerEvent // replaced: a bot took our seat
+    /** Our own name as others see it, or "" when there is none to show. */
+    data class NameSet(val name: String) : ServerEvent
+    /** The names behind the emails in what follows, ours included. */
+    data class PlayerNames(val names: Map<String, String>) : ServerEvent
     data class Leaderboard(val rows: List<LeaderboardRow>) : ServerEvent
     data class Standings(val standings: StandingsData) : ServerEvent
 
@@ -326,6 +330,21 @@ fun decodeServerExpr(expr: SExpr, trimmed: String = writeSExpr(expr)): ServerEve
         "table-name" -> {
             val name = rest.getOrNull(0) as? SStr ?: return ignored
             return ServerEvent.TableName(name.value)
+        }
+
+        "name-set" -> {
+            val name = rest.getOrNull(0) as? SStr ?: return ignored
+            return ServerEvent.NameSet(name.value)
+        }
+
+        "player-names" -> {
+            val pairs = rest.getOrNull(0) as? SList ?: return ignored
+            return ServerEvent.PlayerNames(
+                pairs.items.mapNotNull { pair ->
+                    val (email, name) = (pair as? SList)?.items?.takeIf { it.size == 2 } ?: return@mapNotNull null
+                    if (email is SStr && name is SStr) email.value to name.value else null
+                }.toMap(),
+            )
         }
 
         "room-members" -> {
@@ -687,6 +706,8 @@ private fun decodeStandings(body: SExpr?): StandingsData? {
 
 sealed interface ClientCommand {
     data class ClientHello(val platform: String, val version: Int) : ClientCommand
+    /** What the player goes by, as they typed it. Answered with name-set. */
+    data class SetName(val typed: String) : ClientCommand
     data class ConnectUser(val email: String, val picUrl: String, val key: String) : ClientCommand
     data class MakeRoom(val hostEmail: String, val roomName: String, val target: Int) : ClientCommand
     data class JoinRoom(val roomName: String, val email: String) : ClientCommand
@@ -726,6 +747,7 @@ private fun message(head: String, vararg args: SExpr): String =
 
 fun encodeCommand(command: ClientCommand): String = when (command) {
     is ClientCommand.ClientHello -> message("client-hello", SStr(command.platform), SNum(command.version))
+    is ClientCommand.SetName -> message("set-name", SStr(command.typed))
     is ClientCommand.ConnectUser -> message("connect-user", SStr(command.email), SStr(command.picUrl), SStr(command.key))
     is ClientCommand.MakeRoom ->
         message("make-room", SStr(command.hostEmail), SStr(command.roomName), SNum(command.target))

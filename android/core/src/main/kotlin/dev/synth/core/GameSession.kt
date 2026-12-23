@@ -195,6 +195,9 @@ const val CONNECT_BEAT_MS = 300L
 
 const val REJOIN_RETRY_MS = 3_000L
 
+// Longer than a slow connection takes. A server too old to know set-name never says.
+const val NAME_WAIT_MS = 1_500L
+
 // A little over the server's gap between one player's emotes. Two taps this far apart can still reach it
 // closer together on a bad connection, and it would drop the second after we had already shown it.
 const val EMOTE_GAP_MS = 300L
@@ -255,6 +258,13 @@ class GameSession(
     private var pendingJoinRoom: String? = null
     private var silentStandings = false
 
+    // what the players of this connection go by, as player-names told it
+    private var names: Map<String, String> = emptyMap()
+    // what the server calls us, once it has said; a table waits for its answer, to be called the same
+    private var nameHere: String? = null
+    private var namesAsked = 0
+    private var tableWaits: Job? = null
+
     private var myServerIndex = 0
     // the same, as soon as the server says it: events wait their turn in the queue, and clocks don't
     private var seatNow: Int? = null
@@ -297,7 +307,7 @@ class GameSession(
     fun storedActiveMatch(): StoredMatch? {
         val stored = store.activeMatch
         if (stored.isNullOrEmpty()) return null
-        return StoredMatch(stored, store.playerName ?: "Player")
+        return StoredMatch(stored, store.playerName ?: NO_NAME)
     }
 
     // the table the previous launch was waiting at, while it can still be there
@@ -388,22 +398,9 @@ class GameSession(
             if (!silent) callbacks.updateRequired(it)
             return
         }
-        // The name was fixed when this connection was made: one edited since
-        // then (after the standings, or after leaving a table) needs a
-        // connection of its own.
-        if (
-            live && !inRoom && !searching && reconnecting == null &&
-            intent in setOf(
-                SessionIntent.CREATE_ROOM,
-                SessionIntent.JOIN,
-                SessionIntent.FIND_MATCH,
-                SessionIntent.STANDINGS,
-            ) &&
-            playerName.trim { isJsSpace(it) }.ifEmpty { "Player" } != displayName
-        ) {
-            teardown()
-        }
         if (live) {
+            // The name may have been edited since this connection was made.
+            rename(playerName)
             if (socket == null) {
                 // Handshake is still in flight (e.g. from background standings warm-up):
                 // upgrade the pending intent so the user's tap runs the instant the socket opens.
@@ -451,21 +448,45 @@ class GameSession(
         pendingIntent = intent
         pendingJoinRoom = joinRoom
         silentStandings = silent
+        names = emptyMap()
+        nameHere = null
+        namesAsked = 0
+        tableWaits?.cancel()
+        callbacks.dispatch(GameAction.NamesChanged(names))
         resetHandState()
 
         val id = persistentPlayerId()
         val name = playerName.trim { isJsSpace(it) }
-        val slug = slugify(name)
-        displayName = name.ifEmpty { "Player" }
+        takeName(name)
         // a rejoining client must present exactly the email that holds the seat
-        email = rejoinEmail ?: "$slug-$id@game.local"
-        roomName = "$displayName's table #${persistentTableTag()}"
-        if (name.isNotEmpty() && name.lowercase() !in setOf("player", "guest")) {
-            store.playerName = name
-        }
+        email = rejoinEmail ?: "${slugify(name)}-$id@game.local"
         this.tableTarget = tableTarget ?: 6
 
         sessionJob = scope.launch { program() }
+    }
+
+    private fun takeName(name: String) {
+        displayName = name.ifEmpty { NO_NAME }
+        if (!inRoom) nameTable()
+        if (isRealName(name)) store.playerName = name
+    }
+
+    private fun nameTable() {
+        roomName = "${(nameHere ?: displayName).ifEmpty { NO_NAME }}'s table #${persistentTableTag()}"
+    }
+
+    /** Goes by another name from here on, also in the middle of a match. The email stays until the connection ends. */
+    fun rename(playerName: String) {
+        val name = playerName.trim { isJsSpace(it) }
+        if (name.ifEmpty { NO_NAME } == displayName) return
+        nameHere = null
+        takeName(name)
+        if (socket != null) sendName()
+    }
+
+    private fun sendName() {
+        namesAsked++
+        send(ClientCommand.SetName(if (isRealName(displayName)) displayName else ""))
     }
 
     // Stops everything for good, keeping the stored match: for when the owner
@@ -479,6 +500,7 @@ class GameSession(
     private fun teardown() {
         live = false
         searching = false
+        tableWaits?.cancel()
         sessionJob?.cancel()
         sessionJob = null
         socket?.close()
@@ -517,6 +539,16 @@ class GameSession(
 
     fun createRoom() {
         if (socket == null || inRoom) return
+        tableWaits?.cancel()
+        if (namesAsked == 0) return makeRoom()
+        tableWaits = scope.launch {
+            delay(NAME_WAIT_MS)
+            makeRoom()
+        }
+    }
+
+    private fun makeRoom() {
+        nameTable()
         send(ClientCommand.MakeRoom(email, roomName, tableTarget))
     }
 
@@ -667,12 +699,9 @@ class GameSession(
     // standings table under the same persistent player id.
     fun claimName(playerName: String) {
         val clean = playerName.trim { isJsSpace(it) }
-        val low = clean.lowercase()
-        if (clean.isEmpty() || low == "player" || low == "guest") return
-        store.playerName = clean
-        val id = persistentPlayerId()
-        val slug = slugify(clean)
-        send(ClientCommand.GetStandings("$slug-$id@game.local", standingsWindow))
+        if (!isRealName(clean)) return
+        rename(clean)
+        send(ClientCommand.GetStandings(email, standingsWindow))
     }
 
     // Answer the abandon gate: keep playing with a bot, or end the match.
@@ -771,13 +800,18 @@ class GameSession(
     }
 
     // Sees every event as it arrives. The session holds each one for the table's pacing, and what this returns
-    // true for doesn't wait in that line: a clock, an emote (a live reaction rather than part of the game), or
-    // another device taking over.
+    // true for doesn't wait in that line: a clock, an emote (a live reaction rather than part of the game), a
+    // name, or another device taking over.
     private fun arrived(event: ServerEvent): Boolean {
         when (event) {
             ServerEvent.SessionReplaced -> playingElsewhere()
             is ServerEvent.EmotePlayed -> showEmote(event)
             is ServerEvent.TurnTimer -> startTurnClock(event.seat, event.seconds)
+            is ServerEvent.NameSet -> nameAnswered(event.name)
+            is ServerEvent.PlayerNames -> {
+                names = names + event.names
+                callbacks.dispatch(GameAction.NamesChanged(names))
+            }
             else -> {
                 when (event) {
                     is ServerEvent.RoomMembers -> seatNow = event.members.indexOf(email).takeIf { it >= 0 }
@@ -793,6 +827,17 @@ class GameSession(
             }
         }
         return true
+    }
+
+    private fun nameAnswered(name: String) {
+        if (namesAsked > 0) namesAsked--
+        if (namesAsked > 0) return // edited again since: only the last answer counts
+        nameHere = name
+        if (!inRoom) nameTable()
+        if (tableWaits?.isActive == true) {
+            tableWaits?.cancel()
+            makeRoom()
+        }
     }
 
     private fun showEmote(event: ServerEvent.EmotePlayed) {
@@ -875,7 +920,7 @@ class GameSession(
             if (match != null) {
                 rejoinMatch(match.name, match.email)
             } else if (lobby != null) {
-                returnToTable(store.playerName ?: "Player", lobby.email, lobby.room)
+                returnToTable(store.playerName ?: NO_NAME, lobby.email, lobby.room)
             }
         }
     }
@@ -888,7 +933,7 @@ class GameSession(
 
     private fun seatPresentation(members: List<String>): GameAction.SeatNamesSet {
         val seatMembers = (0..3).map { view -> members.getOrNull(toServer(view)) ?: "" }
-        return GameAction.SeatNamesSet(seatMembers, seatMembers.map { memberDisplayName(it, members) })
+        return GameAction.SeatNamesSet(seatMembers, seatMembers.map { memberDisplayName(it, members, names) })
     }
 
     // --- session program ---
@@ -918,6 +963,7 @@ class GameSession(
         // Never wait for the answer: a server that predates client-hello
         // replies invalid-request, which decodes to Ignored.
         send(ClientCommand.ClientHello(CLIENT_PLATFORM, PROTOCOL_VERSION))
+        sendName()
         send(ClientCommand.ConnectUser(email, "none", persistentPlayerKey()))
         // Standings reads straight from SQLite and does not need connect-user to finish first.
         if (pendingIntent != SessionIntent.STANDINGS) {
@@ -1009,7 +1055,7 @@ class GameSession(
         delay(pacing.trickResolveMs)
     }
 
-    private fun nameOf(member: String): String = memberDisplayName(member, callbacks.getModel().members)
+    private fun nameOf(member: String): String = memberDisplayName(member, callbacks.getModel().members, names)
 
     private fun askForVote(lost: String) {
         val name = nameOf(lost)
@@ -1264,7 +1310,8 @@ class GameSession(
             }
 
             // Never queued: see arrived.
-            ServerEvent.SessionReplaced, is ServerEvent.EmotePlayed, is ServerEvent.TurnTimer -> {}
+            ServerEvent.SessionReplaced, is ServerEvent.EmotePlayed, is ServerEvent.TurnTimer,
+            is ServerEvent.NameSet, is ServerEvent.PlayerNames -> {}
 
             is ServerEvent.TimedOut -> {
                 val seat = toView(event.seat)
@@ -1285,7 +1332,7 @@ class GameSession(
                 dispatch(GameAction.MembersChanged(event.members))
                 if (model.seatNames != null) dispatch(seatPresentation(event.members))
                 // a person in the seat is its own player, back in time: the vote is off
-                val name = memberDisplayName(event.email, event.members)
+                val name = memberDisplayName(event.email, event.members, names)
                 callbacks.status(if (isBotMember(event.email)) "$name takes over the seat." else "$name is back.")
                 callbacks.seatResolved()
             }
@@ -1378,6 +1425,7 @@ class GameSession(
             GameAction.SnapshotRestored(
                 initialGameModel.copy(
                     phase = phase,
+                    names = names,
                     roomName = s.room,
                     members = s.members,
                     // the host created the room first, so they sit at the end of
