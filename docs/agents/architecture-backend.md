@@ -86,6 +86,10 @@ whole table. A new one that carries a value needs a line there.
 - `read-message` reads plain names, numbers, strings, `#t`, `#f` and cards, and refuses the rest of what Racket's
   reader takes. A client that sends anything new needs a look at `+message+`.
 
+**Logs** name what was sent and by whom, never what was in it: `put-bid from player k3x9ab`. Use `log-name`,
+`message-type` and `error-text` for anything new, so that no card, trump, player id or key gets into them. A
+player's name in the logs changes when the server restarts.
+
 ### Message Protocol
 
 All communication uses s-expressions over WebSocket text frames:

@@ -29,31 +29,6 @@
                         ;; bots in client.rkt dial back into this server
                         (putenv "GAME-PORT" PORT)])
 
-;; A diagnostics report is long, and it belongs in the reports table, not the
-;; logs, which get its size instead. Ops metrics requests carry a bearer token
-;; and connect-user a player's key: neither must ever reach the logs.
-;; Anything else long is cut short, so nobody can fill the logs.
-(define +loggable-length+ 1000)
-
-(define (loggable text)
-  (cond
-    ((and (string? text) (regexp-match? #rx"^\\(diagnostics " text))
-     (format "(diagnostics … ~a chars)" (string-length text)))
-    ((and (string? text) (regexp-match? #rx"^\\(ops-metrics " text))
-     "(ops-metrics [redacted])")
-    ((and (string? text) (regexp-match? #rx"^\\(connect-user " text))
-     "(connect-user …)")
-    ((and (string? text) (> (string-length text) +loggable-length+))
-     (format "~a … ~a chars" (substring text 0 100) (string-length text)))
-    (else text)))
-
-;; the same for a message already read; a connect-user keeps its email
-(define (loggable-message message text)
-  (match message
-    ((cons (or 'diagnostics 'ops-metrics) _) (loggable text))
-    ((list-rest 'connect-user email _) `(connect-user ,email …))
-    (_ (if (> (string-length text) +loggable-length+) (loggable text) message))))
-
 (define *server-started-at* (current-seconds))
 (define *connection-platforms* (make-hasheq))
 
@@ -136,19 +111,18 @@
 ;; reset, silent past the idle timeout, which kills this thread, or its queue
 ;; giving up on it), the detached thread below cleans up after it.
 (define (connection-handler c state)
-  (displayln  (format "handler called ~a" c))
   (define own-custodian (current-custodian))
   (define reader (current-thread))
   (define finished (make-semaphore 0))
   (define answers (box '())) ; threads still answering a message
   (define (answer m)
-    (displayln (format "m is ~a" (loggable m)))
     (send-message! c (datum-for (connection-player c) (dispatch c m))))
   (open-outbox! c (λ () (semaphore-post finished)))
   (detached
    (λ ()
      (sync finished (thread-dead-evt reader))
-     (displayln "connection closed")
+     (unless (bot-name? (connection-player c)) ; many, and never news
+       (displayln (format "connection closed: ~a" (log-name (connection-player c)))))
      ;; a peer that has stopped reading would hold the goodbye up for good
      (let ((goodbye (thread (λ () (ws-close! c)))))
        (sync/timeout +goodbye-seconds+ goodbye)
@@ -164,7 +138,7 @@
      (handle-disconnect c)))
   (with-handlers ((exn:fail? (λ (e)
                                (displayln (format "connection failed: ~a"
-                                                  (exn-message e))))))
+                                                  (error-text e))))))
     (let loop ()
       (define m (sync (ws-recv-evt c #:payload-type 'text)))
       ;; eof means the peer is gone
@@ -267,6 +241,9 @@
            users-with-connection
            bot-name?
            public-email
+           log-name
+           message-type
+           error-text
            email-for
            datum-for
            bot-key
@@ -387,6 +364,33 @@
         (format "~a-~a@game.local"
                 (email->player-name email)
                 (masked-id (email->player-id email)))))
+
+  ;; how the logs name a player: enough to follow them through a match, but
+  ;; nothing that says who they are or lets anybody be them
+  (define (log-name email)
+    (cond
+      ((not email) "nobody yet")
+      ((bot-name? email) (format "~a" email))
+      (else (format "player ~a" (masked-id (email->player-id email))))))
+
+  ;; What the server logs of a message is who sent it (log-name) and its type.
+  ;; The rest stays out: cards, the trump, ids, players' keys and the ops token
+  ;; must never reach the logs.
+  (define +type-length+ 40)
+
+  (define (message-type message)
+    (define type (format "~a" (if (pair? message) (car message) message)))
+    (if (> (string-length type) +type-length+)
+        (string-append (substring type 0 +type-length+) "…")
+        type))
+
+  ;; An error's own words without the values in them, which may be cards or ids:
+  ;; Racket puts those on the lines after the first, and match on the first.
+  (define (error-text e)
+    (define line (car (regexp-match #rx"^[^\n]*" (exn-message e))))
+    (regexp-replace* #rx"[^ ]*@game[.]local"
+                     (regexp-replace #rx"(no matching clause) for .*" line "\\1")
+                     "a player"))
 
   ;; an email as this viewer (an email, or #f for a stranger) may see it;
   ;; "" is an empty seat
@@ -1132,11 +1136,12 @@
 (define send-datum
   (λ (player data)
     (unless (hash-ref *resuming-emails* (email-key (user-email player)) #f)
-      (displayln (format "sending datum ~a to player ~a" (user-email player) data))
+      (displayln (format "sending ~a to ~a" (message-type data)
+                         (log-name (user-email player))))
       (with-handlers ((exn:fail? (λ (e)
                                    (displayln (format "send to ~a failed: ~a"
-                                                      (user-email player)
-                                                      (exn-message e))))))
+                                                      (log-name (user-email player))
+                                                      (error-text e))))))
         (send-message! (user-connection player)
                        (datum-for (user-email player) data))))))
 
@@ -1203,7 +1208,8 @@
              message]
             [else
              (displayln (format "ignoring unexpected ~a from ~a"
-                                message (user-email player)))
+                                (message-type message)
+                                (log-name (user-email player))))
              (loop deadline)])))))
 
   ;; runs the auction; first-seat opens. returns (cons winning-bid winner-index)
@@ -1318,9 +1324,8 @@
                                                      (and (equal? exposer player-index)
                                                           trump-suit)))
                                            (card (list-ref options (random (length options)))))
-                                      (displayln (format "~a ran out of time: played the ~a of ~as for them"
-                                                         (user-email player)
-                                                         (card-name card) (card-suit card)))
+                                      (displayln (format "~a ran out of time: played a card for them"
+                                                         (log-name (user-email player))))
                                       (send-datum-to-all players `(timed-out ,player-index))
                                       `(card-played ,(user-email player) ,card)))))))
                             ;; broadcast accepted plays only — clients
@@ -1501,7 +1506,7 @@
                (with-handlers ((exn:fail?
                                 (λ (e)
                                   (displayln (format "pause sweeper error: ~a"
-                                                     (exn-message e))))))
+                                                     (error-text e))))))
                  (sweep-expired-paused-matches!))
                (loop))))))))
 
@@ -1628,7 +1633,7 @@
       (drain-comm! human-u)
       (hash-set! *resume-waiters* key ready-ch)
       (displayln (format "resuming paused solo match ~a for ~a at hand ~a (~a — ~a, to ~a)"
-                         room email hand-number evens odds target))
+                         room (log-name email) hand-number evens odds target))
       (hash-set! *running-games* room members)
       (when online? (hash-set! *online-games* room #t))
       (parameterize ((current-custodian *game-custodian*))
@@ -1742,7 +1747,7 @@
                                        (user-platform email)
                                        stage paused-hand initial-humans)))
                            (displayln (format "game ~a paused for solo player ~a (hand ~a, stage ~a)"
-                                              name email paused-hand stage))
+                                              name (log-name email) paused-hand stage))
                            (with-paused-lock
                             (λ () (hash-set! *paused-matches* (email-key email) snap)))
                            (save-live-match! name snap)
@@ -1752,7 +1757,7 @@
                       (exn:fail?
                        (λ (e)
                          (displayln (format "game ~a aborted: ~a"
-                                            name (exn-message e)))
+                                            name (error-text e)))
                          (for-each (λ (m)
                                      (let* ((k (email-key (user-email m)))
                                             (w (hash-ref *resume-waiters* k #f)))
@@ -1873,7 +1878,7 @@
       (define (drop! why)
         (displayln (format "match ~a is not restored: ~a" room why))
         (clear-live-match! room))
-      (with-handlers ((exn:fail? (λ (e) (drop! (exn-message e)))))
+      (with-handlers ((exn:fail? (λ (e) (drop! (error-text e)))))
         (define humans
           (for/list ((seat (snap-ref snapshot 'members '())) #:unless (cdr seat))
             (car seat)))
@@ -1893,7 +1898,7 @@
        (expire-paused-snapshot! snapshot 'pause-expired))
       (else
        (displayln (format "restoring paused solo match ~a for ~a (hand ~a)"
-                          (snap-ref snapshot 'room) email
+                          (snap-ref snapshot 'room) (log-name email)
                           (snap-ref snapshot 'hand 1)))
        (with-paused-lock
         (λ () (hash-set! *paused-matches* (email-key email) snapshot)))
@@ -1908,7 +1913,7 @@
     (with-handlers ((exn:fail?
                      (λ (e)
                        (displayln (format "match ~a can't be restored: ~a"
-                                          room (exn-message e)))
+                                          room (error-text e)))
                        (hash-remove! *running-games* room)
                        (hash-remove! *online-games* room)
                        (for ((user made))
@@ -2241,7 +2246,7 @@
 (define (log-search! s outcome humans-found)
   (let ((waited (exact-round (- (now-ms) (searcher-started-ms s)))))
     (displayln (format "search by ~a ended: ~a after ~a ms with ~a human(s)"
-                       (user-email (searcher-user s)) outcome waited humans-found))
+                       (log-name (user-email (searcher-user s))) outcome waited humans-found))
     (record-search! (exact-floor (/ (searcher-started-ms s) 1000))
                     waited humans-found outcome
                     (let ((left (searcher-found-ms-left s)))
@@ -2591,11 +2596,15 @@
 
 (define (dispatch connection message)
   (with-handlers ((exn:fail? (λ (e)
-                               (displayln (format "dispatch error: ~a" (exn-message e)))
+                               (displayln (format "dispatch error: ~a" (error-text e)))
                                `(error ,(exn-message e)))))
     (let ((text message)
           (message (read-message message)))
-      (displayln (format "message is ~a" (loggable-message message text)))
+      (displayln (format "~a from ~a"
+                         (if message
+                             (message-type message)
+                             (format "an unreadable message of ~a characters" (string-length text)))
+                         (log-name (connection-player connection))))
       (cond
         ((not message) '(error invalid-message))
         ((sender-error connection message) => values)
@@ -2727,7 +2736,6 @@
    (cond
      ((not (game-message? message)) '(error invalid-message))
      (else
-      (displayln (format "got game message ~a" message))
       ;; async put: a stray message must never block this thread; the
       ;; game loop drops anything it is not waiting for
       (async-channel-put (user-comm (get-user-by-email (cadr message)))
@@ -2751,7 +2759,7 @@
                     ;; connection ends asks again by itself, and one told there
                     ;; is no match would forget it
                     (λ (e)
-                      (displayln (format "rejoin failed: ~a" (exn-message e)))
+                      (displayln (format "rejoin failed: ~a" (error-text e)))
                       (end-connection! connection)
                       '(error match-not-ready))))
      (rejoin-snapshot (cadr message))))

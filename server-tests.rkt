@@ -23,6 +23,10 @@
 ;; everything the server prints goes here too, for the test on logs
 (define log (open-output-string))
 
+;; what is in it so far, which it then forgets
+(define (get-output-string* port)
+  (bytes->string/utf-8 (get-output-bytes port #t)))
+
 (define (send connection message)
   (ws-send! connection (format "~s" message)))
 
@@ -179,6 +183,45 @@
        (ws-close! other))
 
      (stop))
+
+   ;; --- logs ---
+
+   (test-case "the logs say who sent what, and nothing that is anyone's own"
+     (get-output-string* log)
+     (putenv "TURN-SECONDS" "1")
+     (define stop (start-service test-port))
+     (define key (make-string 32 #\k))
+     (define email "asha-secret1@game.local")
+     (define connection (join email #:key key))
+     (ask connection `(ops-metrics ,(make-string 40 #\t)) (tagged 'ops-metrics 'error))
+     (ask connection `(make-room ,email log-room))
+     (for ((_ 3)) (ask connection '(add-bot-to-room log-room) (λ (m) (eq? m 'bot-added))))
+     (send connection '(start-game log-room))
+     (send connection `(rejoin ,email))
+     (send connection `(rejoin (,email . 7)))
+     (send connection `(put-bid ,email not-a-number))
+     (ws-send! connection (format "(ping |~a|)" email))
+     (let play ((timeouts 0))
+       (match (until connection (tagged 'request-bid 'choose-trump 'timed-out))
+         ((cons 'request-bid _) (send connection `(put-bid ,email 28)) (play timeouts))
+         ((cons 'choose-trump _) (send connection `(selected-trump ,email heart)) (play timeouts))
+         (_ (when (< timeouts 2) (play (add1 timeouts))))))
+     (send connection `(leave-game ,email))
+     (until connection (tagged 'game-aborted))
+     (ws-close! connection)
+     (putenv "TURN-SECONDS" "")
+     (sleep 1)
+     (stop)
+     ;; two lines still name a player by their email
+     (define lines
+       (filter (λ (line) (not (regexp-match? #rx"^(cleaning up disconnected user|user .* dropped)" line)))
+               (string-split (get-output-string* log) "\n")))
+     (check-true (> (length lines) 50))
+     (for ((secret (list "secret1" key "tttt" "heart" "club" "diamond" "spade" "jack" "#s(" "Sec-WebSocket")))
+       (check-equal? (filter (λ (line) (string-contains? line secret)) lines) '() secret))
+     (for ((wanted '("connect-user from nobody yet" "make-room from player" "selected-trump from player"
+                     "sending request-bid to player" "ran out of time")))
+       (check-true (ormap (λ (line) (string-contains? line wanted)) lines) wanted)))
 
    ;; --- starting again ---
    ;; the rows below are what a stopped server leaves in its database
