@@ -67,6 +67,11 @@ describe("displayRoom", () => {
     expect(displayRoom("  a\u0000b\nc  ")).toBe("abc");
   });
 
+  it("keeps names in any script whole, and drops what turns text around", () => {
+    expect(displayRoom("\u202Eമീര ക്ഷേമ 👨‍👩‍👧's table #q7z\u2069")).toBe("മീര ക്ഷേമ 👨‍👩‍👧's table #q7z");
+    expect(displayRoom("👨‍👩‍👧".repeat(50))).toBe(`${"👨‍👩‍👧".repeat(MAX_ROOM_CHARS - 1)}…`);
+  });
+
   it("caps long names with an ellipsis, without splitting characters", () => {
     const shown = displayRoom("🂡".repeat(100));
     expect([...shown]).toHaveLength(MAX_ROOM_CHARS);

@@ -813,9 +813,10 @@
        ;; the lone returner walks out again: no other live human → the
        ;; restored match closes and its row is gone
        (send-msg connection '(leave-game rest-host))
-       (recv-until connection (tagged 'game-aborted) #:attempts 30)
-       (sleep 1)
-       (check-equal? (load-live-matches) '() "closed restore leaves no row")
+       (check-equal? (for/or ((_ 45))
+                       (sleep 1)
+                       (and (null? (load-live-matches)) 'gone))
+                     'gone "closed restore leaves no row")
        (ws-close! connection))
      (putenv "RECONNECT-GRACE" "2"))
 
@@ -1898,6 +1899,100 @@
          (ws-close! late))
        (sleep 3)))
 
+   ;; a player who is back only for a moment gets the whole grace again, also when
+   ;; the match never noticed they were here
+   (test-begin
+     (putenv "RECONNECT-GRACE" "4")
+     (let* ((players (seat-scripted-table 'flap-room '(flap-host flap-j1 flap-j2 flap-j3)
+                                          #:mute (hash 'flap-j3 '(request-bid))))
+            (host (last players)))
+       (send-msg (scripted-connection host) '(start-game flap-room))
+       (await (cadr players) (λ (events) (findf (tagged 'hand) events)) #:label 'flap-dealt)
+       (close-scripted! (cadr players))
+       (await host (λ (events) (findf (tagged 'player-disconnected) events)) #:label 'flap-gone)
+       (sleep 2.5)
+       (let ((moment (connect-to-ws)))
+         (check-equal? (connect-user moment 'flap-j2) 'user-reconnected)
+         (ws-close! moment))
+       ;; more than the grace after the first drop, less than that after the second
+       (sleep 3)
+       (check-false (findf (tagged 'seat-abandoned) (unbox (scripted-events host))))
+       (check-equal? (await host (λ (events) (findf (tagged 'seat-abandoned) events)) #:label 'flap-vote)
+                     `(seat-abandoned 1 ,(public-email 'flap-j2)))
+       (send-msg (scripted-connection host) '(close-game flap-host))
+       (await host (λ (events) (findf (tagged 'game-aborted) events)) #:label 'flap-closed)
+       (for-each close-scripted! players)
+       (sleep 0.5))
+     (putenv "RECONNECT-GRACE" "2"))
+
+   ;; whoever walks out is free at once, though the others are still voting: the
+   ;; first to leave, and a voter who leaves too. Their seats are voted on in turn.
+   (test-begin
+     (let* ((players (seat-scripted-table 'free-room '(free-host free-j1 free-j2 free-j3)
+                                          #:mute (hash 'free-j3 '(request-bid))))
+            (host (last players))
+            (voter (third players))
+            (lost (cadr players))
+            (sent-to (λ (player tag) (length ((events-tagged tag) (unbox (scripted-events player)))))))
+       (define (sits-down-elsewhere player room)
+         (define email (scripted-email player))
+         (sleep 1.5)
+         (send-msg (scripted-connection player) `(make-room ,email ,room))
+         (check-equal? (await player (λ (events) (or (memq 'room-created events)
+                                                     (findf (tagged 'error) events)))
+                              #:label room)
+                       (memq 'room-created (unbox (scripted-events player)))))
+       (send-msg (scripted-connection host) '(start-game free-room))
+       (await (first players) (λ (events) (findf (tagged 'request-bid) events)) #:label 'free-started)
+       (await lost (λ (events) (findf (tagged 'hand) events)) #:label 'free-dealt)
+       (send-msg (scripted-connection lost) '(leave-game free-j2))
+       (check-equal? (await host (λ (events) (findf (tagged 'seat-abandoned) events)) #:label 'free-vote)
+                     `(seat-abandoned 1 ,(public-email 'free-j2)))
+       (sits-down-elsewhere lost 'free-new-1)
+       (send-msg (scripted-connection voter) '(leave-game free-j1))
+       (sits-down-elsewhere voter 'free-new-2)
+       ;; a restart now would not bring them back into the match they left
+       (check-equal? (for/or ((row (load-live-matches)))
+                       (and (equal? (cdr (assq 'room row)) 'free-room)
+                            (map cdr (cdr (assq 'members row)))))
+                     '(#f #t #t #f))
+       ;; the match and they have nothing to do with each other any more
+       (send-msg (scripted-connection voter) '(close-game free-j1))
+       (define-values (lost-heard voter-heard)
+         (values (length (unbox (scripted-events lost))) (length (unbox (scripted-events voter)))))
+       (sleep 1.5)
+       (check-equal? (sent-to host 'seat-abandoned) 1)
+       (check-equal? (sent-to host 'game-aborted) 0)
+       ;; a voter who comes back meanwhile sees the same people as before
+       (send-msg (scripted-connection host) '(rejoin free-host))
+       (check-equal? (cdr (assq 'members (cadr (await host (λ (events) (findf (tagged 'game-snapshot) events))
+                                                      #:label 'free-snapshot))))
+                     (list (public-email 'free-j3) (public-email 'free-j2) (public-email 'free-j1) 'free-host))
+       (define asked (sent-to host 'seat-abandoned))
+       (send-msg (scripted-connection host) '(replace-with-bot free-host))
+       (await host (λ (events) (> (length ((events-tagged 'seat-abandoned) events)) asked)) #:label 'free-second-vote)
+       (check-equal? (last ((events-tagged 'seat-abandoned) (unbox (scripted-events host))))
+                     `(seat-abandoned 2 ,(public-email 'free-j1)))
+       (send-msg (scripted-connection host) '(replace-with-bot free-host))
+       (await host (λ (events) (= (length ((events-tagged 'seat-replaced) events)) 2)) #:label 'free-bots)
+       ;; and the match goes on
+       (send-msg (scripted-connection (first players)) '(put-bid free-j3 16))
+       (await host (λ (events) (findf (tagged 'bid-placed) events)) #:label 'free-goes-on)
+       (for ((player (list lost voter)))
+         (for ((tag '(seat-replaced bid-placed turn game-aborted game-snapshot)))
+           (check-false (findf (tagged tag) (drop (unbox (scripted-events player))
+                                                  (if (eq? player lost) lost-heard voter-heard)))
+                        (format "~a to ~a" tag (scripted-email player)))))
+       ;; the last two go: with only bots and leavers left, the match closes
+       (send-msg (scripted-connection host) '(leave-game free-host))
+       (await (first players) (λ (events) (findf (λ (vote) (= (cadr vote) 3))
+                                                 ((events-tagged 'seat-abandoned) events)))
+              #:label 'free-host-left)
+       (send-msg (scripted-connection (first players)) '(leave-game free-j3))
+       (await (first players) (λ (events) (findf (tagged 'game-aborted) events)) #:label 'free-closed)
+       (for-each close-scripted! players)
+       (sleep 0.5)))
+
    ;; --- time limits outside card play ---
 
    ;; nobody answers anything: the server opens at 16, passes for the others,
@@ -1947,7 +2042,7 @@
        (send-msg (scripted-connection host) '(leave-game suit-host))
        (await (first players) (λ (events) (findf (tagged 'seat-abandoned) events)) #:label 'suit-vote)
        (send-msg (scripted-connection (first players)) '(close-game suit-j3))
-       (await host (λ (events) (findf (tagged 'game-aborted) events)) #:label 'suit-over)
+       (await (first players) (λ (events) (findf (tagged 'game-aborted) events)) #:label 'suit-over)
        (for-each close-scripted! players))
      (putenv "TRUMP-SECONDS" ""))
 
@@ -1974,7 +2069,7 @@
        (send-msg (scripted-connection host) '(leave-game stall-host))
        (await staller (λ (events) (findf (tagged 'seat-abandoned) events)) #:label 'stall-vote)
        (send-msg (scripted-connection staller) '(close-game stall-j3))
-       (await host (λ (events) (findf (tagged 'game-aborted) events)) #:label 'stall-over)
+       (await staller (λ (events) (findf (tagged 'game-aborted) events)) #:label 'stall-over)
        (for-each close-scripted! players))
      (putenv "TURN-SECONDS" ""))
 
@@ -2008,7 +2103,7 @@
        (send-msg (scripted-connection host) '(leave-game deal-host))
        (await (first players) (λ (events) (findf (tagged 'seat-abandoned) events)) #:label 'deal-vote)
        (send-msg (scripted-connection (first players)) '(close-game deal-j3))
-       (await host (λ (events) (findf (tagged 'game-aborted) events)) #:label 'deal-over)
+       (await (first players) (λ (events) (findf (tagged 'game-aborted) events)) #:label 'deal-over)
        (for-each close-scripted! players))
      (putenv "NEXT-HAND-SECONDS" ""))
 

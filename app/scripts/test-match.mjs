@@ -116,7 +116,7 @@ check("leave button hidden in the lobby", !(await visible(host, "leave-match")))
 const roomName = await host.evaluate(() => window.__game.roomName());
 console.log(`host created "${roomName}"`);
 
-await joinByInvite(guest, await host.evaluate(() => window.__game.inviteLink()), "Guest");
+await joinByInvite(guest, await host.evaluate(() => window.__game.inviteLink()), "Gita");
 
 await host.click("#add-bot");
 await host.click("#add-bot");
@@ -219,7 +219,7 @@ await host.waitForSelector("#abandon-panel:not(.hidden)", { timeout: 15000 });
 const abandonText = await host.evaluate(() => document.getElementById("abandon-text").textContent);
 check(
   `the host is told who abandoned ("${abandonText}")`,
-  abandonText.toLowerCase().includes("guest")
+  abandonText.includes("Gita")
 );
 await host.screenshot({ path: `${SHOTS}/06-abandon-panel.png` });
 await host.click("#replace-bot");

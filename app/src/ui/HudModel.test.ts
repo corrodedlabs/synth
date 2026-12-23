@@ -323,5 +323,15 @@ describe("bust rule & match payoff helpers", () => {
     expect(unnamed.rank).toBe(0);
     expect(unnamed.goalLabel).toBe("Save a name to claim #3");
     expect(unnamed.neighbors.length).toBe(2);
+
+    const pointless = matchStandingsCard(
+      {
+        window: "week",
+        you: { rank: 0, name: "മീര", named: true, points: 0, played: 1, won: 0, handsPlayed: 1, handsWon: 0 },
+        rows: rows.map((r) => ({ ...r, isYou: false })),
+      },
+      0
+    );
+    expect(pointless.goalLabel).toMatch(/^Win a hand to claim #\d+$/);
   });
 });

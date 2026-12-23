@@ -13,7 +13,8 @@ import { persistentPlayerKey } from "../net/playerKey";
 import { resolveServerUrl } from "../net/serverUrl";
 import { connectSocket, GameSocket, SocketError } from "../net/SocketService";
 import { reportProblem } from "../reportProblem";
-import { memberDisplayName } from "../ui/PlayerProfile";
+import { inSentence } from "../ui/nameText";
+import { forgetNames, learnNames, memberDisplayName } from "../ui/PlayerProfile";
 import {
   CardModel,
   GameAction,
@@ -46,6 +47,8 @@ export interface SessionCallbacks {
   readonly timedOut?: (seat: PlayerIndex) => void;
   // the server dealt the next hand, which was ours to deal
   readonly dealtForUs?: () => void;
+  // our name as others see it, for what was typed; "" when it can't be shown
+  readonly nameSet?: (name: string, typed: string) => void;
   // why a card came back to the hand
   readonly cardReturned?: (reason: string) => void;
   // another tab is playing now: this session is over, and mustn't be started again unasked
@@ -206,7 +209,8 @@ export function checkTable(roomName: string, timeoutMs = 4000): Promise<TableSta
     socket.onopen = () => socket.send(encodeCommand({ _tag: "RoomStatus", roomName }));
     socket.onmessage = (message) => {
       const event = decodeServerEvent(String(message.data));
-      if (event?._tag === "RoomStatus" && event.roomName === roomName) {
+      // the only question on this connection; the answer can spell the same name in another way
+      if (event?._tag === "RoomStatus") {
         finish({ state: event.state, seated: event.seated });
       }
     };
@@ -313,7 +317,12 @@ export class GameSession {
   private lastEmoteAt = -Infinity;
 
   readonly email: string;
-  readonly displayName: string;
+  // our name as others see it, "Player" without one; until the server says, as it was typed
+  displayName: string;
+  private typedName: string;
+  // new names on their way: a request that comes after one goes once the server has answered
+  private naming = 0;
+  private renamed = false; // before we were connected
   // the table we host, unless the server had to change its name
   roomName: string;
   // game points the table we create will play to (quick 2 / classic 6)
@@ -322,21 +331,16 @@ export class GameSession {
 
   constructor(private callbacks: SessionCallbacks, playerName: string, rejoinEmail?: string) {
     const id = persistentPlayerId();
+    // The id alone is the player. The letters are for old apps, which show them, and stay for this connection.
     const slug =
       playerName.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") ||
       "player";
-    this.displayName = playerName.trim() || "Player";
+    this.typedName = playerName.trim();
+    this.displayName = this.typedName || "Player";
     // a rejoining page must present exactly the email that holds the seat
     this.email = rejoinEmail ?? `${slug}-${id}@game.local`;
-    this.roomName = `${this.displayName}'s table #${persistentTableTag()}`;
-    const clean = playerName.trim();
-    if (clean && clean.toLowerCase() !== "player") {
-      try {
-        localStorage.setItem(PLAYER_NAME_KEY, clean);
-      } catch {
-        // fine — the name just won't be prefilled next time
-      }
-    }
+    this.roomName = this.ownTableName();
+    savePlayerName(playerName);
   }
 
   // Connects. What to do then is asked for as if we were connected already: findMatch(), join() and the rest.
@@ -371,9 +375,8 @@ export class GameSession {
     }
   }
 
-  // The name this session plays under is fixed when it connects. Sitting down
-  // under a new one takes a new connection, which is only safe away from a table.
-  canRename(): boolean {
+  // Away from a table, so we can sit down at one.
+  canSitDown(): boolean {
     return !this.inRoom;
   }
 
@@ -416,7 +419,7 @@ export class GameSession {
     }
     this.leaveTries = 0;
     this.wanted = request;
-    if (this.ready) this.ask();
+    if (this.ready && this.naming === 0) this.ask();
   }
 
   private ask() {
@@ -563,21 +566,34 @@ export class GameSession {
     else this.standingsWanted = true;
   }
 
-  // Persist a claimed display name locally and register it with the server's
-  // standings table under the same persistent player id.
-  claimName(playerName: string) {
-    const clean = playerName.trim();
-    const low = clean.toLowerCase();
-    if (!clean || low === "player" || low === "guest") return;
-    try {
-      localStorage.setItem(PLAYER_NAME_KEY, clean);
-    } catch {
-      // ignore storage failure
+  // A new name goes out on the connection we have, also during a match. Our email keeps its old letters until the
+  // connection ends: the id in it is what the server knows us by.
+  rename(playerName: string) {
+    const typed = playerName.trim();
+    if (this.ended || typed === this.typedName) return;
+    this.typedName = typed;
+    this.displayName = typed || "Player";
+    savePlayerName(typed);
+    if (!this.inRoom) this.roomName = this.ownTableName();
+    if (!this.ready) {
+      this.renamed = true; // the first name may be on its way already
+      return;
     }
-    const id = persistentPlayerId();
-    const slug =
-      clean.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "player";
-    this.socket?.send({ _tag: "GetStandings", email: `${slug}-${id}@game.local`, window: this.standingsWindow });
+    this.naming++;
+    this.socket?.send({ _tag: "SetName", name: typed });
+  }
+
+  private ownTableName() {
+    return `${this.displayName}'s table #${persistentTableTag()}`;
+  }
+
+  private nameAnswered(name: string) {
+    if (this.naming > 0 && --this.naming > 0) return; // a newer one is on its way
+    this.displayName = name || "Player";
+    // the table we are at keeps the name it has
+    if (!this.inRoom) this.roomName = this.ownTableName();
+    this.callbacks.nameSet?.(name, this.typedName);
+    if (this.ready) this.ask();
   }
 
   // Answer the abandon gate: keep playing with a bot, or end the match.
@@ -666,6 +682,16 @@ export class GameSession {
       return true;
     }
     switch (event._tag) {
+      case "NameSet":
+        this.nameAnswered(event.name);
+        return true;
+      case "Ignored":
+        // a server from before names
+        if (this.naming > 0 && event.raw === "invalid-request") this.nameAnswered(this.typedName);
+        return false;
+      case "PlayerNames":
+        learnNames(event.names); // before the message that needs them; what shows is drawn again in its turn
+        return false;
       case "SessionReplaced":
         this.callbacks.replaced?.(this.place());
         return true;
@@ -709,6 +735,7 @@ export class GameSession {
     rememberActiveMatch(null);
     rememberLobby(null);
     this.inRoom = false;
+    this.roomName = this.ownTableName(); // we may have a new name since the last one
     this.asked = null;
     this.joinedRoomName = null;
     this.myServerIndex = 0;
@@ -756,8 +783,12 @@ export class GameSession {
       yield* Effect.fork(this.heartbeat(socket)); // dies with this fiber when the session ends
 
       this.callbacks.status("");
+      if (this.renamed) {
+        this.naming++;
+        socket.send({ _tag: "SetName", name: this.typedName });
+      }
       if (this.standingsWanted) this.requestStandings();
-      this.ask();
+      if (this.naming === 0) this.ask();
 
       for (;;) {
         const event = yield* Queue.take(socket.events);
@@ -805,6 +836,7 @@ export class GameSession {
     return Effect.gen(this, function* () {
       const left = leftMatch();
       if (left && !left.told) yield* this.sayWeLeft(left.email);
+      forgetNames(); // the server tells them again on every connection
       return yield* this.introduce(this.email, (event) => this.arrived(event));
     });
   }
@@ -828,6 +860,7 @@ export class GameSession {
     return Effect.gen(this, function* () {
       const socket = yield* connectSocket(serverUrl(), live);
       socket.send({ _tag: "ClientHello", platform: "web", version: PROTOCOL_VERSION });
+      socket.send({ _tag: "SetName", name: this.typedName });
       socket.send({ _tag: "ConnectUser", email, picUrl: "none", key: persistentPlayerKey() });
       yield* this.answer(socket, "UserConnected");
       return socket;
@@ -889,7 +922,7 @@ export class GameSession {
   }
 
   private nameOf(member: string): string {
-    return memberDisplayName(member, this.callbacks.getModel().members);
+    return inSentence(memberDisplayName(member, this.callbacks.getModel().members));
   }
 
   private askForVote(lost: string) {
@@ -962,6 +995,15 @@ export class GameSession {
     if (!this.inRoom && TABLE_EVENTS.has(event._tag)) return Effect.succeed(false);
     return Effect.gen(this, function* () {
       switch (event._tag) {
+        case "PlayerNames": {
+          const { seatMembers } = this.callbacks.getModel();
+          dispatch({
+            _tag: "NamesChanged",
+            names: seatMembers && seatMembers.map((member) => memberDisplayName(member, seatMembers)),
+          });
+          return false;
+        }
+
         case "TableName":
           this.roomName = event.name;
           return false;
@@ -984,7 +1026,7 @@ export class GameSession {
             dispatch({
               _tag: "SearchUpdated",
               found: event.found,
-              names: event.names,
+              names: event.members.length > 0 ? event.members.map((member) => memberDisplayName(member)) : event.names,
               members: event.members,
               secondsLeft: event.secondsLeft,
             });
@@ -1279,7 +1321,7 @@ export class GameSession {
           if (model.seatNames !== null) {
             dispatch({ _tag: "SeatNamesSet", ...this.seatPresentation(event.members) });
           }
-          const name = memberDisplayName(event.email, event.members);
+          const name = inSentence(memberDisplayName(event.email, event.members));
           // a person in the seat is its own player, back in time: the vote is off
           this.callbacks.status(isBot(event.email) ? `${name} takes over the seat.` : `${name} is back.`);
           this.callbacks.seatResolved();
@@ -1446,7 +1488,7 @@ export class GameSession {
             const refused = this.joinedRoomName;
             this.joinedRoomName = null;
             rememberLobby(null);
-            const ownTable = asked?.kind === "join" && asked.back && refused?.startsWith(this.roomName);
+            const ownTable = asked?.kind === "join" && asked.back && refused?.includes(`#${persistentTableTag()}`);
             if (ownTable) this.callbacks.status("Your table closed while you were away. Open a new one to play.");
             dispatch({ _tag: "PhaseChanged", phase: "idle" });
             if (refused !== null && !ownTable) this.callbacks.joinRefused?.(refused);

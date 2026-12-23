@@ -67,7 +67,7 @@ class SharedProtocolCasesTest {
         ServerEvent.SessionReplaced -> tagged("SessionReplaced")
         is ServerEvent.TableName -> tagged("TableName", "name" to str(event.name))
         is ServerEvent.NameSet -> tagged("NameSet", "name" to str(event.name))
-        is ServerEvent.PlayerNames -> tagged("PlayerNames", "names" to JsonObject(event.names.mapValues { str(it.value) }))
+        is ServerEvent.PlayerNames -> tagged("PlayerNames", "names" to JsonArray(event.names.map { strings(it.toPair().toList()) }))
         ServerEvent.RoomCreated -> tagged("RoomCreated")
         ServerEvent.RoomJoined -> tagged("RoomJoined")
         ServerEvent.RoomLeft -> tagged("RoomLeft")

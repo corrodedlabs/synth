@@ -118,7 +118,7 @@ export function matchStandingsCard(
       : you.points > 0
         ? 1
         : 0.15;
-    goalLabel = `Save a name to claim #${potentialRank}`;
+    goalLabel = `${named ? "Win a hand" : "Save a name"} to claim #${potentialRank}`;
     neighbors = rows.slice(0, 2);
   }
 

@@ -123,6 +123,11 @@ export type GameAction =
     }
   | { readonly _tag: "SearchEnded" }
   | {
+      // players' names are known, or new; names: the seats', once there are any
+      readonly _tag: "NamesChanged";
+      readonly names: readonly string[] | null;
+    }
+  | {
       readonly _tag: "SeatNamesSet";
       readonly members: readonly string[];
       readonly names: readonly string[];
@@ -263,6 +268,9 @@ export function gameReducer(state: GameModel, action: GameAction): GameModel {
 
     case "SearchEnded":
       return state.phase === "searching" ? initialGameModel : state;
+
+    case "NamesChanged":
+      return { ...state, seatNames: action.names };
 
     case "SeatNamesSet":
       return { ...state, seatMembers: action.members, seatNames: action.names };

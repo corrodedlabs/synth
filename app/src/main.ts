@@ -103,6 +103,8 @@ window.addEventListener('pagehide', releasePlaying);
   emote: (id: string) => gameState.getSession()?.sendEmote(id),
   resolveAbandon: (choice: 'replace' | 'close') => gameState.getSession()?.resolveAbandon(choice),
   standings: (name: string, window?: "week" | "all") => gameState.showStandings(name ?? 'viewer', window),
+  // a new name on the connection we have; the page itself offers it on the start screen and after a match
+  rename: (name: string) => gameState.getSession()?.rename(name),
   joinByLink: (name: string, roomName: string) => gameState.joinTable(name, roomName),
   // sever the websocket as a backgrounded phone's OS would (tests the
   // disconnected → reconnecting-screen → auto-rejoin path)
