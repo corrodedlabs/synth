@@ -117,7 +117,7 @@
   (define finished (make-semaphore 0))
   (define answers (box '())) ; threads still answering a message
   (define (answer m)
-    (send-message! c (datum-for (connection-player c) (dispatch c m))))
+    (send-as-seen! c (connection-player c) (dispatch c m)))
   (open-outbox! c (λ () (semaphore-post finished)))
   (detached
    (λ ()
@@ -149,7 +149,7 @@
                                 (filter (negate thread-dead?) (unbox answers))))
         ;; who is speaking must be settled before the next message, which
         ;; is refused on a connection that has no player yet
-        (when (regexp-match? #rx"^\\((client-hello|connect-user) " m)
+        (when (regexp-match? #rx"^\\((client-hello|connect-user|set-name) " m)
           (thread-wait answering))
         (loop))))
   (semaphore-post finished)
@@ -214,11 +214,22 @@
       (define then (+ now characters))
       (if (box-cas! waiting now then) then (retry))))
 
+  ;; As (write message), but with every character as itself: write spells some
+  ;; that names need, like the joiners in Malayalam and Hindi and newer emoji, as
+  ;; \u200D, which the apps don't read.
+  (define (message-text message)
+    (regexp-replace*
+     #px"\\\\(?:u([0-9A-Fa-f]{1,4})|U([0-9A-Fa-f]{1,8})|.)"
+     (with-output-to-string (λ () (write message)))
+     (λ (all short long)
+       (define code (or short long))
+       (if code (string (integer->char (string->number code 16))) all))))
+
   ;; Never waits and never fails; to a connection that has ended it does nothing.
   (define (send-message! connection message)
     (define out (hash-ref *outboxes* connection #f))
     (when out
-      (define text (with-output-to-string (λ () (write message))))
+      (define text (message-text message))
       (cond
         ((<= (add-waiting! out (string-length text)) +outbox-limit+)
          (async-channel-put (outbox-queue out) text))
@@ -244,11 +255,20 @@
            users-with-connection
            bot-name?
            public-email
+           public-slug
            log-name
+           log-table
            message-type
            error-text
            email-for
            datum-for
+           send-as-seen!
+           tell-names!
+           name-player!
+           rename-user!
+           find-user-by-id
+           call-player!
+           in-own-words
            bot-key
            bot-user?
            release-user
@@ -265,7 +285,9 @@
   (require racket/async-channel)
   (require racket/random)
   (require (only-in file/sha1 bytes->hex-string))
-  (require (only-in "./storage.rkt" email->player-id email->player-name))
+  (require (only-in "./storage.rkt" email->player-id email->player-name
+                    display-player-name chosen-player-name save-player-name!))
+  (require "./names.rkt")
   (require (submod ".." outbox))
   (require "./client.rkt")
 
@@ -328,7 +350,7 @@
             (let ((old (user-connection existing)))
               (set-user-connection! existing connection)
               (unless (or (eq? old connection) (bot-name? email))
-                (hash-set! *replaced-connections* old (format "~a" email))
+                (hash-set! *replaced-connections* old (email->player-id email))
                 (unless (ws-conn-closed? old)
                   (send-message! old '(session-replaced)))))
             'user-reconnected)
@@ -342,11 +364,11 @@
   (define *users-lock* (make-semaphore 1))
   (define (with-users-lock thunk) (call-with-semaphore *users-lock* thunk))
 
-  ;; connection -> the player (a string) it spoke for until a newer one took over
+  ;; connection -> the id of the player it spoke for until a newer one took over
   (define *replaced-connections* (make-weak-hasheq))
 
   (define (connection-replaced? connection player)
-    (equal? (hash-ref *replaced-connections* connection #f) player))
+    (equal? (hash-ref *replaced-connections* connection #f) (email->player-id player)))
 
   ;; forgets a player whose connection has ended, unless they are back on another
   (define (forget-if-gone! u)
@@ -363,7 +385,47 @@
     (λ () (hash-keys *connected-users*)))
 
   (define (remove-user email)
+    (hash-remove! *names* (email->player-id email))
+    (hash-remove! *called* (format "~a" email))
     (hash-remove! *connected-users* email))
+
+  ;; A player is the id in their email; the name in front may change.
+  (define (find-user-by-id id)
+    (for/first ((u (hash-values *connected-users*))
+                #:when (and (not (bot-user? u))
+                            (equal? (email->player-id (user-email u)) id)))
+      u))
+
+  (define (rename-user! u email)
+    (with-users-lock
+     (λ ()
+       (hash-remove! *connected-users* (user-email u))
+       (hash-remove! *called* (format "~a" (user-email u)))
+       (set-user-email! u email)
+       (hash-set! *connected-users* email u))))
+
+  ;; Someone with a seat keeps the email they sat down with, or the table would
+  ;; take them for somebody else. When they come back with another name in front,
+  ;; their app goes on seeing the email it uses.
+  ;; email (a string) -> (cons email what their app calls them)
+  (define *called* (make-hash))
+
+  (define (call-player! email called)
+    (if (equal? (format "~a" email) (format "~a" called))
+        (hash-remove! *called* (format "~a" email))
+        (hash-set! *called* (format "~a" email) (cons email called))))
+
+  ;; the player's message with the email they have here. These two are about the
+  ;; name in front of it, so they stay as they are.
+  (define (in-own-words player message)
+    (match (and player (hash-ref *called* player #f))
+      ((cons email called)
+       #:when (and (list? message) (not (memq (car message) '(connect-user get-standings))))
+       (for/list ((part message))
+         (if (and (or (string? part) (symbol? part)) (equal? (format "~a" part) (format "~a" called)))
+             email
+             part)))
+      (_ message)))
 
   ;; all users registered over a given websocket connection
   (define (users-with-connection connection)
@@ -391,11 +453,16 @@
      (for/list ((byte (in-bytes digest 0 6)))
        (string-ref +mask-digits+ (remainder byte (string-length +mask-digits+))))))
 
+  ;; the name in front of an email, as apps that aren't told names show it
+  (define (public-slug email)
+    (define slug (tidy-text (email->player-name email)))
+    (if (reserved-name? slug) "player" slug))
+
   (define (public-email email)
     (if (bot-name? email)
         email
         (format "~a-~a@game.local"
-                (email->player-name email)
+                (public-slug email)
                 (masked-id (email->player-id email)))))
 
   ;; how the logs name a player: enough to follow them through a match, but
@@ -405,6 +472,13 @@
       ((not email) "nobody yet")
       ((bot-name? email) (format "~a" email))
       (else (format "player ~a" (masked-id (email->player-id email))))))
+
+  ;; how the logs name a table: the apps put the host's name in its own
+  (define (log-table name)
+    (define text (format "~a" name))
+    (if (regexp-match? #px"^online-[0-9-]+$" text)
+        text
+        (format "table ~a" (masked-id text))))
 
   ;; What the server logs of a message is who sent it (log-name) and its type.
   ;; The rest stays out: cards, the trump, ids, players' keys and the ops token
@@ -428,15 +502,19 @@
   ;; an email as this viewer (an email, or #f for a stranger) may see it;
   ;; "" is an empty seat
   (define (email-for viewer email)
-    (if (or (equal? email "")
-            (and viewer (equal? (format "~a" viewer) (format "~a" email))))
-        email
-        (public-email email)))
+    (cond
+      ((equal? email "") email)
+      ((and viewer (equal? (format "~a" viewer) (format "~a" email)))
+       (cdr (hash-ref *called* (format "~a" email) (cons email email))))
+      (else (public-email email))))
 
   ;; a message as this viewer may see it. Every message that names players must
   ;; be listed here; the "no real ids" test in tests.rkt watches for one that isn't.
-  (define (datum-for viewer datum)
-    (define (show email) (email-for viewer email))
+  ;; note is called with every email in it.
+  (define (datum-for viewer datum (note void))
+    (define (show email)
+      (note email)
+      (email-for viewer email))
     (define (show-fields alist)
       (for/list ((field alist))
         (case (car field)
@@ -465,6 +543,85 @@
       ((list 'seat-replaced seat email members)
        (list 'seat-replaced seat (show email) (map show members)))
       (_ datum)))
+
+  ;; --- names ---
+  ;;
+  ;; What players call themselves (names.rkt) travels apart from their emails. An
+  ;; app that sends set-name can read player-names, and is sent the name of
+  ;; everyone in a message just before that message, once, and again when it
+  ;; changes. Other apps are never sent any, and read the letters in the emails.
+
+  (define *names* (make-hash)) ; player id -> the name they gave
+
+  ;; "" when they have none. Someone who has gone keeps the name they had, for
+  ;; an app that knows it: before.
+  (define (player-name email before)
+    (hash-ref *names* (email->player-id email)
+              (λ () (or before
+                        (clean-player-name (display-player-name (email->player-name email)))))))
+
+  ;; connection -> what its app has been told; changed only under the lock, which
+  ;; also keeps a name ahead of the message that needs it
+  ;; viewer => the player whose app it is; names => email (a string) -> name
+  (struct told (viewer names))
+  (define *told* (make-weak-hasheq))
+  (define *told-lock* (make-semaphore 1))
+  (define +told-limit+ 1000)
+
+  ;; from now on this connection is told names
+  (define (tell-names! connection viewer)
+    (call-with-semaphore
+     *told-lock*
+     (λ ()
+       (define so-far (hash-ref *told* connection #f))
+       (unless (and so-far (equal? (told-viewer so-far) viewer))
+         (hash-set! *told* connection (told viewer (make-hash)))))))
+
+  (define (send-as-seen! connection viewer datum)
+    (call-with-semaphore
+     *told-lock*
+     (λ ()
+       (define so-far (hash-ref *told* connection #f))
+       (define emails '())
+       (define seen (datum-for viewer datum (λ (email) (set! emails (cons email emails)))))
+       (when so-far
+         (when (> (hash-count (told-names so-far)) +told-limit+) (hash-clear! (told-names so-far)))
+         (send-names! connection so-far
+                      (filter-not (λ (email) (or (equal? email "") (bot-name? email)))
+                                  (remove-duplicates (reverse emails)))))
+       (send-message! connection seen))))
+
+  ;; under the lock: those of these names that the app doesn't have yet
+  (define (send-names! connection so-far emails)
+    (define names (told-names so-far))
+    (define news
+      (for*/list ((email emails)
+                  (before (in-value (hash-ref names (format "~a" email) #f)))
+                  (name (in-value (player-name email before)))
+                  #:unless (equal? name before))
+        (hash-set! names (format "~a" email) name)
+        (list (format "~a" (email-for (told-viewer so-far) email)) name)))
+    (unless (null? news)
+      (send-message! connection `(player-names ,news))))
+
+  ;; a player's name may have changed: everyone who has it is told
+  (define (announce-name! email)
+    (call-with-semaphore
+     *told-lock*
+     (λ ()
+       (for (((connection so-far) (in-hash (hash-copy *told*)))
+             #:when (hash-has-key? (told-names so-far) (format "~a" email)))
+         (send-names! connection so-far (list email))))))
+
+  ;; name: cleaned, or #f to go by the last one they gave
+  (define (name-player! email name)
+    (define id (email->player-id email))
+    (define before (hash-ref *names* id #f))
+    (define now (or name before (chosen-player-name id)))
+    (when (and name (not (equal? name before))) (save-player-name! id name))
+    (when now
+      (hash-set! *names* id now)
+      (announce-name! email)))
 
   ;; Bots connect over the same port as everyone else, under names the table
   ;; can see, so only a connection with this may use one. New on every start.
@@ -556,6 +713,7 @@
   (define (make-ghost-user email)
     (let ((u (user (ghost-connection) email '() (make-async-channel) "none")))
       (hash-set! *connected-users* email u)
+      (name-player! email #f)
       u))
 
   ;; an abandoned seat keeps its struct (the running match holds it
@@ -594,6 +752,7 @@
   (require racket/serialize)
   (require (submod ".." outbox))
   (require (submod ".." user))
+  (require "./names.rkt")
   
   (provide with-seating-lock
            hold-seat!
@@ -607,6 +766,8 @@
            get-room-details
            find-room-by-name
            find-room-asked-for
+           tidy-table-name
+           table-name?
            add-user-to-game-room
            add-bot-to-game-room
            room-seat-emails
@@ -746,12 +907,29 @@
   ;; the open table a player means by this name: apps from before tables were
   ;; numbered, and links they made, only know the name that was asked for
   (define (find-room-asked-for name (among (hash-values *game-rooms*)))
-    (or (findf (λ (room) (equal? (game-room-name room) name)) among)
-        (findf (λ (room) (equal? (asked-name (game-room-name room)) (format "~a" name)))
+    (define tidy (tidy-table-name name))
+    (or (findf (λ (room) (equal? (game-room-name room) tidy)) among)
+        (findf (λ (room) (equal? (asked-name (game-room-name room)) (format "~a" tidy)))
                among)))
 
+  ;; A table's name as everyone sees it, whatever its host's app sent; a link to
+  ;; the table may spell the same letters in another way. Room for a name of 20
+  ;; characters, each made of many.
+  (define +table-name-length+ 400)
+
+  (define (tidy-table-name name)
+    (define text (format "~a" name))
+    (define tidy
+      (if (<= (string-length text) +table-name-length+) (tidy-text text) text))
+    (if (equal? tidy text) name tidy))
+
+  (define (table-name? name)
+    (and (or (string? name) (symbol? name))
+         (<= 1 (string-length (format "~a" name)) +table-name-length+)))
+
   (define (add-game-room host-email requested-name requested-target
-                         #:in-a-match? (in-a-match? (λ (_) #f)))
+                         #:in-a-match? (in-a-match? (λ (_) #f))
+                         #:asked (asked requested-name)) ; as the host's app has it
     (let ((host-user (get-user-by-email host-email)))
       (cond
         ;; a table with no host would break every list of tables
@@ -768,7 +946,7 @@
                                     (sane-target requested-target)))
               name)))
          (hash-remove! *ended-rooms* room-name)
-         (unless (equal? room-name requested-name)
+         (unless (equal? room-name asked)
            (send-message! (user-connection host-user) `(table-name ,room-name)))
          'room-created))))
 
@@ -932,6 +1110,7 @@
            send-datum-to-all
            request-leave!
            user-in-running-game?
+           paused-email
            user-in-paused-match?
            match-running?
            paused-room?
@@ -1454,8 +1633,7 @@
                                    (displayln (format "send to ~a failed: ~a"
                                                       (log-name (user-email player))
                                                       (error-text e))))))
-        (send-message! (user-connection player)
-                       (datum-for (user-email player) data))))))
+        (send-as-seen! (user-connection player) (user-email player) data)))))
 
 (define send-datum-to-all
   (λ (players data)
@@ -1824,7 +2002,7 @@
                 (map cdr gone))))))
       (for-each (λ (snap)
                   (displayln (format "paused solo match ~a expired"
-                                     (snap-ref snap 'room)))
+                                     (log-table (snap-ref snap 'room))))
                   (expire-paused-snapshot! snap 'pause-expired))
                 expired)
       (length expired)))
@@ -1871,6 +2049,14 @@
           (snap-ref snap 'room)
           ;; or one that is just waking up
           (hash-has-key? *resuming-emails* (email-key email)))))
+
+  ;; the email a player's paused match knows them by, or #f
+  (define (paused-email id)
+    (with-paused-lock
+     (λ ()
+       (for/first ((key (in-list (append (hash-keys *paused-matches*) (hash-keys *resuming-emails*))))
+                   #:when (equal? (email->player-id key) id))
+         key))))
 
   (define (paused-room? name)
     (with-paused-lock
@@ -1969,7 +2155,7 @@
       (drain-comm! human-u)
       (hash-set! *resume-waiters* key ready-ch)
       (displayln (format "resuming paused solo match ~a for ~a at hand ~a (~a — ~a, to ~a)"
-                         room (log-name email) hand-number evens odds target))
+                         (log-table room) (log-name email) hand-number evens odds target))
       (hash-set! *running-games* room members)
       (when online? (hash-set! *online-games* room #t))
       (parameterize ((current-custodian *game-custodian*))
@@ -2101,7 +2287,7 @@
                                        (user-platform email)
                                        stage paused-hand initial-humans)))
                            (displayln (format "game ~a paused for solo player ~a (hand ~a, stage ~a)"
-                                              name (log-name email) paused-hand stage))
+                                              (log-table name) (log-name email) paused-hand stage))
                            (with-paused-lock
                             (λ () (hash-set! *paused-matches* (email-key email) snap)))
                            (save-live-match! name snap)
@@ -2111,7 +2297,7 @@
                       (exn:fail?
                        (λ (e)
                          (displayln (format "game ~a aborted: ~a"
-                                            name (error-text e)))
+                                            (log-table name) (error-text e)))
                          (for-each (λ (m)
                                      (let* ((k (email-key (user-email m)))
                                             (w (hash-ref *resume-waiters* k #f)))
@@ -2241,7 +2427,7 @@
       (match-define (cons saved-at snapshot) row)
       (define room (snap-ref snapshot 'room))
       (define (drop! why)
-        (displayln (format "match ~a is not restored: ~a" room why))
+        (displayln (format "match ~a is not restored: ~a" (log-table room) why))
         (clear-live-match! room))
       (with-handlers ((exn:fail? (λ (e) (drop! (error-text e)))))
         (define humans
@@ -2259,11 +2445,11 @@
     (cond
       ((paused-expired? snapshot)
        (displayln (format "sweeping expired paused match ~a on boot"
-                          (snap-ref snapshot 'room)))
+                          (log-table (snap-ref snapshot 'room))))
        (expire-paused-snapshot! snapshot 'pause-expired))
       (else
        (displayln (format "restoring paused solo match ~a for ~a (hand ~a)"
-                          (snap-ref snapshot 'room) (log-name email)
+                          (log-table (snap-ref snapshot 'room)) (log-name email)
                           (snap-ref snapshot 'hand 1)))
        (with-paused-lock
         (λ () (hash-set! *paused-matches* (email-key email) snapshot)))
@@ -2278,7 +2464,7 @@
     (with-handlers ((exn:fail?
                      (λ (e)
                        (displayln (format "match ~a can't be restored: ~a"
-                                          room (error-text e)))
+                                          (log-table room) (error-text e)))
                        (hash-remove! *running-games* room)
                        (hash-remove! *online-games* room)
                        (for ((user made))
@@ -2303,7 +2489,7 @@
                            (or (get-user-by-email email)
                                (make! (make-ghost-user email))))))))
         (displayln (format "restoring match ~a at hand ~a (~a — ~a, to ~a)"
-                           room hand-number evens odds target))
+                           (log-table room) hand-number evens odds target))
         (hash-set! *running-games* room members)
         ;; an online match stays online: lost seats still go to bots
         (when (snap-ref snapshot 'online)
@@ -2416,6 +2602,7 @@
 (require 'game)
 (require (only-in "./game.rkt" suits))
 (require "./listener.rkt")
+(require "./names.rkt")
 (require "./storage.rkt")
 
 (define (email=? a b)
@@ -2635,10 +2822,12 @@
 ;; A host asking for their own table again gets it back, guests and all.
 (define (make-room message)
   (match message
-    ((list _ email (? name? name) wanted ...)
+    ((list _ email (? table-name? asked) wanted ...)
+     #:when (table-name? (tidy-table-name asked))
      (with-seating-lock
       (λ ()
-        (let ((u (get-user-by-email email))
+        (let ((name (tidy-table-name asked))
+              (u (get-user-by-email email))
               (mine (findf (λ (room) (email=? (user-email (game-room-host room)) email))
                            (rooms-with-member email))))
           (cond
@@ -2646,7 +2835,7 @@
             ((not u) '(error user-not-connected))
             ((begin (stop-searching! u) (in-a-match? email)) '(error already-in-match))
             ((and mine (find-room-asked-for name (list mine)))
-             (unless (equal? (game-room-name mine) name)
+             (unless (equal? (game-room-name mine) asked)
                (send-datum u `(table-name ,(game-room-name mine))))
              (when (pair? wanted) (room-set-target! mine (car wanted)))
              ;; the member list has to come after it
@@ -2657,7 +2846,7 @@
              '(done))
             (else
              (leave-other-tables! email)
-             (add-game-room email name (if (pair? wanted) (car wanted) 6)
+             (add-game-room email name #:asked asked (if (pair? wanted) (car wanted) 6)
                             #:in-a-match?
                             (λ (name) (or (match-running? name) (paused-room? name))))))))))
     (_ '(error invalid-message))))
@@ -2665,15 +2854,19 @@
 ;; What an invite link's table is up to, asked before offering to join it:
 ;; (room-status <name> <state> <seated> <target>), state one of open, full,
 ;; playing, finished, closed or gone (no table of that name is known).
-(define (room-status name)
-  (let ((room (find-room-asked-for name)))
+(define (room-status asked)
+  (let* ((room (find-room-asked-for asked))
+         ;; the answer has the name that was asked for
+         (reply (λ (state seated target) `(room-status ,asked ,state ,seated ,target)))
+         ;; a match from before table names were tidied has its name as it was sent
+         (one-of (λ (known) (or (known asked) (known (tidy-table-name asked))))))
     (cond
       (room
        (let ((seated (length (game-room-members room))))
-         `(room-status ,name ,(if (>= seated 4) 'full 'open) ,seated ,(game-room-target room))))
-      ((or (match-running? name) (paused-room? name)) `(room-status ,name playing 4 0))
-      ((ended-room name) => (λ (why) `(room-status ,name ,why 0 0)))
-      (else `(room-status ,name gone 0 0)))))
+         (reply (if (>= seated 4) 'full 'open) seated (game-room-target room))))
+      ((or (one-of match-running?) (one-of paused-room?)) (reply 'playing 4 0))
+      ((one-of ended-room) => (λ (why) (reply why 0 0)))
+      (else (reply 'gone 0 0)))))
 
 (define (add-bot-to-room room-name (seat #f))
   (let ((members (add-bot-to-game-room room-name seat)))
@@ -2741,7 +2934,7 @@
   (let ((humans (map searcher-user (group-searchers g))))
     `(search-status
       ((found . ,(length humans))
-       (names . ,(map (λ (u) (email->player-name (user-email u))) humans))
+       (names . ,(map (λ (u) (public-slug (user-email u))) humans))
        ;; the same people's member ids, in the same order, so a client can
        ;; give each the avatar colour they will have at the table
        (members . ,(map user-email humans))
@@ -3043,14 +3236,14 @@
               ((not player) '(error user-not-connected))
               ((not (email=? sender player)) '(error not-your-player))
               (else #f))))
-      ((and known (not player) (memq (car message) '(start-game add-bot-to-room)))
+      ((and known (not player) (memq (car message) '(start-game add-bot-to-room set-name)))
        '(error user-not-connected))
       ((and (memq (car message) '(start-game add-bot-to-room))
             (someone-elses-table?))
        '(error not-host))
       (else #f))))
 
-;; an email or the name of a table, as a message may carry it. The apps' own
+;; an email, as a message may carry it. The apps' own
 ;; are far shorter; these are kept, and sent to other players.
 (define +name-length+ 200)
 
@@ -3153,10 +3346,55 @@
        (remove-user (user-email old)))))
   (broadcast-room-list!))
 
+;; The email a player who connects has here. One in a match or at a table keeps
+;; the one they sat down with, whatever name their app now puts in front of it.
+;; Under the seating lock.
+(define (email-here email)
+  (define id (email->player-id email))
+  (define u (find-user-by-id id))
+  (define before (and u (user-email u)))
+  (cond
+    ((and u (or (in-a-match? before) (pair? (rooms-with-member before)))) before)
+    ;; a player's name may come as a symbol; the paused match has a string
+    ((paused-email id) => (λ (paused) (if (email=? paused email) email paused)))
+    (else
+     (when (and u (not (equal? before email))) (rename-user! u email))
+     email)))
+
+;; from now on this connection is the player's. here: their email on this server
+(define (seat-connection! connection email here pic-url)
+  (hash-set! *connection-players* connection (format "~a" here))
+  (call-player! here email)
+  (set-user-platform! here (connection-platform connection))
+  (set-user-protocol! here (connection-protocol connection))
+  (record-session! here (user-platform here))
+  (connect-new-user connection here pic-url))
+
+;; connection -> the name its player gave, cleaned. It may come before the
+;; player does, so that the first who hear of them hear it too.
+(define *connection-names* (make-weak-hasheq))
+
+(define (set-name! connection typed)
+  (cond
+    ((not (string? typed)) '(error invalid-message))
+    (else
+     (define name (clean-player-name typed))
+     (hash-set! *connection-names* connection name)
+     (use-name! connection)
+     `(name-set ,name))))
+
+(define (use-name! connection)
+  (define player (connection-player connection))
+  (define name (hash-ref *connection-names* connection #f))
+  (when name (tell-names! connection player))
+  (when player (name-player! player name)))
+
 (define (connect-player! connection email pic-url key)
   (unless (and (name? email) (bot-name? email)) (sync *open-to-players*))
   (define already (connection-player connection))
-  (define new-name? (and already (name? email) (not (email=? email already))))
+  (define new-name? (and already (name? email)
+                         (not (email=? email already))
+                         (not (email=? email (email-for already already)))))
   (case (cond
           ((not (name? email)) 'invalid)
           ;; gone while it waited: its cleaning up may be over already
@@ -3173,11 +3411,13 @@
     ((ok)
      (when new-name? (forget-old-name! connection already))
      (when (bot-name? email) (unlimited-rate! connection))
-     (hash-set! *connection-players* connection (format "~a" email))
-     (set-user-platform! email (connection-platform connection))
-     (set-user-protocol! email (connection-protocol connection))
-     (record-session! email (user-platform email))
-     (connect-new-user connection email pic-url))
+     (cond
+       ((bot-name? email) (seat-connection! connection email email pic-url))
+       (else
+        (begin0 (with-seating-lock
+                 (λ () (seat-connection! connection email (email-here email) pic-url)))
+                ;; not under the lock: it may read the database
+                (use-name! connection)))))
     ((refused) '(error wrong-player-key))
     ((invalid) '(error invalid-message))
     ((someone-else) '(error not-your-player))
@@ -3226,7 +3466,9 @@
                                (displayln (format "dispatch error: ~a" (error-text e)))
                                `(error ,(exn-message e)))))
     (let ((text message)
-          (message (name-table connection (read-message message))))
+          (message (name-table connection
+                               (in-own-words (connection-player connection)
+                                             (read-message message)))))
       (displayln (format "~a from ~a"
                          (if message
                              (message-type message)
@@ -3289,6 +3531,9 @@
      (hash-set! *connection-protocols* connection (caddr message)))
    (client-hello-reply (caddr message)))
 
+  ;; what the player calls themselves; an app that sends it is told everyone's
+  ((set-name) (set-name! connection (and (pair? (cdr message)) (cadr message))))
+
   ;; user messages
   ((connect-user)
    (connect-player! connection (cadr message) (caddr message)
@@ -3344,7 +3589,7 @@
                             (player (connection-player connection)))
                         (match result
                           ((list 'start-game-failed _ ...)
-                           (send-message! connection (datum-for player result))
+                           (send-as-seen! connection player result)
                            (let* ((room (find-room-by-name (cadr message)))
                                   (host (and room (game-room-host room))))
                              (when host

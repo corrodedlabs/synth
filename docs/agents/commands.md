@@ -8,6 +8,7 @@ Read this for how to start, build and configure the server and frontend.
 - `raco test game.rkt` — run game-logic unit tests (rackunit submodule)
 - `raco test client.rkt` — run bot-heuristic unit tests
 - `raco test storage.rkt` — run persistence/leaderboard unit tests
+- `raco test names.rkt` — run player-name unit tests
 - `raco test -t tests.rkt` — run integration tests
 - `racket client.rkt` — run bot simulation helpers
 

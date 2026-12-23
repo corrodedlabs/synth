@@ -1,10 +1,10 @@
 # Backend architecture
 
-Read this before changing `game.rkt`, `server.rkt`, `storage.rkt` or `client.rkt`, or the message protocol.
+Read this before changing `game.rkt`, `server.rkt`, `storage.rkt`, `names.rkt` or `client.rkt`, or the message protocol.
 
 ### Backend (Racket)
 
-Five main files with clear responsibilities:
+Six main files with clear responsibilities:
 
 - **`game.rkt`** — Pure game logic: card definitions (`card` prefab struct with name/rank/suit/point; the numeric rank doubles as trick strength J>9>A>10>K>Q>8>7), decks (`fresh-deck` for a match's first hand; after that `gather-tricks` picks up the last hand's tricks and `casual-shuffle` gives them 2 overhand shuffles and a cut, so hands keep some of a real table's pattern — `+casual-shuffles+` tunes it, see `docs/play-online-and-shuffle-plan.md`), dealing in packets of four (`deal-packets`), the auction (opener must bid ≥16, raises strictly higher, three consecutive passes end it; `#:first-player` rotates the opener), play validation (follow suit; must trump right after calling for the exposure), trick resolution honouring trump-exposure timing (`#:first-leader` rotates the lead), team scoring (`score-game`), and match scoring (`hand-game-points`: +1/−1 under bid 20, +2/−2 from 20; `match-winner` against `+match-target+` 6). No external dependencies; rackunit tests live in its `test` submodule.
 
@@ -16,6 +16,8 @@ Five main files with clear responsibilities:
 
 - **`listener.rkt`** — The door: opens the port and takes WebSocket connections, with the limits below. It sits on
   modules inside the `rfc6455` package, so that is pinned to one commit, in the `Dockerfile` and in `ci.yml`.
+
+- **`names.rkt`** — What players may call themselves and their tables (`clean-player-name`, `tidy-text`); see Names below.
 
 - **`storage.rkt`** — SQLite persistence (Racket `db` lib, one worker thread
   fed by an async-channel; every call no-ops gracefully when storage is
@@ -82,14 +84,15 @@ whole table. A new one that carries a value needs a line there.
 
 **Limits on a connection**, so nobody can use up the machine:
 - One player. `connect-user` for another id gets `(error not-your-player)`. The same id under a new name is a
-  rename: whatever table the old name sat at is left, and during a match it gets `(error already-in-match)`.
+  rename from an app without `set-name`: whatever table the old name sat at is left, and during a match it gets
+  `(error already-in-match)`. On another connection it is the same player coming back (see Names).
   A name claimed in the standings arrives through `get-standings` and needs no new `connect-user`.
 - Messages of at most 64 KB (`+message-limit+`), which leaves room for the longest diagnostics report with every
   character escaped. A longer one ends the connection before it is read. `limited-port` checks this, because
   `rfc6455` itself reads a frame of any length into memory.
 - 200 messages at once and 20 a second over time (`+burst+`, `+per-second+`). Past that the server reads more
   slowly; nothing is dropped. Bots are exempt.
-- Emails and table names of at most 200 characters.
+- Emails of at most 200 characters, table names of 400.
 - `read-message` reads plain names, numbers, strings, `#t`, `#f` and cards, and refuses the rest of what Racket's
   reader takes. A client that sends anything new needs a look at `+message+`.
 
@@ -98,8 +101,8 @@ whole table. A new one that carries a value needs a line there.
 Players never see that table, nothing is recorded, and an answer is kept for 10 seconds.
 
 **Logs** name what was sent and by whom, never what was in it: `put-bid from player k3x9ab`. Use `log-name`,
-`message-type` and `error-text` for anything new, so that no card, trump, player id or key gets into them. A
-player's name in the logs changes when the server restarts.
+`log-table`, `message-type` and `error-text` for anything new, so that no card, trump, player id, key or name gets
+into them (a table's name holds its host's). What the logs call a player or a table changes when the server restarts.
 
 ### Message Protocol
 
@@ -117,6 +120,35 @@ All communication uses s-expressions over WebSocket text frames:
   `kick-from-room`, and nothing else. `datum-for` swaps them in for every push and reply, so **a new message that
   names players must be added to `datum-for`**; the "no real ids" test in `tests.rkt` watches for one that isn't.
   Logs and the saved matches keep the real ones. A client finds itself in a member list by its own email.
+- **Names** (`names.rkt`, `set-name!`, `send-as-seen!`) travel apart from emails, in any script:
+  - `(set-name "<what the player typed>")` → `(name-set "<name>")`, the name as others see it: NFC, no invisible,
+    control or direction characters, single spaces, 20 characters as people count them. `""` means there is none to
+    show (nothing was left, or it was `Player`, `Guest`, or one the game could have, like `Bot 7` or `Server`): show
+    "Player". A name that isn't a string gets `(error invalid-message)`.
+  - Send it **before `connect-user`** on every new connection, always with the player's current name (or `""`), and again
+    on the same connection whenever they change it, also during a match. Nothing else changes with a rename. Don't
+    send a new `connect-user` for it, and go on using the same email until the connection ends. Older servers answer
+    `invalid-request`.
+  - From then on that connection, and no other, is sent `(player-names ((<email> "<name>") …))`: just before the first
+    message that has a player's email in it, and again when their name changes. The emails are the ones in the
+    messages, the app's own player's included. Keep them in a map for as long as the connection lasts, and when a
+    `player-names` comes, draw the names again. This covers every message with emails: `active-rooms`, `room-members`,
+    `game-snapshot`, `search-status` (use `members`; `names` has only the letters from the emails), `seat-replaced` and
+    so on. Bots are never in it. For an email that isn't in the map, go by its letters as before; for `""`, show "Player".
+  - `standings` and `leaderboard` have the names in their `name` fields, for every app.
+  - An app that never sends `set-name` gets none of this. Its player goes by the letters in front of their email, which
+    others are told as a name too, or by the last name they gave from this id.
+  - The email stays `<letters>-<id>@game.local`, with the letters made from the name as before, since installed apps show
+    those. The id alone is the player: someone in a match or at a table who connects with other letters keeps their
+    seat, and the server uses the email they sat down with while their own app sees the one it sent (`email-here`,
+    `call-player!`).
+  - Names are kept in `player_names` with `chosen = 1`, which the letters of an email never replace. That is also where a
+    match put back after a restart finds the names of players who aren't back yet, so saved matches hold none.
+  - Table names: send `<name>'s table #<tag>` with the name from `name-set` ("Player" for `""`). The server tidies a
+    table's name in the same way and sends `(table-name …)` when that changed it. An invite link may hold any script,
+    percent-encoded as UTF-8; the table is found however the link spells the same letters.
+- Strings go out with only `"` and `\` escaped, by a backslash. `message-text` sees to that, since `write` would spell ZWJ as
+  `\u200D`, which the apps don't read.
 - **Who may say what:** an email proves nothing by itself. A connection
   becomes a player with `(connect-user <email> <pic> <key>)`, where the key is a random secret the app made on the
   device. The first key an id arrives with is the id's for good (`claim-player-id!`, hashed in `player_keys`), and

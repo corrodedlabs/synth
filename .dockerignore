@@ -4,5 +4,6 @@
 !client.rkt
 !server.rkt
 !listener.rkt
+!names.rkt
 !storage.rkt
 !rows.sh
