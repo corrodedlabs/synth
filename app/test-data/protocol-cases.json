@@ -1,9 +1,15 @@
 {
-  "about": "Server frames and what they decode to, shared by app/src/net/protocol.shared.test.ts and android/core/src/test/kotlin/dev/synth/core/SharedProtocolCasesTest.kt. 'wire' is the text frame. 'expected' is the decoded ServerEvent as plain JSON: '_tag' plus the event's fields under their TypeScript names; suits and ranks as their TS strings; seat maps as objects keyed by the seat as a string; absent optional fields left out; null for a frame that decodes to nothing. 'webExpected', when present, replaces 'expected' for the web client only: it covers messages the Android client knows and the web client deliberately does not. Disconnected is the one event with no wire form (the socket raises it), so it has no case.",
+  "about": "Server frames and what they decode to, shared by app/src/net/protocol.shared.test.ts and android/core/src/test/kotlin/dev/synth/core/SharedProtocolCasesTest.kt. 'wire' is the text frame. 'expected' is the decoded ServerEvent as plain JSON: '_tag' plus the event's fields under their TypeScript names; suits and ranks as their TS strings; seat maps as objects keyed by the seat as a string; absent optional fields left out; null for a frame that decodes to nothing. 'webExpected', when present, replaces 'expected' for the web client only: it covers messages the Android client knows and the web client deliberately does not. Disconnected and the web client's Broken have no wire form (the socket raises them), so they have no case.",
   "cases": [
     { "wire": "#<void>", "expected": null },
     { "wire": "   ", "expected": null },
 
+    { "wire": "user-connected", "expected": { "_tag": "Ignored", "raw": "user-connected" }, "webExpected": { "_tag": "UserConnected" } },
+    { "wire": "user-reconnected", "expected": { "_tag": "Ignored", "raw": "user-reconnected" }, "webExpected": { "_tag": "UserConnected" } },
+    { "wire": "(table-name \"Asha's table #q7z (2)\")", "expected": { "_tag": "Ignored", "raw": "(table-name \"Asha's table #q7z (2)\")" }, "webExpected": { "_tag": "TableName", "name": "Asha's table #q7z (2)" } },
+    { "wire": "(session-replaced)", "expected": { "_tag": "Ignored", "raw": "(session-replaced)" }, "webExpected": { "_tag": "SessionReplaced" } },
+    { "wire": "(leaving)", "expected": { "_tag": "Ignored", "raw": "(leaving)" }, "webExpected": { "_tag": "LeaveAnswered" } },
+    { "wire": "not-in-a-game", "expected": { "_tag": "Ignored", "raw": "not-in-a-game" }, "webExpected": { "_tag": "LeaveAnswered" } },
     { "wire": "room-created", "expected": { "_tag": "RoomCreated" } },
     { "wire": "room-joined", "expected": { "_tag": "RoomJoined" } },
     { "wire": "room-left", "expected": { "_tag": "RoomLeft" } },

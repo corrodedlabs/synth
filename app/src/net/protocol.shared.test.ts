@@ -15,7 +15,11 @@ interface ProtocolCase {
 const cases: readonly ProtocolCase[] = shared.cases;
 
 // A Record over the union, so a new event without a tag here fails `tsc`.
-const WIRE_TAGS: Record<Exclude<ServerEvent["_tag"], "Disconnected">, true> = {
+const WIRE_TAGS: Record<Exclude<ServerEvent["_tag"], "Disconnected" | "Broken">, true> = {
+  UserConnected: true,
+  SessionReplaced: true,
+  LeaveAnswered: true,
+  TableName: true,
   RoomCreated: true,
   RoomJoined: true,
   RoomLeft: true,
