@@ -186,8 +186,8 @@ cd app && VITE_SERVER_URL=ws://localhost:8080/test npm run build && npm run prev
 
 ## Production behaviours to know
 
-- A dropped connection unseats the player everywhere: their rooms are updated
-  (or closed, if they hosted) and other members see the seat list change.
+- A player whose connection drops while waiting at a table keeps the seat for
+  `LOBBY-HOLD-SECONDS` (300). After that a guest is removed, and a host's table closes.
 - Tables disappear from the "open tables" list the moment their game starts,
   and bots are released (connections closed) when a game ends, when they are
   kicked, or when their table closes.
@@ -221,3 +221,26 @@ cd app && VITE_SERVER_URL=ws://localhost:8080/test npm run build && npm run prev
 - The "open tables" list is live: every room change is pushed
   (`active-rooms`) to all connected players who are not seated anywhere, so
   browsers never show stale tables.
+
+## Deleting a player's data
+
+The privacy policy promises this on request. A player is the random part of their id: `k3x9ab` in
+`asha-k3x9ab@game.local`. Make sure the request comes from that player, and that they aren't in a match.
+Then run this on `/data/game.db` with `sqlite3` (not `-readonly`), with their id in the first line:
+
+```sql
+.parameter set :id "'k3x9ab'"
+PRAGMA busy_timeout = 5000;
+BEGIN IMMEDIATE;
+DELETE FROM standings_events WHERE player_id = :id;
+DELETE FROM standings_totals WHERE player_id = :id;
+DELETE FROM player_names WHERE player_id = :id;
+DELETE FROM player_keys WHERE player_id = :id;
+DELETE FROM sessions_daily WHERE player_id = :id;
+DELETE FROM players WHERE id = :id;
+DELETE FROM matches WHERE instr(members, '-' || :id || '@game.local') > 0;
+DELETE FROM live_matches WHERE instr(snapshot, '-' || :id || '@game.local') > 0;
+COMMIT;
+```
+
+The standings of the others in those matches stay as they are.
