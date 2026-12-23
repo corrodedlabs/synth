@@ -168,7 +168,8 @@ backup and credentials are kept outside this repository. Keep that backup: futur
 the same upload key unless it is reset in Play Console. Never put the key in a build sandbox.
 
 The app is `com.respawnfi.twentyeight` (its Kotlin package stays `dev.synth.app`), targets Android 16 (API 36), and builds for arm64 phones by default.
-The version name is `0.2` (`0.1` ran from version code 1 to 6). Version codes keep counting: every upload needs a higher one than the last, so 0.2 starts at 7.
+The version name is `versionName` in `android/app/build.gradle.kts`: raise it there for each release. The version
+code is given to the workflow by hand, and every upload needs a higher one than the last, whatever the name.
 
 To release through GitHub Actions:
 
