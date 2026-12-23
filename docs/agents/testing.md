@@ -43,7 +43,8 @@ suites, headless — on each push.
    HEADED=1 node scripts/test-prompt-clearance.mjs "http://localhost:5179/?port=8082"  # CI: a few sizes
    HEADED=1 node scripts/test-text-clearance.mjs "http://localhost:5179/?port=8082"  # local only
    HEADED=1 node scripts/test-domain-move.mjs    http://localhost:4173  # after npm run build && npx vite preview --port 4173
-   HEADED=1 node scripts/test-restart.mjs        "http://localhost:5179/?port=8082"  # local only
+   HEADED=1 node scripts/test-restart.mjs        "http://localhost:5179/?port=8083"  # starts its own server: nothing on 8083
+   HEADED=1 node scripts/test-turn-timer.mjs     "http://localhost:5179/?port=8084"  # server with TURN-SECONDS=15
    HEADED=1 node scripts/test-layout-matrix.mjs  "http://localhost:5179/?port=8082" "http://localhost:5179/?port=8083"  # local only
    ```
 
@@ -94,9 +95,12 @@ suites, headless — on each push.
      `OUT=` (default under `/tmp`). `SIZES=`, `HANDS=`, `PARALLEL=` narrow or
      widen the run; `MOMENTS=1` also shoots each kind of moment once per size.
      The bid panel's overlaps are listed apart unless `STRICT=1`.
-   - `test-restart.mjs` — LOCAL ONLY (not in CI: it kills and respawns the
-     dev game server): proves a match survives a restart — the page
-     auto-rejoins the restored match with its score carried.
+   - `test-restart.mjs` — proves a match survives a restart: the page
+     auto-rejoins the restored match with its score carried. It starts and
+     kills a game server of its own, on the port in the URL and a new
+     database.
+   - `test-turn-timer.mjs` — a player lets a turn run out: the clock counts
+     down, the server plays for them and the hand goes on.
    - `test-layout-matrix.mjs` — LOCAL ONLY (not in CI: it takes about 20
      minutes): every screen at 23 window sizes against a real server, measured
      for overlaps, cut-offs and small targets, with stale status lines too. The
