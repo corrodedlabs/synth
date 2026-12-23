@@ -93,7 +93,7 @@ Reports go as `(diagnostics "<json>")` on a connection of their own. The server 
 days (`save-report!` in `storage.rkt`) and never logs one whole. To read the newest 20:
 
 ```sh
-fly ssh console -a twenty-eight-game -C "racket /app/reports.rkt 20"
+fly ssh console -a twenty-eight-game -C "sh /app/rows.sh reports 20"
 ```
 
 `synth_table --diagnostics` prints the table's snapshot on desktop. To see the app's reports without the

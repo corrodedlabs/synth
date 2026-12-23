@@ -45,15 +45,17 @@ These read production. Reading is fine. Don't change anything on the fly.io mach
 
 | What | How |
 |---|---|
-| Diagnostics reports from the Android app, newest first: id, time (UTC), JSON | `fly ssh console -a twenty-eight-game -C "racket /app/reports.rkt 20"` |
+| Diagnostics reports from the Android app, newest first: id, time (UTC), JSON | `fly ssh console -a twenty-eight-game -C "sh /app/rows.sh reports 20"` |
 | The same, as JSON only, for `jq` | add `\| cut -d' ' -f3- \| jq .` |
-| Play online searches, per day for the last 7 days: searches, share that found another human, median wait, share that pressed bots-now, late finds | `fly ssh console -a twenty-eight-game -C "racket /app/searches.rkt 7"` |
-| Match abandonments, per day for the last 7 days: total, leave/timeout/expired shares, hand-1 share, stage breakdown, median duration | `fly ssh console -a twenty-eight-game -C "racket /app/abandonments.rkt 7"` |
+| Play online searches, per day for the last 7 days: searches, share that found another human, median wait, share that pressed bots-now, late finds | `fly ssh console -a twenty-eight-game -C "sh /app/rows.sh searches 7" \| racket searches.rkt` |
+| Match abandonments, per day for the last 7 days: total, leave/timeout/expired shares, hand-1 share, stage breakdown, median duration | `fly ssh console -a twenty-eight-game -C "sh /app/rows.sh abandonments 7" \| racket abandonments.rkt` |
 | Game server logs, live | `fly logs -a twenty-eight-game` |
 | Game server logs, recent only, without following | `fly logs -a twenty-eight-game --no-tail` |
 | Android crashes and ANRs, across players | Play Console → Monitor and improve → Android vitals → Crashes and ANRs |
 | One tester's crash | Their bug report (Developer options → Take bug report): `logcat` and `tombstones/` in the zip |
 
+- **Never start Racket on the fly.io machine.** It has 512 MB, and a second Racket takes 130 MB of it from the
+  game. `rows.sh` prints rows with `sqlite3` there, and the summaries run here, from the root of this repo.
 - **The app sends no crash reports.** A diagnostics report goes 20 s after the table starts, after each hand
   and on going to the background. A crash shows up only in Android vitals or in a bug report.
 - **Reading a report:** `table` holds the GPU path and the swapchain, window and view sizes. `taps` and

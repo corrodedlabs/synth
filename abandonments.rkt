@@ -1,23 +1,23 @@
 #lang racket/base
 
 ;; Prints where and why matches were abandoned, one line per UTC day for
-;; the last N days, newest first. On fly.io:
+;; the last days, newest first. On fly.io:
 ;;
-;;   fly ssh console -a twenty-eight-game -C "racket /app/abandonments.rkt 7"
+;;   fly ssh console -a twenty-eight-game -C "sh /app/rows.sh abandonments 7" | racket abandonments.rkt
 ;;
 ;; Columns: the day; total abandonments; shares by reason (explicit leave,
 ;; disconnect timeout, solo pause expired); share that ended on hand 1;
 ;; shares by stage (bidding, playing, between-hands); and median active
 ;; duration before abandonment.
 ;;
-;; It opens the database read-only beside the running server; see
+;; It reads what rows.sh prints, so the server's machine has only that to run; see
 ;; record-abandonment! in storage.rkt for what a row holds and for how long.
 
-(require db
-         racket/date
+(require racket/date
          racket/format
          racket/list
-         racket/math)
+         racket/math
+         racket/string)
 
 (provide print-abandonments
          day-summary)
@@ -53,23 +53,21 @@
         (count (λ (r) (equal? (cadr r) "between-hands")) rows)
         (median (map cadddr rows))))
 
-(define (print-abandonments db-path days [out (current-output-port)])
-  (define connection (sqlite3-connect #:database db-path #:mode 'read-only))
-  (define since (- (current-seconds) (* days 86400)))
+;; the lines of rows.sh, split up; anything else (a word from ssh) is passed over
+(define (read-rows in)
+  (for*/list ([line (in-lines in 'any)]
+              [fields (in-value (string-split line))]
+              #:when (and (= (length fields) 5) (string->number (car fields))))
+    (map (λ (field) (or (string->number field) field)) fields)))
+
+(define (print-abandonments in [out (current-output-port)])
   (define by-day (make-hash))
-  (for ([row (query-rows connection
-                         "SELECT at, hand_number, stage, reason, duration_s
-                          FROM match_abandonments WHERE at >= $1"
-                         since)])
-    (hash-update! by-day (utc-day (vector-ref row 0))
+  (for ([row (read-rows in)])
+    (hash-update! by-day (utc-day (first row))
                   (λ (rows)
-                    (cons (list (vector-ref row 1)
-                                (vector-ref row 2)
-                                (vector-ref row 3)
-                                (vector-ref row 4))
+                    (cons (rest row)
                           rows))
                   '()))
-  (disconnect connection)
   (fprintf out "day         total  leave  timeout  expired  hand1  bidding  playing  between  median-dur\n")
   (for ([day (sort (hash-keys by-day) string>?)])
     (let* ((s (day-summary (hash-ref by-day day)))
@@ -89,21 +87,13 @@
                    #:min-width 10 #:align 'right)))))
 
 (module+ main
-  (require racket/cmdline)
-  (define days
-    (command-line
-     #:program "abandonments.rkt"
-     #:args ([n "7"])
-     (or (string->number n) 7)))
-  (print-abandonments (or (getenv "GAME-DB")
-                          (if (file-exists? "/data/game.db") "/data/game.db" "game.db"))
-                      days))
+  (print-abandonments (current-input-port)))
 
 (module+ test
   (require rackunit
            racket/file
            racket/port
-           racket/string
+           racket/system
            "./storage.rkt")
 
   (check-equal? (day-summary '((1 "bidding" "leave" 30)
@@ -124,8 +114,17 @@
     (record-abandonment! "android" 'online 2 1 1 'bidding 'disconnect-timeout 50
                          #:at (- now (* 3 86400))))
   (storage-stop!)
-  (define lines
-    (string-split (with-output-to-string (λ () (print-abandonments db 1))) "\n"))
+  ;; the summary as it's made in earnest: rows.sh on the server, and this here
+  (define (summary-lines days)
+    (define rows
+      (with-output-to-string
+        (λ () (system* (find-executable-path "sh") "rows.sh" "abandonments" (number->string days)
+                       (path->string db)))))
+    (string-split
+     (with-output-to-string
+       (λ () (print-abandonments (open-input-string (string-append "Connecting to a machine...\r\n" rows)))))
+     "\n"))
+  (define lines (summary-lines 1))
   (check-equal? (length lines) 2 "a header and one day")
   (check-true (string-prefix? (cadr lines) (utc-day (current-seconds))))
   ;; 2 total, 50% leave, 0% timeout, 50% expired, 50% hand1, 0% bidding, 50% playing, 50% between, 150s

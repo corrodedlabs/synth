@@ -5,6 +5,4 @@
 !server.rkt
 !listener.rkt
 !storage.rkt
-!reports.rkt
-!searches.rkt
-!abandonments.rkt
+!rows.sh

@@ -137,8 +137,8 @@ human in the group goes in, with bots in the empty seats).
 - `storage.rkt`: new table `searches (id, started_at, waited_ms, humans_found, outcome)`.
   `outcome` ∈ `full` (4 humans), `filled-with-bots`, `bots-now`, `cancelled`, `disconnected`.
   **No email, name or player id.** Rows kept 30 days, like reports.
-- `searches.rkt`: a report script like `reports.rkt`, run with
-  `fly ssh console -a twenty-eight-game -C "racket /app/searches.rkt 7"`: per day, searches,
+- `searches.rkt`: a report script, run with
+  `fly ssh console -a twenty-eight-game -C "sh /app/rows.sh searches 7" | racket searches.rkt`: per day, searches,
   share that found at least one other human, median wait, share that pressed bots-now early, and
   how many found someone in the last 5 s of their wait.
 - Check `app/public/privacy/index.html`; if it lists what the server stores, add a line.

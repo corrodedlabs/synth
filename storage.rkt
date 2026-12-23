@@ -887,6 +887,17 @@
                 'null
                 (/ (round (* 1000.0 (/ legacy gpu-total))) 10.0)))))
 
+;; the server's memory now, in whole MB: all of the process as Linux counts it
+;; (what the machine's limit applies to; null elsewhere), and Racket's own part
+(define (megabytes bytes) (quotient bytes 1048576))
+(define (process-memory-mb)
+  (define status "/proc/self/status")
+  (define found
+    (and (file-exists? status)
+         (regexp-match #px"VmRSS:\\s+(\\d+) kB" (file->string status))))
+  (if found (megabytes (* 1024 (string->number (cadr found)))) 'null))
+(define (racket-memory-mb) (megabytes (current-memory-use)))
+
 (define (ops-metrics-json live-web live-android live-games uptime-sec)
   (let* ((now (current-seconds))
          (day-today (utc-day now))
@@ -929,7 +940,9 @@
                               'liveSessions live-games)
               'byPlatform (hasheq)
               'issues '()
-              'custom (hasheq 'liveWeb live-web 'liveAndroid live-android)))
+              'custom (hasheq 'liveWeb live-web 'liveAndroid live-android
+                              'memoryMb (process-memory-mb)
+                              'racketMemoryMb (racket-memory-mb))))
      (λ (c)
        (define-values (w-dau w-wau w-mau w-comp w-aban) (platform-stats c "web"))
        (define-values (a-dau a-wau a-mau a-comp a-aban) (platform-stats c "android"))
@@ -971,6 +984,8 @@
          'custom (hasheq 'liveWeb live-web
                          'liveAndroid live-android
                          'liveMatches live-games
+                         'memoryMb (process-memory-mb)
+                         'racketMemoryMb (racket-memory-mb)
                          'reports24h reports-24h
                          'unsupportedGpu24h unsupported-24h
                          'vulkanLegacyPct legacy-pct
@@ -1240,7 +1255,10 @@
       (check-equal? (hash-ref android 'coreActions) 1)
       (check-equal? (hash-ref android 'avgFps) 58.5)
       (check-equal? (hash-ref custom 'unsupportedGpu24h) 1)
-      (check-equal? (hash-ref custom 'abandonedMatchesWeb) 1)))
+      (check-equal? (hash-ref custom 'abandonedMatchesWeb) 1)
+      (check-true (< 0 (hash-ref custom 'racketMemoryMb) 10000))
+      (when (file-exists? "/proc/self/status")
+        (check-true (<= (hash-ref custom 'racketMemoryMb) (hash-ref custom 'memoryMb))))))
 
   (test-case "abandonment log: anonymous rows, newest first, 30 days kept"
     (let ((now (current-seconds)))

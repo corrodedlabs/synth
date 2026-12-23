@@ -47,8 +47,11 @@ jobs:
         run: raco test client.rkt
       - name: Storage unit tests
         run: raco test storage.rkt
+      # rows.sh runs on it, here as on fly.io
+      - name: Install sqlite3
+        run: command -v sqlite3 || { sudo apt-get update && sudo apt-get install -y sqlite3; }
       - name: Diagnostics reports reader
-        run: raco test reports.rkt
+        run: raco test rows-tests.rkt
       - name: Search log reader
         run: raco test searches.rkt
       - name: Abandonment log reader
