@@ -4,6 +4,8 @@
     { "wire": "#<void>", "expected": null },
     { "wire": "   ", "expected": null },
 
+    { "wire": "(table-name \"Asha's table #q7z (2)\")", "expected": { "_tag": "TableName", "name": "Asha's table #q7z (2)" }, "webExpected": { "_tag": "Ignored", "raw": "(table-name \"Asha's table #q7z (2)\")" } },
+    { "wire": "(session-replaced)", "expected": { "_tag": "SessionReplaced" }, "webExpected": { "_tag": "Ignored", "raw": "(session-replaced)" } },
     { "wire": "room-created", "expected": { "_tag": "RoomCreated" } },
     { "wire": "room-joined", "expected": { "_tag": "RoomJoined" } },
     { "wire": "room-left", "expected": { "_tag": "RoomLeft" } },

@@ -36,6 +36,7 @@ import dev.synth.core.MatchSide
 import dev.synth.core.PendingRequest
 import dev.synth.core.PlayerIndex
 import dev.synth.core.SessionCallbacks
+import dev.synth.core.SessionPlace
 import dev.synth.core.Suit
 import dev.synth.core.actingHostEmail
 import dev.synth.core.arrangedCardIds
@@ -47,19 +48,21 @@ import dev.synth.core.countHumanMembers
 import dev.synth.core.matchPointsEarned
 import dev.synth.core.memberDisplayName
 import dev.synth.core.unplayableReason
+import dev.synth.app.ui.glyph
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 
 /** A short table message, such as "You take 4". */
 const val TRUMP_REVEAL_MS = 2_300L
-// How long "Time's up" stays on the table after the server plays a card for us.
-const val TIMED_OUT_MS = 2_200L
+// How long "Time's up" stays on the table, saying what the server did for us.
+const val TIMED_OUT_MS = 2_600L
 // How long the note about an invite opened mid-game stays.
 const val INVITE_NOTE_MS = 6_000L
 // Longer than a connection attempt takes to give up (HANDSHAKE_MS).
 const val STANDINGS_WAIT_MS = 15_000L
 // The last seconds of our turn show beside "Your turn"; before then the clock stays out of the way.
+// The countdown to a deal the server will do itself starts to show at the same point.
 const val TURN_CLOCK_SECONDS = 10
 
 data class TableMoment(val title: String, val detail: String = "")
@@ -110,7 +113,11 @@ class GameController(context: Context) : SessionCallbacks {
     var updateOffer by mutableStateOf(UpdateOffer.NONE)
     var startUpdate: (() -> Unit)? = null
     var finishUpdate: (() -> Unit)? = null
-    var isReconnecting by mutableStateOf(false)
+    // On the way back to a match or a waiting table after losing the connection.
+    var returningTo by mutableStateOf<SessionPlace?>(null)
+        private set
+    // Another device is playing as us: where we were, until the player asks for the seat back or it's over.
+    var playingElsewhere by mutableStateOf<SessionPlace?>(null)
         private set
     var updateRequiredVersion by mutableStateOf<Int?>(null)
         private set
@@ -121,16 +128,20 @@ class GameController(context: Context) : SessionCallbacks {
         private set
     private var playHintClear: Runnable? = null
     private var raiseHintShown = false
-    var handsWonInMatch by mutableStateOf(0)
-        private set
     var matchStandings by mutableStateOf<StandingsData?>(null)
         private set
     var lastMatchEarnedPts by mutableStateOf(0)
         private set
 
-    // When our card is due (System.currentTimeMillis()): the last seconds show beside "Your turn".
+    // When our bid, trump or card is due (System.currentTimeMillis()): the last seconds show beside the words
+    // that say it's our turn.
     var turnDeadline by mutableStateOf<Long?>(null)
         private set
+    // When the server deals the next hand itself. It can come before the result shows.
+    var dealDeadline by mutableStateOf<Long?>(null)
+        private set
+    // Our time ran out, and the bid, trump or card the server picks for us is on its way.
+    private var playedForUs = false
     var muted by mutableStateOf(store.muted)
         private set
     // An invite link's table: offered to join once the server says it has a seat free. While the server is
@@ -262,9 +273,13 @@ class GameController(context: Context) : SessionCallbacks {
     /** The app came up: back to a running match if there was one, else warm standings quietly. */
     fun start() {
         command("mute ${if (muted) 1 else 0}")
+        if (playingElsewhere != null) return
         val match = session.storedActiveMatch()
+        val lobby = session.storedLobby()
         if (match != null && current.phase == GamePhase.IDLE) {
             session.rejoinMatch(match.name, match.email)
+        } else if (lobby != null && current.phase == GamePhase.IDLE) {
+            session.returnToTable(playerName, lobby.email, lobby.room)
         } else if (current.phase == GamePhase.IDLE) {
             prefetchAllPending = true
             session.warmStandings(playerName, StandingsWindow.WEEK)
@@ -341,7 +356,7 @@ class GameController(context: Context) : SessionCallbacks {
         } else if (phase != GamePhase.IDLE && phase != GamePhase.CONNECTING) {
             showInviteNote(phase)
             return
-        } else if (session.storedActiveMatch() != null) {
+        } else if (session.storedActiveMatch() != null || session.storedLobby() != null) {
             heldInvite = room
             return
         } else if (phase == GamePhase.CONNECTING) {
@@ -355,16 +370,16 @@ class GameController(context: Context) : SessionCallbacks {
         explainTable(room, refused = false)
     }
 
-    // The match an invite waited for came back, or didn't.
+    // The match or table an invite waited for came back, or didn't.
     private fun settleHeldInvite() {
         val room = heldInvite ?: return
         val phase = current.phase
-        if (phase == GamePhase.IDLE && session.storedActiveMatch() == null) {
+        if (phase == GamePhase.IDLE && session.storedActiveMatch() == null && session.storedLobby() == null) {
             heldInvite = null
             handler.post { offerJoin(room) }
         } else if (phase != GamePhase.IDLE && phase != GamePhase.CONNECTING) {
             heldInvite = null
-            showInviteNote(phase)
+            if (room != current.roomName) showInviteNote(phase)
         }
     }
 
@@ -452,7 +467,13 @@ class GameController(context: Context) : SessionCallbacks {
     fun exposeTrump() { click(); session.exposeTrump() }
     fun nextHand() { click(); session.nextHand() }
     fun resolveAbandon(choice: AbandonChoice) { click(); abandonedName = null; session.resolveAbandon(choice) }
-    fun abandonInterrupted() { click(); session.abandonInterruptedMatch() }
+    fun stopReturning() { click(); session.stopReturning() }
+    fun playHere() {
+        val place = playingElsewhere ?: return
+        click()
+        playingElsewhere = null
+        session.playHere(playerName, place)
+    }
     fun sendEmote(id: String) { session.sendEmote(id) }
     fun goHome() { click(); statusText = ""; session.goHome() }
     fun playAgain() {
@@ -538,7 +559,12 @@ class GameController(context: Context) : SessionCallbacks {
         command("shuffle $firstBidder ${pacing.shuffleMs} ${pacing.dealRoundMs}")
         return pacing.shuffleMs + pacing.dealRoundMs
     }
-    override fun seatAbandoned(name: String) { abandonedName = name }
+    override fun seatAbandoned(name: String) {
+        // Every clock stands still for the vote, and the server says how long is left after it.
+        turnDeadline = null
+        dealDeadline = null
+        abandonedName = name
+    }
     override fun seatResolved() { abandonedName = null }
     override fun standings(data: StandingsData) {
         standingsCache[data.window] = data
@@ -567,16 +593,26 @@ class GameController(context: Context) : SessionCallbacks {
         )
         standingsLoading = false
     }
-    override fun reconnecting(active: Boolean) { isReconnecting = active }
+    override fun reconnecting(to: SessionPlace?) { returningTo = to }
+    override fun replaced(place: SessionPlace) { playingElsewhere = place }
     override fun updateRequired(minVersion: Int) { updateRequiredVersion = minVersion }
 
-    override fun turnTimer(seat: PlayerIndex, deadline: Long?) {
-        handler.post { turnDeadline = if (seat == 0) deadline else null }
+    override fun turnTimer(seat: PlayerIndex, deadline: Long) {
+        turnDeadline = if (seat == 0) deadline else null
     }
 
+    override fun dealTimer(deadline: Long) { dealDeadline = deadline }
+
     override fun timedOut(seat: PlayerIndex) {
-        if (seat != 0) return
-        handler.post { showMoment(TableMoment("Time's up", "A card was played for you"), TIMED_OUT_MS) }
+        if (seat == 0) playedForUs = true
+    }
+
+    override fun dealtForUs() = sayDoneForUs("The next hand is dealt")
+
+    // Said once what the server did for us shows.
+    private fun sayDoneForUs(what: String) {
+        playedForUs = false
+        showMoment(TableMoment("Time's up", what), TIMED_OUT_MS)
     }
 
     override fun emote(seat: PlayerIndex, emote: String) {
@@ -596,6 +632,12 @@ class GameController(context: Context) : SessionCallbacks {
         settleHeldInvite()
     }
 
+    private fun forgetClocks() {
+        turnDeadline = null
+        dealDeadline = null
+        playedForUs = false
+    }
+
     private fun clearMoments() {
         moment = null
         trumpReveal = null
@@ -606,6 +648,7 @@ class GameController(context: Context) : SessionCallbacks {
         when (action) {
             is GameAction.PhaseChanged -> {
                 if (action.phase == GamePhase.IDLE) {
+                    forgetClocks()
                     failStandings()  // the connection it waited on is gone
                     command("reset")
                     abandonedName = null
@@ -630,7 +673,7 @@ class GameController(context: Context) : SessionCallbacks {
                 matchHands = null
                 matchStandings = null
                 lastMatchEarnedPts = 0
-                handsWonInMatch = 0
+                forgetClocks()
                 clearPlayHint()
             }
             is GameAction.SearchStarted, is GameAction.SearchUpdated -> searchHeardAt = SystemClock.uptimeMillis()
@@ -652,6 +695,7 @@ class GameController(context: Context) : SessionCallbacks {
                 // The auction is over once cards are down, and its seals would lie on top of them.
                 bidNotes.clear()
                 command("play ${action.playerIndex} ${token(action.card)}")
+                if (action.playerIndex == 0 && playedForUs) sayDoneForUs("A card was played for you")
                 // The sound and the vibration belong to the landing.
                 handler.postDelayed({
                     command("sound card")
@@ -667,11 +711,20 @@ class GameController(context: Context) : SessionCallbacks {
                 command("sound bid")
                 bidNotes.removeAll { it.seat == action.playerIndex }
                 bidNotes.add(BidNote(action.playerIndex, if (action.bid is BidValue.Amount) "${(action.bid as BidValue.Amount).value}" else "Pass"))
+                if (action.playerIndex == 0 && playedForUs) {
+                    sayDoneForUs((action.bid as? BidValue.Amount)?.let { "You opened the bidding at ${it.value}" } ?: "You passed")
+                }
             }
             is GameAction.BidWon -> showMoment(
                 TableMoment((if (action.playerIndex == 0) "You" else seatName(action.playerIndex)) + " won the bid at ${action.bid}"),
                 2_000,
             )
+            is GameAction.TrumpSet -> {
+                val suit = action.suit
+                if (playedForUs && suit != null && !action.exposed) {
+                    sayDoneForUs("${suit.id.replaceFirstChar(Char::uppercase)} ${suit.glyph} is trump, chosen for you")
+                }
+            }
             is GameAction.TrumpRevealed -> {
                 command("sound trump")
                 val reveal = TrumpReveal(action.suit, if (action.playerIndex == 0) "Shown by you" else "Shown by ${seatName(action.playerIndex)}")
@@ -712,12 +765,14 @@ class GameController(context: Context) : SessionCallbacks {
                 handResult = action
                 clearPlayHint()
                 val wonHand = action.made == (action.bidder % 2 == 0)
-                if (wonHand) handsWonInMatch += 1
                 if (!isMatchDecided(current.matchUs, current.matchThem, current.matchTarget)) {
                     command(if (wonHand) "sound win" else "sound lose")
                 }
             }
             is GameAction.HandReset -> {
+                // not turnDeadline: the first bidder's clock may have come already
+                dealDeadline = null
+                playedForUs = false
                 handResult = null
                 clearMoments()
                 command("reset")
@@ -732,8 +787,8 @@ class GameController(context: Context) : SessionCallbacks {
                 matchHands = action.hands
                 val won = action.winner == MatchSide.US
                 val humans = countHumanMembers(current.members)
-                lastMatchEarnedPts = matchPointsEarned(won, handsWonInMatch, current.matchTarget, humans)
-                handsWonInMatch = 0
+                // 0, which shows nothing, when the server can't say: the standings below still have the total.
+                lastMatchEarnedPts = current.handsWon?.let { matchPointsEarned(won, it, current.matchTarget, humans) } ?: 0
                 matchStandings = null
                 session.requestStandings(StandingsWindow.WEEK)
                 command(if (won) "sound fanfare_win" else "sound fanfare_lose")
@@ -741,6 +796,7 @@ class GameController(context: Context) : SessionCallbacks {
             }
             is GameAction.SnapshotRestored -> {
                 handResult = null
+                forgetClocks()
                 clearMoments()
                 resync()
             }
@@ -777,7 +833,7 @@ class GameController(context: Context) : SessionCallbacks {
             "played=${m.playedCards.size} active=${m.activePlayer} pending=${m.pendingRequest?.javaClass?.simpleName} " +
             "minBid=${(m.pendingRequest as? PendingRequest.Bid)?.minBid} updateRequired=$updateRequiredVersion " +
             "match=${m.matchUs}-${m.matchThem} winner=${m.matchWinner} online=${m.online} found=${m.search?.found} seats=${m.seatMembers?.joinToString(",")} " +
-            "reconnecting=$isReconnecting status='$statusText'")
+            "reconnecting=${returningTo != null} elsewhere=$playingElsewhere status='$statusText'")
     }
 }
 

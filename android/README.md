@@ -123,6 +123,14 @@ by its query. `readAppLink` in `android/core` sorts them: an invite, `synth28://
 on the start screen, and any other page goes to the browser by name, so it can't come back here. In the middle
 of a game an invite only shows a note.
 
+## Coming back, and playing elsewhere
+
+`GameSession` stores the match or the lobby the player is in, and goes back to it after a drop or a fresh start of
+the app: `rejoin` for a match, `join-room` for a table that hasn't started, for 15 minutes (the server keeps the
+seat for less). When the server says `session-replaced`, another device has taken the seat: everything stops behind
+"Playing on another device" until the player presses "Play here". Nothing may take the seat back by itself, or two
+devices would take it from each other for ever.
+
 ## The protocol version
 
 The app sends `(client-hello "android" <version>)` when it connects, using `PROTOCOL_VERSION` in

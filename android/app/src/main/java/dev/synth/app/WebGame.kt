@@ -12,8 +12,12 @@ import androidx.browser.customtabs.CustomTabsIntent
 const val WEB_URL = "https://28.corrodedlabs.com"
 const val RULES_URL = "$WEB_URL/rules/"
 
-/** The web game's link to a table, as invites share it. */
-fun webGameLink(room: String): String = "$WEB_URL/?join=" + Uri.encode(room)
+/**
+ * The web game's link to a table, as invites share it. A second table of the same name ends in "(2)", and a chat
+ * app may leave a link's last bracket out of it, so brackets are encoded too.
+ */
+fun webGameLink(room: String): String =
+    "$WEB_URL/?join=" + Uri.encode(room).replace("(", "%28").replace(")", "%29")
 
 /**
  * Opens the web game in a Custom Tab, at [room] when an invite asked for one. The tab goes to a browser

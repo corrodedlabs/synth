@@ -149,7 +149,7 @@ private val PORTRAIT_RING = 66.dp
 private val LANDSCAPE_RING = 52.dp
 
 // A text presentation selector keeps the suits in ink rather than emoji colours.
-private val Suit.glyph: String
+internal val Suit.glyph: String
     get() = when (this) {
         Suit.HEARTS -> "♥︎"
         Suit.DIAMONDS -> "♦︎"
@@ -540,9 +540,9 @@ private fun Contract(model: GameModel) {
     }
 }
 
-/** Seconds left on our card once they're down to the last TURN_CLOCK_SECONDS, ticking; null before then. */
+/** Seconds left until [deadline], ticking. */
 @Composable
-private fun turnClock(deadline: Long?): Int? {
+private fun secondsLeft(deadline: Long?): Int? {
     if (deadline == null) return null
     var now by remember(deadline) { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(deadline) {
@@ -551,9 +551,12 @@ private fun turnClock(deadline: Long?): Int? {
             now = System.currentTimeMillis()
         }
     }
-    val left = ((deadline - now + 999) / 1000).toInt().coerceAtLeast(0)
-    return if (left <= TURN_CLOCK_SECONDS) left else null
+    return ((deadline - now + 999) / 1000).toInt().coerceAtLeast(0)
 }
+
+/** The same, for the last TURN_CLOCK_SECONDS only: null before then. */
+@Composable
+private fun turnClock(deadline: Long?): Int? = secondsLeft(deadline)?.takeIf { it <= TURN_CLOCK_SECONDS }
 
 private fun turnWord(phase: GamePhase): String = when (phase) {
     GamePhase.BIDDING -> "bidding"
@@ -566,9 +569,13 @@ private fun turnWord(phase: GamePhase): String = when (phase) {
 private fun BottomBar(controller: GameController, landscape: Boolean, modifier: Modifier, onSort: () -> Unit, onEmote: () -> Unit) {
     val model = controller.uiModel
     val pending = model.pendingRequest
-    val yourTurn = pending is PendingRequest.Play
+    val clock = if (pending != null) turnClock(controller.turnDeadline) else null
+    // Bids and trump have a panel to say it's our turn, so this says it only beside the last seconds.
+    val yourTurn = pending is PendingRequest.Play || clock != null
     val turn = model.activePlayer
     val status = when {
+        clock != null && pending is PendingRequest.Bid -> "Your turn to bid"
+        clock != null && pending is PendingRequest.Trump -> "Choose trump"
         yourTurn -> "Your turn"
         turn != null && turn != 0 && pending == null && model.phase != GamePhase.HAND_FINISHED && model.phase != GamePhase.FINISHED ->
             (model.seatNames?.getOrNull(turn) ?: "They") + " is " + turnWord(model.phase)
@@ -586,7 +593,6 @@ private fun BottomBar(controller: GameController, landscape: Boolean, modifier: 
         // In landscape the fan comes down to here, so the words keep beside it.
         Box(Modifier.weight(1f).padding(horizontal = 8.dp), contentAlignment = if (landscape) Alignment.CenterStart else Alignment.Center) {
             if (status.isNotEmpty()) {
-                val clock = if (yourTurn) turnClock(controller.turnDeadline) else null
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Txt(
                         status,
@@ -1378,12 +1384,15 @@ private fun BoxScope.HandResultPanel(controller: GameController, width: Dp, heig
         while (secondsLeft > 0) {
             delay(1_000)
             secondsLeft -= 1
+            // The server deals by itself at its own deadline: never leave it for that.
+            if (controller.dealDeadline?.let { it - System.currentTimeMillis() <= 1_000 } == true) secondsLeft = 0
         }
         if (!dealing && controller.isActingHost && controller.abandonedName == null) {
             dealing = true
             controller.nextHand()
         }
     }
+    val serverDeals = secondsLeft(controller.dealDeadline)
     val swing = if (result != null) model.handResults.lastOrNull() ?: 0 else 0
     var stamped by remember(model.handNumber) { mutableStateOf(false) }
     val rise = remember(model.handNumber) { Animatable(0f) }
@@ -1449,7 +1458,8 @@ private fun BoxScope.HandResultPanel(controller: GameController, width: Dp, heig
         when {
             dealing -> WaitingNote("dealing…")
             controller.isActingHost -> {
-                val label = if (!abandonShowing && secondsLeft > 0) "Next hand ($secondsLeft)" else "Next hand"
+                val left = minOf(secondsLeft, serverDeals ?: secondsLeft)
+                val label = if (!abandonShowing && left > 0) "Next hand ($left)" else "Next hand"
                 PaperButton(
                     label,
                     { dealing = true; controller.nextHand() },
@@ -1459,7 +1469,9 @@ private fun BoxScope.HandResultPanel(controller: GameController, width: Dp, heig
                     size = 20,
                 )
             }
-            else -> WaitingNote("waiting for the host to deal…")
+            else -> WaitingNote(
+                "waiting for the host to deal…" + (serverDeals?.takeIf { it <= TURN_CLOCK_SECONDS }?.let { " $it" } ?: "")
+            )
         }
     }
 }

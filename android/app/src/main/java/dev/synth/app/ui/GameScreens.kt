@@ -98,6 +98,7 @@ import dev.synth.app.GameController
 import dev.synth.app.UpdateOffer
 import dev.synth.core.GamePhase
 import dev.synth.core.PlayerProfile
+import dev.synth.core.SessionPlace
 import dev.synth.core.StandingsData
 import dev.synth.core.StandingsRow
 import dev.synth.core.StandingsWindow
@@ -146,7 +147,8 @@ fun GameScreens(controller: GameController, backLayers: BackLayers, shareInvite:
     Box(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }) {
         when {
             controller.updateRequiredVersion != null -> UpdateRequiredScreen()
-            controller.isReconnecting -> ReconnectingScreen(controller)
+            controller.playingElsewhere != null -> PlayingElsewhereScreen(controller)
+            controller.returningTo != null -> ReconnectingScreen(controller)
             standings != null || fetchingStandings -> StandingsScreen(
                 data = standings,
                 window = controller.standingsWindow,
@@ -185,7 +187,7 @@ fun GameScreens(controller: GameController, backLayers: BackLayers, shareInvite:
             phase == GamePhase.LOBBY -> LobbyScreen(controller, shareInvite)
             else -> PlayOverlay(controller, onHelp = { showingHelp = true })
         }
-        if (showingHelp && controller.updateRequiredVersion == null && !controller.isReconnecting) {
+        if (showingHelp && controller.updateRequiredVersion == null && controller.returningTo == null && controller.playingElsewhere == null) {
             HowToPlayOverlay(onClose = { showingHelp = false })
         }
         controller.inviteNote?.let { note ->
@@ -612,7 +614,7 @@ private fun SearchScreen(controller: GameController, typedName: String, found: B
                     seat.member?.let { playerProfile(it).copy(displayName = name, avatar = name.take(1).uppercase()) }
                         ?: playerProfile(name)
                 }
-                TakenSeat(profile, if (seat.self) "you" else null, null, modifier.testTag(if (seat.self) "search-seat-self" else "search-seat-found"))
+                TakenSeat(profile, if (seat.self) "you" else null, false, null, modifier.testTag(if (seat.self) "search-seat-self" else "search-seat-found"))
             }
         }
     }
@@ -1163,13 +1165,16 @@ private fun LobbyScreen(controller: GameController, shareInvite: (String) -> Uni
                 }
             }
         } else {
+            val away = member in model.lobbyAway
+            val role = when (member) {
+                controller.selfEmail -> "you"
+                host -> "host"
+                else -> null
+            }
             TakenSeat(
                 playerProfile(member, model.members),
-                when {
-                    member == controller.selfEmail -> "you"
-                    member == host -> "host"
-                    else -> null
-                },
+                listOfNotNull(if (away) "away" else null, role).joinToString(" · ").ifEmpty { null },
+                away,
                 if (model.isHost && member != controller.selfEmail) ({ controller.kick(member) }) else null,
                 modifier,
             )
@@ -1231,7 +1236,8 @@ private fun LobbyScreen(controller: GameController, shareInvite: (String) -> Uni
                     LinkButton(if (model.isHost) "Close table" else "Leave table", { controller.leaveTable() }, Modifier.testTag("leave-table"), size = 18)
                 }
                 // The hint above already says what the host does next.
-                StatusNote(controller.statusText.takeUnless { it.startsWith("Your table is ready") }.orEmpty())
+                val waitsForAway = if (model.isHost && full && model.lobbyAway.isNotEmpty()) "The game can start once everyone is back." else ""
+                StatusNote(controller.statusText.takeUnless { it.startsWith("Your table is ready") }.orEmpty().ifEmpty { waitsForAway })
             }
         }
     }
@@ -1251,7 +1257,7 @@ private fun OpenSeat(canFill: Boolean, open: Boolean, waiting: Boolean, modifier
 }
 
 @Composable
-private fun TakenSeat(profile: PlayerProfile, tag: String?, onKick: (() -> Unit)?, modifier: Modifier) {
+private fun TakenSeat(profile: PlayerProfile, tag: String?, away: Boolean, onKick: (() -> Unit)?, modifier: Modifier) {
     val reduce = LocalReduceMotion.current
     val arrive = remember { Animatable(if (reduce) 1f else 0.2f) }
     LaunchedEffect(Unit) {
@@ -1265,6 +1271,7 @@ private fun TakenSeat(profile: PlayerProfile, tag: String?, onKick: (() -> Unit)
             Modifier.size(72.dp).graphicsLayer {
                 scaleX = arrive.value
                 scaleY = arrive.value
+                alpha = if (away) 0.45f else 1f
             },
             contentAlignment = Alignment.Center,
         ) {
@@ -1302,15 +1309,40 @@ internal fun accentColor(css: String): Color {
 /** Deliberately not the start screen: its actions could fork a second game under the same identity. */
 @Composable
 private fun ReconnectingScreen(controller: GameController) {
+    val toLobby = controller.returningTo == SessionPlace.LOBBY
     val pulse = rememberInfiniteTransition(label = "reconnect")
     val titleAlpha by pulse.animateFloat(1f, 0.45f, infiniteRepeatable(tween(1_100), RepeatMode.Reverse), label = "title")
     PaperScreen(Modifier.testTag("reconnecting-screen")) {
         Panel(Modifier.fillMaxWidth(0.86f).widthIn(max = 420.dp).verticalScroll(rememberScrollState())) {
             Txt("Connection lost", Modifier.alpha(titleAlpha), size = 22, weight = FontWeight.W500)
             Spacer(Modifier.size(10.dp))
-            Txt("Your match is still running — getting you back to the table…", size = 19, opacity = 0.85f)
+            Txt(
+                if (toLobby) "Your seat is kept for a few minutes — getting you back to the table…"
+                else "Your match is still running — getting you back to the table…",
+                size = 19,
+                opacity = 0.85f,
+            )
             Spacer(Modifier.size(14.dp))
-            PaperButton("Abandon the match", { controller.abandonInterrupted() }, Modifier.testTag("reconnecting-abandon"), color = Red)
+            PaperButton(
+                if (toLobby) "Leave the table" else "Abandon the match",
+                { controller.stopReturning() },
+                Modifier.testTag("reconnecting-abandon"),
+                color = Red,
+            )
+        }
+    }
+}
+
+/** Only the player may take the seat back: two devices reconnecting by themselves would fight over it for ever. */
+@Composable
+private fun PlayingElsewhereScreen(controller: GameController) {
+    PaperScreen(Modifier.testTag("elsewhere-screen")) {
+        Panel(Modifier.fillMaxWidth(0.86f).widthIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+            Txt("Playing on another device", size = 22, weight = FontWeight.W500)
+            Spacer(Modifier.size(10.dp))
+            Txt("Your game is open on another device. You can carry on there, or here.", size = 19, opacity = 0.85f)
+            Spacer(Modifier.size(14.dp))
+            PaperButton("Play here", { controller.playHere() }, Modifier.testTag("play-here"))
         }
     }
 }
