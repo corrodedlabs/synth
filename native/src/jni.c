@@ -52,9 +52,9 @@ JNIEXPORT jstring JNICALL Java_dev_synth_app_TableBridge_nativeDiagnostics(JNIEn
 
 /* Where the table puts the seats and our card for a view this size, in dp: the overlay draws the rings and
  * names there. x and y of seats 1, 2 and 3, then of our card. Pure, so any thread may ask. */
-JNIEXPORT jfloatArray JNICALL Java_dev_synth_app_TableBridge_nativeLayout(JNIEnv *env, jclass cls, jfloat width, jfloat height)
+JNIEXPORT jfloatArray JNICALL Java_dev_synth_app_TableBridge_nativeLayout(JNIEnv *env, jclass cls, jfloat width, jfloat height, jfloat top)
 {
-    TableLayout l = table_fitted_layout(width, height);
+    TableLayout l = table_fitted_layout(width, height, top);
     jfloat out[8] = {l.seats[1].x, l.seats[1].y, l.seats[2].x, l.seats[2].y, l.seats[3].x, l.seats[3].y, l.played[0].x, l.played[0].y};
     jfloatArray array = (*env)->NewFloatArray(env, 8);
     if (array)

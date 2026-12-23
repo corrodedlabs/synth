@@ -309,6 +309,7 @@ class GameController(context: Context) : SessionCallbacks {
     fun resync() {
         command("mute ${if (muted) 1 else 0}")
         sendPacing()
+        command("top $aboveScore")
         command("reset")
         // a new native table has no set-aside deck to deal the second packets from
         deckWaiting = false
@@ -638,6 +639,8 @@ class GameController(context: Context) : SessionCallbacks {
 
     override fun dealtForUs() = sayDoneForUs("The next hand is dealt")
 
+    override fun cardReturned(reason: String) = showPlayHint(reason, 2_600)
+
     // Said once what the server did for us shows.
     private fun sayDoneForUs(what: String) {
         playedForUs = false
@@ -844,6 +847,14 @@ class GameController(context: Context) : SessionCallbacks {
     private fun showMoment(value: TableMoment, milliseconds: Long) {
         moment = value
         handler.postDelayed({ if (moment === value) moment = null }, milliseconds)
+    }
+
+    private var aboveScore = 0f
+
+    /** In dp, for the cutout: the table moves the partner and their card down when the score needs it. */
+    fun keepFreeAboveScore(dp: Float) {
+        aboveScore = dp
+        command("top $dp")
     }
 
     private fun sendPacing() {

@@ -174,8 +174,8 @@ private data class Spot(val x: Float, val y: Float)
  * side seats sit level with the middle of the trick, which the table fits to the cards' size on screen. Seat 0 is
  * our card, except on a phone on its side, where our call shows a little above it.
  */
-private fun seatSpots(width: Float, height: Float): List<Spot> {
-    val l = TableBridge.layout(width, height)
+private fun seatSpots(width: Float, height: Float, top: Float): List<Spot> {
+    val l = TableBridge.layout(width, height, top)
     val ours = if (height <= 550 && width > height) height * 0.56f else l[7]
     return listOf(Spot(l[6], ours), Spot(l[0], l[1]), Spot(l[2], l[3]), Spot(l[4], l[5]))
 }
@@ -206,7 +206,15 @@ internal fun PlayOverlay(controller: GameController, helpOpen: Boolean = false, 
         val landscape = width > height
         val model = controller.uiModel
         val pending = model.pendingRequest
-        val spots = remember(width, height) { seatSpots(width.value, height.value) }
+        // Only the cutout: the app is immersive, and the default theme's hidden action bar reports hidden
+        // bars as 158px/68px through the safe-drawing insets, which would push the HUD into the seats.
+        val inset = WindowInsets.displayCutout.asPaddingValues()
+        // A tablet draws its window handle at the top centre, over the score. The score only has to clear
+        // the handle itself: dropping it the caption bar's full height would push it into the partner's seat.
+        val handle = if (WindowInsets.captionBar.asPaddingValues().calculateTopPadding() > 0.dp) HANDLE_CLEARANCE else 0.dp
+        val aboveScore = (inset.calculateTopPadding() + handle).value
+        val spots = remember(width, height, aboveScore) { seatSpots(width.value, height.value, aboveScore) }
+        LaunchedEffect(aboveScore) { controller.keepFreeAboveScore(aboveScore) }
         val showingResult = model.phase == GamePhase.HAND_FINISHED || model.phase == GamePhase.FINISHED
         var popover by remember { mutableStateOf(Popover.NONE) }
         val toggle = { which: Popover -> popover = if (popover == which) Popover.NONE else which }
@@ -220,9 +228,6 @@ internal fun PlayOverlay(controller: GameController, helpOpen: Boolean = false, 
             }
         }
 
-        // Only the cutout: the app is immersive, and the default theme's hidden action bar reports hidden
-        // bars as 158px/68px through the safe-drawing insets, which would push the HUD into the seats.
-        val inset = WindowInsets.displayCutout.asPaddingValues()
         val insetLeft = inset.calculateLeftPadding(LayoutDirection.Ltr)
         val insetRight = inset.calculateRightPadding(LayoutDirection.Ltr)
         val safe = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.displayCutout)
@@ -238,9 +243,6 @@ internal fun PlayOverlay(controller: GameController, helpOpen: Boolean = false, 
                 SeatMarker(controller, seat, spots[seat], landscape, width, insetLeft, insetRight)
             }
         }
-        // A tablet draws its window handle at the top centre, over the score. The score only has to clear
-        // the handle itself: dropping it the caption bar's full height would push it into the partner's seat.
-        val handle = if (WindowInsets.captionBar.asPaddingValues().calculateTopPadding() > 0.dp) HANDLE_CLEARANCE else 0.dp
         val hudAlpha by animateFloatAsState(
             targetValue = if (model.phase == GamePhase.FINISHED) 0f else 1f,
             animationSpec = tween(360, easing = FastOutSlowInEasing),

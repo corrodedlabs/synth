@@ -221,6 +221,8 @@ class SharedProtocolCasesTest {
         is ServerEvent.ProtocolOk -> tagged("ProtocolOk", "version" to num(event.version))
         is ServerEvent.UpdateRequired -> tagged("UpdateRequired", "minVersion" to num(event.minVersion))
         ServerEvent.Disconnected -> tagged("Disconnected")
+        ServerEvent.UserConnected -> tagged("UserConnected")
+        ServerEvent.LeaveAnswered -> tagged("LeaveAnswered")
         is ServerEvent.Ignored -> tagged("Ignored", "raw" to str(event.raw))
     }
 

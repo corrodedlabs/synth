@@ -165,7 +165,8 @@ sealed interface GameAction {
 
     // a reconnect: the session rebuilds the entire model from the server's
     // mid-match snapshot and swaps it in wholesale
-    data class SnapshotRestored(val model: GameModel) : GameAction
+    // correction: we never went away, only a card that we laid down wasn't taken
+    data class SnapshotRestored(val model: GameModel, val correction: Boolean = false) : GameAction
 }
 
 val initialGameModel: GameModel = GameModel()
