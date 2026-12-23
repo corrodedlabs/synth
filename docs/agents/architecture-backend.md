@@ -50,6 +50,12 @@ from `dispatch` inherit that. Bot sockets and threads go under `*bot-custodian*`
 Still name the custodian where something long-lived starts: match threads, the
 search clock. Regression coverage: the host-at-gate scenario in tests.rkt.
 
+**One seat per player:** a player is at one table, in the search, or in one match.
+Whatever decides that (make, join, leave, kick, a dropped connection, `find-match`,
+the start of a match) runs under `with-seating-lock`, because messages are answered
+on separate threads. Take it before the search lock, never inside it, and don't wait
+for anything (a bot connecting, say) while holding it.
+
 **Sending:** never call `ws-send!` on a player's connection. `send-datum`, or
 `send-message!` for a bare connection, puts the message in that connection's
 queue (the `outbox` module) and returns at once; one thread per connection writes
@@ -92,6 +98,26 @@ All communication uses s-expressions over WebSocket text frames:
   `playing`, `finished`, `closed` or `gone` (unknown). It needs no user: an invite link asks it on a
   connection of its own before offering to join (web `checkTable`, Android `checkTable` in `GameSession.kt`).
   A join that is turned away anyway (`no-such-room`, `room-full`) asks again, so the start screen says why.
+- One seat per player:
+  - `(join-room <name> <email>)` for a table you already sit at gives your seat back: the whole table is pushed
+    `room-members`, and you get `room-joined`. That is also how a reconnecting client returns to its lobby, the
+    host included. The host is always last in the member list.
+  - `(make-room …)` for the table you already host keeps its guests: `room-created`, then `room-members`, then `(done)`.
+    The target asked for now replaces the old one.
+  - Joining or making another table leaves the one you were at (or closes it, if you host it) and ends your search
+    (`search-cancelled`). `find-match` also leaves or closes your table.
+- Away from a waiting table: when a member's connection drops, their seat is kept for `LOBBY-HOLD-SECONDS`.
+  - The others get `(room-members <name> <members> <target> <seats> (<away email> …))`, where the last part is left out
+    when nobody is away, and `(player-disconnected <email> <seconds>)`, which older apps show too. Someone who joins
+    meanwhile gets the same. The table stays joinable.
+  - The member is back once they send `join-room` (or the host `make-room`) again, not when they merely connect. Then
+    `(player-reconnected <email>)` and `room-members` go out.
+  - `start-game` meanwhile answers `(start-game-failed room-not-ready (<away email> …))`. Without the last part, the
+    table isn't full.
+  - When the time runs out they have left: a guest's seat is free, a host's table closes. `leave-room` acts at once.
+- A newer connection takes over: the old one alone gets `(session-replaced)`. After that it can't act for the player
+  (`(error user-not-connected)`), and its closing changes nothing. A client must not reconnect by itself on this
+  message, or two tabs would fight over the seat. Sending `connect-user` again takes the player back.
 - Turn timer (card play only; bids and trump have none): with each `play-card` request the table gets
   `(turn <seat>)` and `(turn-timer <seat> <seconds>)`. The app answers `(turn-seen <email>)` once the turn is
   on screen, which restarts that seat's clock from then, once a turn and never past twice `TURN-SECONDS`

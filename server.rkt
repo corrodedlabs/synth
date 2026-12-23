@@ -256,6 +256,8 @@
            user-comm
            get-user-by-email
            remove-user
+           forget-if-gone!
+           connection-replaced?
            users-with-connection
            bot-name?
            public-email
@@ -278,6 +280,7 @@
   (require racket/random)
   (require (only-in file/sha1 bytes->hex-string))
   (require (only-in "./storage.rkt" email->player-id email->player-name))
+  (require (submod ".." outbox))
   (require "./client.rkt")
 
   ;; represents a connected user — one struct per identity, shared by the
@@ -324,16 +327,45 @@
   ;; first contact creates the user; the same email connecting again (a
   ;; refreshed page, a dropped link re-established) rebinds the existing
   ;; seat to the new socket — hand, channel, and any running match survive
+  ;; The connection it had until now, when still open (another tab, another
+  ;; phone), is told (session-replaced) and may no longer speak for the player.
   (define (connect-new-user connection email pic-url)
-    (let ((existing (get-user-by-email email)))
-      (cond
-        (existing
-         (set-user-connection! existing connection)
-         'user-reconnected)
-        (else
-         (hash-set! *connected-users* email
-                    (user connection email '() (make-async-channel) pic-url))
-         'user-connected))))
+    (with-users-lock
+     (λ ()
+       (hash-remove! *replaced-connections* connection)
+       (let ((existing (get-user-by-email email)))
+         (cond
+           (existing
+            (let ((old (user-connection existing)))
+              (set-user-connection! existing connection)
+              (unless (or (eq? old connection) (bot-name? email))
+                (hash-set! *replaced-connections* old (format "~a" email))
+                (unless (ws-conn-closed? old)
+                  (send-message! old '(session-replaced)))))
+            'user-reconnected)
+           (else
+            (hash-set! *connected-users* email
+                       (user connection email '() (make-async-channel) pic-url))
+            'user-connected))))))
+
+  ;; Who a connection belongs to changes under this lock, so that a player who
+  ;; comes back at the very moment they are given up on is one or the other.
+  (define *users-lock* (make-semaphore 1))
+  (define (with-users-lock thunk) (call-with-semaphore *users-lock* thunk))
+
+  ;; connection -> the player (a string) it spoke for until a newer one took over
+  (define *replaced-connections* (make-weak-hasheq))
+
+  (define (connection-replaced? connection player)
+    (equal? (hash-ref *replaced-connections* connection #f) player))
+
+  ;; forgets a player whose connection has ended, unless they are back on another
+  (define (forget-if-gone! u)
+    (with-users-lock
+     (λ ()
+       (when (and (eq? (get-user-by-email (user-email u)) u)
+                  (ws-conn-closed? (user-connection u)))
+         (remove-user (user-email u))))))
 
   (define (get-user-by-email email)
     (hash-ref *connected-users* email #f))
@@ -401,6 +433,10 @@
        (list 'room-members name (map show members) target))
       ((list 'room-members name members target seats)
        (list 'room-members name (map show members) target (map show seats)))
+      ((list 'room-members name members target seats away)
+       (list 'room-members name (map show members) target (map show seats) (map show away)))
+      ((list 'start-game-failed reason away)
+       (list 'start-game-failed reason (map show away)))
       ((list (and tag (or 'game-snapshot 'search-status)) fields)
        (list tag (show-fields fields)))
       ((list 'room-details fields) (list 'room-details (show-fields fields)))
@@ -487,10 +523,18 @@
 ;; Game rooms
 
 (module room racket
+  (require net/rfc6455)
   (require racket/serialize)
   (require (submod ".." user))
   
-  (provide add-game-room
+  (provide with-seating-lock
+           hold-seat!
+           release-hold!
+           seat-held?
+           seat-held-for
+           member-away?
+           room-members-message
+           add-game-room
            get-active-rooms
            get-room-details
            find-room-by-name
@@ -499,7 +543,8 @@
            room-seat-emails
            seat-order
            forget-seats!
-           room-update-members!
+           room-remove-member!
+           room-set-target!
            close-room!
            rooms-with-member
            remember-ended-room!
@@ -550,6 +595,63 @@
     (if (and (exact-integer? requested) (<= 1 requested 10))
         requested
         6))
+
+  ;; Every message is answered on its own thread. Whatever decides where a player
+  ;; sits (a table, the search, a match) runs under this one lock, so that nobody
+  ;; can end up in two places. Take it before the search lock, never inside it,
+  ;; and don't wait for anything while holding it.
+  (define *seating-lock* (make-semaphore 1))
+  (define (with-seating-lock thunk) (call-with-semaphore *seating-lock* thunk))
+
+  ;; Members whose connection ended while they waited at a table, which keeps
+  ;; their seat for a while: user -> hold. They stay away, even connected
+  ;; again, until they come back to the table itself.
+  ;; until => when the seat is given up (current-inexact-milliseconds)
+  ;; over => posted when the hold ends early
+  (struct hold (until over))
+  (define *holds* (make-weak-hasheq))
+
+  ;; When the time is up, on-expiry runs on a thread of its own, without the
+  ;; seating lock. It gets a procedure that says whether this hold still counts.
+  (define (hold-seat! u seconds on-expiry)
+    (release-hold! u)
+    (let ((h (hold (+ (current-inexact-milliseconds) (* 1000 seconds)) (make-semaphore 0))))
+      (hash-set! *holds* u h)
+      (thread (λ ()
+                (unless (sync/timeout seconds (hold-over h))
+                  (on-expiry (λ () (eq? (hash-ref *holds* u #f) h))))))
+      (void)))
+
+  ;; #t if there was one
+  (define (release-hold! u)
+    (let ((h (hash-ref *holds* u #f)))
+      (and h
+           (begin
+             (hash-remove! *holds* u)
+             (semaphore-post (hold-over h))
+             #t))))
+
+  ;; whole seconds the seat of an away member is still kept
+  (define (seat-held-for u)
+    (let ((h (hash-ref *holds* u #f)))
+      (if h
+          (max 0 (exact-ceiling (/ (- (hold-until h) (current-inexact-milliseconds)) 1000)))
+          0)))
+
+  (define (seat-held? u) (hash-has-key? *holds* u))
+
+  (define (member-away? u)
+    (or (seat-held? u) (ws-conn-closed? (user-connection u))))
+
+  ;; what a waiting table's members are sent whenever it changes; who is away
+  ;; comes last, and only when somebody is
+  (define (room-members-message name members target)
+    (let ((away (filter member-away? members)))
+      `(room-members ,name
+                     ,(map user-email members)
+                     ,target
+                     ,(room-seat-emails name members)
+                     ,@(if (null? away) '() (list (map user-email away))))))
 
   (define (add-game-room host-email room-name requested-target)
     (let ((host-user (get-user-by-email host-email)))
@@ -674,11 +776,25 @@
               (when seat (hash-set! (plan-for room-name) (seat-key bot) seat))
               members)))))))
 
-  (define (room-update-members! room new-members)
+  ;; takes a member off the table as it is now (someone else may just have
+  ;; joined); returns the members left
+  (define (room-remove-member! room leaving)
+    (update-room! room (λ (members target) (values (remq leaving members) target))))
+
+  (define (room-set-target! room requested-target)
+    (update-room! room (λ (members _) (values members (sane-target requested-target)))))
+
+  (define (update-room! room change)
     (match room
-      ((game-room host name _ target)
-       (hash-set! *game-rooms* (user-email host)
-                  (game-room host name new-members target)))))
+      ((game-room host name _ _)
+       (call-with-semaphore
+        *join-lock*
+        (λ ()
+          (let ((current (hash-ref *game-rooms* (user-email host) room)))
+            (let-values (((members target) (change (game-room-members current)
+                                                   (game-room-target current))))
+              (hash-set! *game-rooms* (user-email host) (game-room host name members target))
+              members)))))))
 
   (define (close-room! room)
     (match room
@@ -701,6 +817,8 @@
   (provide *game-custodian*
            start-game
            start-online-match
+           reserve-online-match!
+           release-online-match!
            send-datum
            send-datum-to-all
            request-leave!
@@ -1482,7 +1600,10 @@
 
   (define (user-in-paused-match? email)
     (let ((snap (find-paused-match email)))
-      (and snap (snap-ref snap 'room))))
+      (if snap
+          (snap-ref snap 'room)
+          ;; on its way back: no longer paused, not running yet
+          (hash-ref *resuming-emails* (email-key email) #f))))
 
   (define (paused-room? name)
     (with-paused-lock
@@ -1568,21 +1689,30 @@
              #t))]
         [_ #f])))
 
-  (define start-game
-    (λ (room-name)
-      (match (find-room-by-name room-name)
-        [#f (if (hash-ref *running-games* room-name #f)
-                'game-already-started
-                'room-not-ready)]
-        [(and room (game-room host name members room-target))
-         (cond
-           [(hash-ref *running-games* name #f)
-            'game-already-started]
+  ;; Plays the whole match on the current thread. A table that can't start gives
+  ;; what to answer the host: (start-game-failed <why> [<who is away>]).
+  (define (start-game room-name)
+    (let ((claimed (with-seating-lock (λ () (claim-table! room-name)))))
+      (match claimed
+        [(list 'start-game-failed _ ...) claimed]
+        [(list host seated target)
+         (broadcast-room-list!)
+         (run-match room-name host seated #:target (match-target target))])))
 
-           [(and (equal? (length members) +max-players+)
-                 (not (ormap (λ (member)
-                               (ws-conn-closed? (user-connection member)))
-                             members)))
+  ;; turns a full table into a match, or says why not
+  (define (claim-table! room-name)
+    (match (find-room-by-name room-name)
+      [_ #:when (match-running? room-name)
+         '(start-game-failed game-already-started)]
+      [#f '(start-game-failed room-not-ready)]
+      [(and room (game-room host name members room-target))
+       (let ((away (filter member-away? members)))
+         (cond
+           [(pair? away)
+            `(start-game-failed room-not-ready ,(map user-email away))]
+           [(not (= (length members) +max-players+))
+            '(start-game-failed room-not-ready)]
+           [else
             ;; the table is in play now: delist it so it stops showing as
             ;; joinable, and remember who is seated for rejoins
             (let ((seated (seat-order name members host)))
@@ -1592,11 +1722,18 @@
               (send-datum-to-all seated
                                  `(room-members ,name ,(map user-email seated) ,room-target))
               (close-room! room)
-              (broadcast-room-list!)
-              (run-match name host seated
-                         #:target (match-target room-target)))]
+              (list host seated room-target))]))]))
 
-           [else 'room-not-ready])])))
+  ;; From the moment a search ends its humans are in their match, though its
+  ;; bots are still on their way: they can't sit down anywhere else.
+  (define (reserve-online-match! name humans)
+    (hash-set! *online-games* name #t)
+    (hash-set! *running-games* name humans))
+
+  ;; and if the match can't begin after all, they are free again
+  (define (release-online-match! name)
+    (hash-remove! *running-games* name)
+    (hash-remove! *online-games* name))
 
   ;; Play online: the humans a search found (in the order they started
   ;; searching) take a fixed internal table. The first two sit as partners
@@ -1611,7 +1748,6 @@
            ;; clients take the last member as host when human, else the
            ;; first human: the server's host must be the same seat
            (host (acting-host seated (last seated))))
-      (hash-set! *online-games* name #t)
       (hash-set! *running-games* name seated)
       (send-datum-to-all seated
                          `(room-members ,name ,(map user-email seated)
@@ -1899,6 +2035,29 @@
     ((game-room _ _ members _)
      (findf (λ (m) (email=? (user-email m) email)) members))))
 
+;; how long a table keeps the seat of a player whose connection ends while they
+;; wait there: long enough to go and share the invite link
+(define (lobby-hold-seconds)
+  (or (string->number (or (getenv "LOBBY-HOLD-SECONDS") "")) 300))
+
+;; Tells a waiting table's members who sits there now. One who is away hears
+;; nothing, even once connected again: their app is on its start screen, and
+;; would take a member list for a match that Play online found.
+(define (announce-members! name members target)
+  (send-datum-to-all (filter-not seat-held? members)
+                     (room-members-message name members target)))
+
+;; Everything below that seats, unseats or closes runs under the seating lock.
+
+;; a member who is no longer at a table: their seat isn't held any more, and if
+;; their connection has ended too, they are forgotten
+(define (let-go! member)
+  (release-hold! member)
+  (cond
+    ;; on a thread of its own: closing a connection can take a moment
+    ((bot-user? member) (thread (λ () (release-user member))) (void))
+    (else (forget-if-gone! member))))
+
 ;; Tears a room down: bots are released, humans are told the table is gone.
 ;; except: email of the member who triggered the close (no note to self).
 (define (close-room-and-notify! room #:except (except #f))
@@ -1907,119 +2066,206 @@
      (close-room! room)
      (remember-ended-room! name 'closed)
      (for-each (λ (member)
-                 (cond
-                   ((bot-user? member) (release-user member))
-                   ((and except (email=? (user-email member) except)) (void))
-                   (else (send-datum member `(room-closed ,name)))))
+                 (unless (or (bot-user? member)
+                             (and except (email=? (user-email member) except)))
+                   (send-datum member `(room-closed ,name)))
+                 (let-go! member))
                members))))
 
 ;; Removes one member from a room, broadcasting the new seat list. The host
 ;; leaving closes the whole table. Returns a result symbol for the caller.
 (define (depart-room! room email)
   (match room
-    ((game-room host name members _)
+    ((game-room host name members target)
      (cond
        ((email=? (user-email host) email)
         (close-room-and-notify! room #:except email)
         'room-left)
        ((find-member room email)
-        => (λ (target)
-             (let ((new-members (remove target members)))
-               (room-update-members! room new-members)
-               (when (bot-user? target) (release-user target))
-               (send-datum-to-all new-members
-                                  `(room-members ,name
-                                                 ,(map user-email new-members)
-                                                 ,(game-room-target room)
-                                                 ,(room-seat-emails name new-members)))
+        => (λ (leaving)
+             (let ((new-members (room-remove-member! room leaving)))
+               (let-go! leaving)
+               (announce-members! name new-members target)
                'room-left)))
        (else '(error not-a-member))))))
+
+;; leaves every table but the one of this name
+(define (leave-other-tables! email (staying-at #f))
+  (for ((room (rooms-with-member email))
+        #:unless (equal? (game-room-name room) staying-at))
+    (depart-room! room email)))
+
+;; A member's connection ended while they waited: their seat is kept for a while,
+;; and the table told. After that they have left like anyone else.
+(define (keep-lobby-seat! u room)
+  (define seconds (lobby-hold-seconds))
+  (hold-seat! u seconds
+              (λ (still-held?)
+                (with-seating-lock
+                 (λ ()
+                   (when (still-held?)
+                     (displayln (format "~a didn't come back to their table" (user-email u)))
+                     (leave-other-tables! (user-email u)))))
+                (broadcast-room-list!)))
+  (match (find-room-by-name (game-room-name room))
+    ((game-room _ name members target)
+     (announce-members! name members target)
+     ;; the words every app has for it
+     (send-datum-to-all (filter-not seat-held? members)
+                        `(player-disconnected ,(user-email u) ,seconds)))
+    (_ (void))))
+
+;; A member asks for the table they already sit at: they get their seat back, and
+;; everybody the list of who is there.
+(define (back-at-table! u room)
+  (match room
+    ((game-room _ name members target)
+     (when (release-hold! u)
+       (send-datum-to-all (remq u members) `(player-reconnected ,(user-email u))))
+     (announce-members! name members target))))
+
+;; apps before protocol 3 don't read who is away off the member list
+(define (tell-who-is-away! u members)
+  (for ((member members) #:when (and (member-away? member) (not (eq? member u))))
+    (send-datum u `(player-disconnected ,(user-email member) ,(seat-held-for member)))))
 
 (define (leave-room message)
   (match message
     ((list _ room-name email)
-     (let ((room (find-room-by-name room-name)))
-       (if room
-           (depart-room! room email)
-           '(error no-such-room))))
+     (with-seating-lock
+      (λ ()
+        (let ((room (find-room-by-name room-name)))
+          (if room
+              (depart-room! room email)
+              '(error no-such-room))))))
     (_ '(error invalid-message))))
 
 (define (kick-from-room message)
   (match message
     ((list _ room-name requester-email target-email)
-     (let ((room (find-room-by-name room-name)))
-       (match room
-         (#f '(error no-such-room))
-         ((game-room host name members _)
-          (cond
-            ((not (email=? (user-email host) requester-email)) '(error not-host))
-            ((email=? requester-email target-email) '(error cannot-kick-host))
-            ;; the host names the target as the host sees them
-            ((findf (λ (m) (email=? (email-for requester-email (user-email m))
-                                    target-email))
-                    members)
-             => (λ (target)
-                  (unless (bot-user? target)
-                    (send-datum target `(removed-from-room ,name)))
-                  (depart-room! room (user-email target))
-                  'user-kicked))
-            (else '(error not-a-member)))))))
+     (with-seating-lock
+      (λ ()
+        (match (find-room-by-name room-name)
+          (#f '(error no-such-room))
+          ((and room (game-room host name members _))
+           (cond
+             ((not (email=? (user-email host) requester-email)) '(error not-host))
+             ((email=? requester-email target-email) '(error cannot-kick-host))
+             ;; the host names the target as the host sees them
+             ((findf (λ (m) (email=? (email-for requester-email (user-email m))
+                                     target-email))
+                     members)
+              => (λ (target)
+                   (unless (bot-user? target)
+                     (send-datum target `(removed-from-room ,name)))
+                   (depart-room! room (user-email target))
+                   'user-kicked))
+             (else '(error not-a-member))))))))
     (_ '(error invalid-message))))
 
 ;; A websocket dropped. Users seated in a running match keep their seat —
 ;; the match gives them a grace window to reconnect (the same email rebinds
 ;; the seat, so a user already rebound to a newer socket is not matched
-;; here), and end-match! forgets them if they never come back. Everyone
-;; else is unseated (closing their tables if they were hosting) and
-;; forgotten.
+;; here), and end-match! forgets them if they never come back. Those waiting at
+;; a table keep theirs for LOBBY-HOLD-SECONDS. Everyone else is forgotten.
 (define (handle-disconnect connection)
   (hash-remove! *connection-platforms* connection)
   (hash-remove! *connection-protocols* connection)
   (hash-remove! *connection-players* connection)
   (define users (users-with-connection connection))
-  (for-each
-   (λ (u)
-     (let ((email (user-email u)))
-       (drop-searcher! email 'disconnected)
-       (cond
-         ((user-in-running-game? email)
-          (displayln (format "user ~a dropped mid-match — holding their seat"
-                             email)))
-         (else
-          (displayln (format "cleaning up disconnected user ~a" email))
-          (for-each (λ (room) (depart-room! room email))
-                    (rooms-with-member email))
-          (remove-user email)))))
-   users)
+  (with-seating-lock
+   (λ ()
+     (for ((u users) #:when (eq? (user-connection u) connection))
+       (let ((email (user-email u)))
+         (drop-searcher! email 'disconnected)
+         (cond
+           ((user-in-running-game? email)
+            (displayln (format "user ~a dropped mid-match — holding their seat"
+                               email)))
+           ((rooms-with-member email)
+            => (λ (rooms)
+                 (if (null? rooms)
+                     (begin
+                       (displayln (format "cleaning up disconnected user ~a" email))
+                       (forget-if-gone! u))
+                     (keep-lobby-seat! u (car rooms))))))))))
   ;; a connection with no user (a diagnostics report) changed no table
   (unless (null? users)
     (broadcast-room-list!)))
 
+;; One seat per player. Asking for the table you already sit at gives you your
+;; seat back; sitting down anywhere else ends your search and leaves the table
+;; you were at.
 (define (join-room message)
   (match message
     ((list _ room-name email)
-     (let ([room (find-room-by-name room-name)])
-       (cond
-         ;; still seated in a running or paused match: the only door back is (rejoin …)
-         ((or (user-in-running-game? email) (user-in-paused-match? email)) '(error already-in-match))
-         ((not room) '(error no-such-room))
-         ((not (member email (get-connected-users-email))) '(error user-not-connected))
-         (else
-          (let ((members (add-user-to-game-room room (get-user-by-email email))))
-            (cond
-              ((not members) '(error room-full))
-              (else
-               ;; same shape as the add-bot-to-room broadcast so clients have
-               ;; one code path for member updates; the trailing target lets
-               ;; every lobby show what the table plays to
-               (send-datum-to-all members
-                                  `(room-members ,room-name
-                                                 ,(map user-email members)
-                                                 ,(game-room-target room)
-                                                 ,(room-seat-emails room-name members)))
-               'room-joined)))))))
+     (with-seating-lock
+      (λ ()
+        (let ((room (find-room-by-name room-name))
+              (u (get-user-by-email email)))
+          (cond
+            ;; still seated in a running or paused match: the only door back is (rejoin …)
+            ((in-a-match? email) '(error already-in-match))
+            ((not room) '(error no-such-room))
+            ((not u) '(error user-not-connected))
+            ((find-member room email)
+             (back-at-table! u room)
+             (tell-who-is-away! u (game-room-members room))
+             'room-joined)
+            ((>= (length (game-room-members room)) 4) '(error room-full))
+            ;; the search may have started its match just now
+            ((begin (stop-searching! u) (in-a-match? email)) '(error already-in-match))
+            (else
+             (let ((members (add-user-to-game-room room u)))
+               (cond
+                 ((not members) '(error room-full))
+                 (else
+                  (leave-other-tables! email room-name)
+                  ;; same shape as the add-bot-to-room broadcast so clients have
+                  ;; one code path for member updates; the trailing target lets
+                  ;; every lobby show what the table plays to
+                  (announce-members! room-name members (game-room-target room))
+                  (tell-who-is-away! u members)
+                  'room-joined)))))))))
     (_ '(error invalid-message))))
 
+(define (in-a-match? email)
+  (or (user-in-running-game? email) (user-in-paused-match? email)))
+
+(define (stop-searching! u)
+  (when (drop-searcher! (user-email u) 'cancelled)
+    (send-datum u 'search-cancelled)))
+
+;; (make-room <host> <name> [<target>]) — older clients omit the match target
+;; and get the classic first-to-6 table. An email still seated in a running
+;; match (a phone whose socket died and whose browser fell back to the start
+;; screen) must not start a second life: two matches sharing one user struct
+;; corrupt both, so the client is bounced back towards (rejoin …) instead.
+;; A host asking for their own table again gets it back, guests and all.
+(define (make-room message)
+  (match message
+    ((list _ email name wanted ...)
+     (with-seating-lock
+      (λ ()
+        (let ((u (get-user-by-email email))
+              (mine (findf (λ (room) (email=? (user-email (game-room-host room)) email))
+                           (rooms-with-member email))))
+          (cond
+            ((in-a-match? email) '(error already-in-match))
+            ((not u) '(error user-not-connected))
+            ((begin (stop-searching! u) (in-a-match? email)) '(error already-in-match))
+            ((and mine (equal? (game-room-name mine) name))
+             (when (pair? wanted) (room-set-target! mine (car wanted)))
+             ;; the member list has to come after it
+             (send-datum u 'room-created)
+             (let ((room (find-room-by-name name)))
+               (back-at-table! u room)
+               (tell-who-is-away! u (game-room-members room)))
+             '(done))
+            (else
+             (leave-other-tables! email)
+             (add-game-room email name (if (pair? wanted) (car wanted) 6))))))))
+    (_ '(error invalid-message))))
 
 ;; What an invite link's table is up to, asked before offering to join it:
 ;; (room-status <name> <state> <seated> <target>), state one of open, full,
@@ -2040,12 +2286,9 @@
       ((not members) '(error room-full))
       ((eq? members 'seat-taken) '(seat-taken))
       (else
-       (send-datum-to-all members
-                          `(room-members ,room-name
-                                         ,(map user-email members)
-                                         ,(game-room-target
-                                           (find-room-by-name room-name))
-                                         ,(room-seat-emails room-name members)))
+       (let ((room (find-room-by-name room-name)))
+         (when room ; the host may just have closed it
+           (announce-members! room-name members (game-room-target room))))
        'bot-added))))
 
 ;; Play online: matchmaking
@@ -2151,8 +2394,17 @@
       (let ((name (format "online-~a-~a" *online-counter* (current-milliseconds)))
             (humans (map searcher-user going)))
         (displayln (format "online match ~a: ~a human(s)" name count))
+        (reserve-online-match! name humans)
         (parameterize ((current-custodian *game-custodian*))
-          (thread (λ () (start-online-match name humans))))))))
+          (thread
+           (λ ()
+             (with-handlers ((exn:fail?
+                              (λ (e)
+                                (displayln (format "online match ~a couldn't start: ~a"
+                                                   name (exn-message e)))
+                                (release-online-match! name)
+                                (send-datum-to-all humans 'search-cancelled))))
+               (start-online-match name humans)))))))))
 
 ;; the group's clock: wakes at least twice a second and starts the group
 ;; once its deadline (which joins can move) has passed. Exits as soon as
@@ -2174,12 +2426,25 @@
              (sleep (min 0.5 (/ left 1000.0)))
              (loop))))))))
 
-;; (find-match <email>)
+;; (find-match <email>): leaves, or closes, the table the player was waiting at
 (define (find-match email)
+  (define left-a-table? #f)
+  (define answer
+    (with-seating-lock
+     (λ ()
+       (let ((result (join-search email)))
+         (when (and (eq? result 'searching) (pair? (rooms-with-member email)))
+           (set! left-a-table? #t)
+           (leave-other-tables! email))
+         result))))
+  (when left-a-table? (broadcast-room-list!))
+  answer)
+
+(define (join-search email)
   (let ((u (get-user-by-email email)))
     (cond
       ((not u) '(error user-not-connected))
-      ((or (user-in-running-game? email) (user-in-paused-match? email)) '(error already-in-match))
+      ((in-a-match? email) '(error already-in-match))
       (else
        (with-search-lock
         (λ ()
@@ -2290,7 +2555,8 @@
 ;; Games messages:
 ;;
 ;; (start-game <room-name>) => host only, like add-bot-to-room:
-;;   anyone else gets (error not-host)
+;;   anyone else gets (error not-host). A table that isn't ready answers
+;;   (start-game-failed room-not-ready [(<email of who is away> ...)])
 ;;
 ;; the following messages are sent to the channel of <user-email>'s user
 ;; and are handled via the game logic
@@ -2360,7 +2626,9 @@
 
 ;; the error for a message this connection may not send, or #f to go ahead
 (define (sender-error connection message)
-  (let ((player (connection-player connection)))
+  (let* ((known (connection-player connection))
+         ;; another connection of theirs has taken over
+         (player (and known (not (connection-replaced? connection known)) known)))
     (define (someone-elses-table?)
       (let ((room (find-room-by-name (cadr message))))
         (and room
@@ -2372,6 +2640,8 @@
               ((not player) '(error user-not-connected))
               ((not (email=? sender player)) '(error not-your-player))
               (else #f))))
+      ((and known (not player) (memq (car message) '(start-game add-bot-to-room)))
+       '(error user-not-connected))
       ((and (memq (car message) '(start-game add-bot-to-room))
             (someone-elses-table?))
        '(error not-host))
@@ -2470,22 +2740,9 @@
   ;; room messages — each change pushes the fresh table list to every
   ;; connected browser-screen user, so "open tables" stays live
   ((make-room)
-   ;; (make-room <host> <name> [<target>]) — older clients omit the
-   ;; match target and get the classic first-to-6 table. An email
-   ;; still seated in a running match (a phone whose socket died and
-   ;; whose browser fell back to the start screen) must not start a
-   ;; second life: two matches sharing one user struct corrupt both,
-   ;; so the client is bounced back towards (rejoin …) instead.
-   (cond
-     ((or (user-in-running-game? (cadr message)) (user-in-paused-match? (cadr message)))
-      '(error already-in-match))
-     (else
-      (let ((result (add-game-room (cadr message) (caddr message)
-                                   (if (> (length message) 3)
-                                       (cadddr message)
-                                       6))))
-        (broadcast-room-list!)
-        result))))
+   (let ((result (make-room message)))
+     (broadcast-room-list!)
+     result))
   ((join-room)
    (let ((result (join-room message)))
      (broadcast-room-list!)
@@ -2524,9 +2781,16 @@
             (thread (λ ()
                       ;; start-game runs the whole match; only failures need
                       ;; reporting back (success is visible as dealt hands)
-                      (let ((result (start-game (cadr message))))
-                        (when (memq result '(room-not-ready game-already-started))
-                          (send-message! connection `(start-game-failed ,result)))))))
+                      (let ((result (start-game (cadr message)))
+                            (player (connection-player connection)))
+                        (match result
+                          ((list 'start-game-failed _ ...)
+                           (send-message! connection (datum-for player result))
+                           (let* ((room (find-room-by-name (cadr message)))
+                                  (host (and room (game-room-host room))))
+                             (when host
+                               (tell-who-is-away! host (game-room-members room)))))
+                          (_ (void)))))))
           '(game-started)))
 
   ((put-bid selected-trump card-played turn-seen next-hand replace-with-bot close-game)

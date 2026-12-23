@@ -277,12 +277,17 @@ const lateNote = await unavailableNote(late);
 check(`the failure is explained ("${lateNote}")`, lateNote.includes("was closed by its host"));
 await late.close();
 
-// --- disconnect cleanup: host makes a new table, then the tab dies ---
+// --- disconnect: host makes a new table, then the tab dies. The table waits for them for the server's
+// LOBBY-HOLD-SECONDS; pass the same number as HOLD to see it cleaned up after that ---
 await openTable(host, 6);
 const room2Link = await host.evaluate(() => window.__game.inviteLink());
 await host.close(); // simulates a closed tab / lost connection
 await guest.waitForTimeout(1500);
-check("disconnected host's table was cleaned up", await inviteIsDead(room2Link));
+check("disconnected host's table waits for them", !(await inviteIsDead(room2Link)));
+if (process.env.HOLD) {
+  await guest.waitForTimeout(Number(process.env.HOLD) * 1000);
+  check("and is cleaned up when they don't come back", await inviteIsDead(room2Link));
+}
 
 if (errors.length) {
   console.log("CONSOLE ERRORS:");

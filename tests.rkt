@@ -249,6 +249,8 @@
    (begin (displayln "starting server")
           (putenv "GAME-PORT" (number->string test-port))
           (putenv "RECONNECT-GRACE" "2")
+          ;; a seat at a waiting table is given up at once, unless a scenario says
+          (putenv "LOBBY-HOLD-SECONDS" "0")
           (storage-start! test-db)
           (set! *service* (start-service test-port))
           (sleep 3))
@@ -301,9 +303,9 @@
        (let ((rooms (cadr (get-active-rooms connection))))
          (check-equal? (length rooms) 1))
 
-       ;; hosting user leaves: the table must not outlive them and pollute
-       ;; the room list the later tests assert on — and the watcher learns
-       ;; about that live, too
+       ;; hosting user goes: once their seat is no longer held, the table must
+       ;; not outlive them and pollute the room list the later tests assert on
+       ;; — and the watcher learns about that live, too
        ;; an invite link asks first, with no user of its own: one seated of four
        (let ((asker (connect-to-ws)))
          (send-msg asker `(room-status ,room-name))
@@ -1634,9 +1636,10 @@
        ;; text that isn't UTF-8 breaks the server's reading, as a reset does
        (ws-send! guest-conn #"\377" #:payload-type 'text)
        (let ((news (sync/timeout 5 (thread-result
-                                    (λ () (recv-until host-conn (tagged 'room-members)))))))
-         (check-true (and news #t) "the host hears that the guest has gone")
-         (when news (check-equal? (length (caddr news)) 1)))
+                                    (λ () (recv-until host-conn
+                                                      (λ (m) (and ((tagged 'room-members) m)
+                                                                  (= (length (caddr m)) 1)))))))))
+         (check-true (and news #t) "the host hears that the guest has gone"))
        (ws-close! host-conn)
        (sleep 0.5)))
 
@@ -1660,6 +1663,181 @@
           "the table of a player who vanished is closed"))
        (stop)
        (ws-close! watcher)
+       (sleep 0.5)))
+
+   ;; --- one seat per player ---
+
+   ;; asking for the table you sit at gives you your seat back, and sitting down
+   ;; or searching anywhere else gives up the last place
+   (test-begin
+     (let ((host (connect-to-ws)) (guest (connect-to-ws)))
+       (define (ask connection message pred)
+         (send-msg connection message)
+         (recv-until connection pred #:attempts 30))
+       (define (error-or tag) (λ (m) (or (eq? m tag) ((tagged 'error) m))))
+       (define (status name)
+         (cddr (ask guest `(room-status ,name) (λ (m) (and ((tagged 'room-status) m)
+                                                           (eq? (cadr m) name))))))
+       (connect-user host 'one-host)
+       (connect-user guest 'one-guest)
+       (check-equal? (create-room host 'one-host 'one-room) 'room-created)
+       (check-equal? (ask guest '(join-room one-room one-guest) (error-or 'room-joined)) 'room-joined)
+       (check-equal? (ask guest '(join-room one-room one-guest) (error-or 'room-joined)) 'room-joined)
+       (check-equal? (status 'one-room) '(open 2 6) "joining twice takes one seat")
+
+       ;; the host too, from their own invite, on a new connection
+       (let ((second-tab (connect-to-ws)))
+         (check-equal? (connect-user second-tab 'one-host) 'user-reconnected)
+         (send-msg second-tab '(join-room one-room one-host))
+         (check-equal? (caddr (recv-until second-tab (tagged 'room-members)))
+                       (list (public-email 'one-guest) 'one-host))
+         (check-equal? (recv-until second-tab (error-or 'room-joined)) 'room-joined)
+         ;; and opening the table again keeps the guests; the list comes after it
+         (send-msg second-tab '(make-room one-host one-room 2))
+         (check-equal? (recv-until second-tab (error-or 'room-created)) 'room-created)
+         (check-equal? (cadddr (recv-until second-tab (tagged 'room-members))) 2
+                       "with the target now asked for")
+         (check-equal? (status 'one-room) '(open 2 2))
+
+         ;; a guest who goes to another table leaves this one
+         (let ((other (connect-to-ws)))
+           (connect-user other 'other-host)
+           (create-room other 'other-host 'other-room)
+           (check-equal? (ask guest '(join-room other-room one-guest) (error-or 'room-joined))
+                         'room-joined)
+           (check-equal? (status 'one-room) '(open 1 2))
+           (check-equal? (status 'other-room) '(open 2 6))
+           ;; searching leaves it, and joining ends the search
+           (check-equal? (ask guest '(find-match one-guest) (error-or 'searching)) 'searching)
+           (check-equal? (status 'other-room) '(open 1 6))
+           (check-equal? (ask guest '(join-room other-room one-guest) (error-or 'room-joined))
+                         'room-joined)
+           (check-equal? (ask guest '(play-bots-now one-guest)
+                              (λ (m) (memq m '(not-searching match-starting))))
+                         'not-searching "the search ended when they sat down")
+           ;; a host who searches closes their table
+           (check-equal? (ask other '(find-match other-host) (error-or 'searching)) 'searching)
+           (recv-until guest (tagged 'room-closed) #:attempts 30)
+           (check-equal? (status 'other-room) '(closed 0 0))
+           (check-equal? (ask other '(make-room other-host third-room) (error-or 'room-created))
+                         'room-created)
+           (check-equal? (ask other '(play-bots-now other-host)
+                              (λ (m) (memq m '(not-searching match-starting))))
+                         'not-searching "and one who opens a table is no longer searching")
+           (ws-close! other))
+         (ws-close! second-tab))
+       (ws-close! host)
+       (ws-close! guest)
+       (sleep 0.5)))
+
+   ;; the same when the messages all come at once
+   (test-begin
+     (let ((hosts (for/list ((name '(race-h1 race-h2)) (room '(race-1 race-2)))
+                    (let ((connection (connect-to-ws)))
+                      (connect-user connection name)
+                      (create-room connection name room)
+                      connection)))
+           (player (connect-to-ws)))
+       (connect-user player 'racer)
+       (for ((round 25))
+         (for ((message (shuffle '((join-room race-1 racer) (join-room race-2 racer)
+                                   (join-room race-1 racer) (find-match racer)
+                                   (make-room racer race-own)))))
+           (send-msg player message))
+         (sleep 0.05)
+         (send-msg player '(get-active-rooms))
+         (let* ((rooms (cadr (recv-until player (tagged 'active-rooms) #:attempts 60)))
+                (seats (for*/sum ((room rooms) (member (cdr (assq 'members room))))
+                         (if (equal? member 'racer) 1 0))))
+           (send-msg player '(cancel-search racer))
+           (check-true (<= seats 1) (format "round ~a: ~a seats" round seats))))
+       (for-each ws-close! (cons player hosts))
+       (sleep 0.5)))
+
+   ;; --- away from a waiting table ---
+
+   ;; a host whose connection drops keeps the table: it says so, stays joinable,
+   ;; won't start without them, and gives them their seat back
+   (test-begin
+     (putenv "LOBBY-HOLD-SECONDS" "30")
+     (let ((host (connect-to-ws)) (guest (connect-to-ws)))
+       (define host-seen (public-email 'away-host))
+       (connect-user host 'away-host)
+       (connect-user guest 'away-guest)
+       (create-room host 'away-host 'away-room)
+       (send-msg guest '(join-room away-room away-guest))
+       (recv-until guest (λ (m) (eq? m 'room-joined)))
+       (ws-close! host)
+       (check-equal? (list-ref (recv-until guest (λ (m) (and ((tagged 'room-members) m)
+                                                             (= (length m) 6))))
+                               5)
+                     (list host-seen))
+       (check-equal? (recv-until guest (tagged 'player-disconnected))
+                     `(player-disconnected ,host-seen 30))
+       (send-msg guest '(room-status away-room))
+       (check-equal? (recv-until guest (tagged 'room-status)) '(room-status away-room open 2 6))
+       ;; connected again, but not back at the table yet; then back
+       (let ((again (connect-to-ws)) (third (connect-to-ws)))
+         (connect-user third 'away-third)
+         (send-msg third '(join-room away-room away-third))
+         (check-equal? (cadr (recv-until third (tagged 'player-disconnected))) host-seen
+                       "someone who joins now hears who is away")
+         (check-equal? (connect-user again 'away-host) 'user-reconnected)
+         (send-msg again '(add-bot-to-room away-room))
+         (check-equal? (recv-until again (λ (m) (or (eq? m 'bot-added) ((tagged 'room-members) m))))
+                       'bot-added "no member list before they ask for their seat")
+         (send-msg again '(start-game away-room))
+         (check-equal? (recv-until again (tagged 'start-game-failed))
+                       '(start-game-failed room-not-ready (away-host)))
+         (send-msg again '(join-room away-room away-host))
+         (check-equal? (recv-until guest (tagged 'player-reconnected))
+                       `(player-reconnected ,host-seen))
+         (check-equal? (length (recv-until guest (tagged 'room-members))) 5 "nobody is away now")
+         ;; a guest away holds up the start as well, and may be sent off at once
+         (ws-close! third)
+         (recv-until again (tagged 'player-disconnected) #:attempts 30)
+         (send-msg again '(start-game away-room))
+         (check-equal? (recv-until again (tagged 'start-game-failed))
+                       `(start-game-failed room-not-ready (,(public-email 'away-third))))
+         (send-msg again `(kick-from-room away-room away-host ,(public-email 'away-third)))
+         (recv-until again (λ (m) (eq? m 'user-kicked)))
+         ;; an explicit leave closes the table at once
+         (send-msg again '(leave-room away-room away-host))
+         (check-equal? (recv-until guest (tagged 'room-closed) #:attempts 20) '(room-closed away-room))
+         (ws-close! again))
+       (ws-close! guest))
+     (putenv "LOBBY-HOLD-SECONDS" "0")
+     (sleep 0.5))
+
+   ;; --- a newer connection takes over ---
+
+   ;; the old one alone is told, can no longer act for the player, and takes
+   ;; nothing with it when it closes
+   (test-begin
+     (let ((host (connect-to-ws)) (first-tab (connect-to-ws)) (second-tab (connect-to-ws)))
+       (connect-user host 'tab-host)
+       (create-room host 'tab-host 'tab-room)
+       (connect-user first-tab 'tab-guest)
+       (send-msg first-tab '(join-room tab-room tab-guest))
+       (recv-until first-tab (λ (m) (eq? m 'room-joined)))
+       (check-equal? (connect-user second-tab 'tab-guest) 'user-reconnected
+                     "and nothing about it comes first here")
+       (check-equal? (recv-until first-tab (tagged 'session-replaced)) '(session-replaced))
+       (send-msg first-tab '(leave-room tab-room tab-guest))
+       (check-equal? (recv-until first-tab (tagged 'error)) '(error user-not-connected))
+       (ws-close! first-tab)
+       (sleep 0.5)
+       (send-msg second-tab '(room-status tab-room))
+       (check-equal? (recv-until second-tab (tagged 'room-status)) '(room-status tab-room open 2 6))
+       (send-msg host '(add-bot-to-room tab-room))
+       (check-equal? (length (recv-until host (λ (m) (and ((tagged 'room-members) m)
+                                                         (= (length (caddr m)) 3)))))
+                     5 "nobody is away")
+       (send-msg second-tab '(leave-room tab-room tab-guest))
+       (check-equal? (recv-until second-tab (λ (m) (or (eq? m 'room-left) ((tagged 'error) m))))
+                     'room-left)
+       (ws-close! second-tab)
+       (ws-close! host)
        (sleep 0.5)))
 
    ;; no real ids: in every message of every scenario above, the only player's

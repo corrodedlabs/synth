@@ -23,6 +23,8 @@ Server env vars (all optional):
   (default 45; the integration suite runs at 2).
 - `TURN-SECONDS` — how long a player has to play a card before the server
   plays a random legal one for them (default 30; the integration suite runs at 1).
+- `LOBBY-HOLD-SECONDS` — how long a waiting table keeps the seat of a player
+  whose connection dropped (default 300; the integration suite runs at 0).
 - `GAME-PORT` — set automatically by `--port`; bots dial back through it.
 
 ### Frontend (from `app/`)

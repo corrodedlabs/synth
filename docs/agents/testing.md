@@ -14,7 +14,9 @@ suites, headless — on each push.
 2. **Frontend unit** — `cd app && npm test` (vitest: sexpr/protocol codecs,
    game model reducer and play-legality rules).
 3. **Server integration** — `raco test -t tests.rkt` (boots a server on port
-   18081, or `TEST-PORT`, so it never collides with a dev server).
+   18081, or `TEST-PORT`, so it never collides with a dev server). Set that with
+   `env TEST-PORT=… racket -l- raco test -t tests.rkt`: shells, and the `raco`
+   script, drop a variable with a hyphen in its name.
    Play online scenarios set short search waits through the `SEARCH-WAIT-*`
    env vars.
 4. **Browser end-to-end** — Playwright scripts under `app/scripts/`, run from
@@ -58,8 +60,9 @@ suites, headless — on each push.
    - `test-lobby-controls.mjs` — standings panel, invite links (the seats
      left under the join button; a closed or unknown table's link saying why
      with no join offered; an invite that goes stale while open recovering to
-     the start screen with the reason), kick bot/human, leave, close table,
-     disconnect cleanup.
+     the start screen with the reason), kick bot/human, leave, close table, and
+     a disconnected host's table waiting for them. `HOLD=10`, with the server at
+     `LOBBY-HOLD-SECONDS=10`, also checks that it closes after that.
    - `test-multi-tables.mjs` — two concurrent tables; the guest joins table B
      by its invite link (there is no room browser any more).
    - `test-play-online.mjs` — two pages search together and become partners
