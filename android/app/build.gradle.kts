@@ -43,6 +43,8 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
+            // The native libraries' function names go in the bundle, so Play shows them in crashes.
+            ndk { debugSymbolLevel = "SYMBOL_TABLE" }
             if (keystore != null) signingConfig = signingConfigs.getByName("release")
         }
     }

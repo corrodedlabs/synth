@@ -100,6 +100,14 @@ fly ssh console -a twenty-eight-game -C "racket /app/reports.rkt 20"
 real server, run any WebSocket listener and start a debug build with
 `adb shell am start -n com.respawnfi.twentyeight/dev.synth.app.GameActivity --es server ws://10.0.2.2:<port>`.
 
+## Crash reports
+
+When the graphics driver fails, Apsis's `nm_fatal` logs why and calls `abort()`, so it counts as a crash, and
+Play shows the message with it. Release bundles carry the native libraries' function names for Play
+(`debugSymbolLevel`, checked by the workflow). To see how a phone records one, in a debug build:
+`adb shell am broadcast -n com.respawnfi.twentyeight/dev.synth.app.DebugBridge --es cmd fatal`, then
+`adb logcat -b crash -d`.
+
 ## The protocol version
 
 The app sends `(client-hello "android" <version>)` when it connects, using `PROTOCOL_VERSION` in

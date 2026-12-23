@@ -231,6 +231,10 @@ static void run_command(App *app, const char *line)
             nm_log("table: no sound %s", line + 6);
     } else if (!strncmp(line, "mute ", 5)) {
         audio_set_muted(&app->audio, line[5] == '1');
+#ifndef NDEBUG
+    } else if (!strcmp(line, "fatal")) {
+        nm_fatal("forced for testing");  /* to see how a phone records one (DebugBridge) */
+#endif
     } else {
         table_command(&app->table, line);
     }

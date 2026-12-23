@@ -106,6 +106,10 @@ jobs:
           trap 'rm -f "$SYNTH_KEYSTORE"' EXIT
           echo "$KEYSTORE_BASE64" | base64 -d > "$SYNTH_KEYSTORE"
           ./gradlew :app:bundleRelease
+          # Without the native symbols, Play shows a crash in the table as bare addresses.
+          unzip -l app/build/outputs/bundle/release/app-release.aab > "$RUNNER_TEMP/bundle.txt"
+          grep -q "debugsymbols/arm64-v8a/libmain.so" "$RUNNER_TEMP/bundle.txt" ||
+            { echo "::error::The bundle has no native symbols"; exit 1; }
       - uses: actions/upload-artifact@v4
         if: env.HAS_APSIS == 'true' && github.event_name == 'workflow_dispatch'
         with:
