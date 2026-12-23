@@ -38,6 +38,7 @@ suites, headless — on each push.
    HEADED=1 node scripts/play-multiplayer.mjs    "http://localhost:5179/?port=8082"
    HEADED=1 node scripts/test-match.mjs          "http://localhost:5179/?port=8082"
    HEADED=1 node scripts/test-reconnect.mjs      "http://localhost:5179/?port=8082"
+   HEADED=1 node scripts/test-connection.mjs     "http://localhost:5179/?port=8082"
    HEADED=1 node scripts/test-lobby-controls.mjs "http://localhost:5179/?port=8082"
    HEADED=1 node scripts/test-multi-tables.mjs   "http://localhost:5179/?port=8082"
    HEADED=1 node scripts/test-play-online.mjs    "http://localhost:5179/?port=8082"  # server with SEARCH-WAIT-ALONE=20
@@ -66,6 +67,11 @@ suites, headless — on each push.
      then a mid-hand socket drop (backgrounded phone) shows the reconnecting
      holding screen — never the start screen's create/join — and auto-rejoins
      before the hand plays out; leaving clears the stored match.
+   - `test-connection.mjs` — a bad network (hung up, silent, slow, through a
+     proxy of its own), two tabs, a refused card, an error in the page and no
+     3D graphics. `ONLY=` picks checks and `SIZE=390x844` a window; a second
+     URL, of a server with short limits (named at the top of the script), adds
+     the vote and the countdowns.
    - `test-lobby-controls.mjs` — standings panel, invite links (the seats
      left under the join button; a closed or unknown table's link saying why
      with no join offered; an invite that goes stale while open recovering to

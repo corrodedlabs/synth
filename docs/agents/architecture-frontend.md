@@ -13,9 +13,15 @@ Server events drive a pure reducer; rendering reacts to dispatched actions
 - `app/src/game/` — `GameModel.ts` (reducer + model; phase `idle` wipes the
   model so a dead session leaves no stale hand behind), `GameSession.ts`
   (Effect program: lobby ops, event loop, seat translation, heartbeat;
-  identity persists in localStorage and a dropped mid-match socket retries
-  its rejoin every ~3s — behind the reconnecting holding screen, not the
-  start screen — until the snapshot restores or the match is gone),
+  identity persists in localStorage. A request made before the server has
+  answered `connect-user` waits for that, and the last one wins. A dropped
+  socket retries its way back to the match or the friends' table — behind the
+  holding screen, not the start screen — until it's back or the table is
+  gone. A quiet connection is pinged, and at once when the page is looked at
+  again or the network returns; no answer in 4 to 5 s counts as a drop),
+  `seatMemory.ts` (what localStorage keeps for that: the friends' table we
+  wait at, a match left while offline, for which `leave-game` goes first on
+  the next connection, and which tab is playing),
   `GameState.ts` (dispatch → Three.js/DOM rendering), `Card.ts` (unlit, so its
   colours are the art's own; dimming and the winner's gold are tints)/`Hand.ts`/
   `PlayArea.ts` (scene objects), `MockGameProgram.ts` (`?mock=1` offline mode)
@@ -29,8 +35,10 @@ Server events drive a pure reducer; rendering reacts to dispatched actions
   search screen (`#search-panel`, driven only by the server's
   `search-status` pushes: seats found, seconds left, play-bots-now, cancel),
   lobby (share-invite button), bid/trump panels, the
-  abandon (replace-with-bot) panel, the reconnecting holding screen (with
-  an abandon-the-match escape), emote strip + bubbles, help overlay
+  abandon (replace-with-bot) panel, the holding screens (`#reconnect-panel`:
+  back to a match, back to a table, or still connecting), notices over the
+  whole page (`#notice`: playing in another tab, no 3D graphics, an error that
+  keeps coming back), emote strip + bubbles, help overlay
 - `app/src/utils/Sound.ts` — synthesized Web Audio effects (card swishes,
   turn chimes, results) reacting to dispatched actions in `GameState`; mute
   toggle persisted in localStorage; `__game.sounds()` exposes attempt counters
@@ -40,6 +48,12 @@ Server events drive a pure reducer; rendering reacts to dispatched actions
   first script in `index.html` keeps the errors before that (`window.__earlyErrors`), and `sentry.ts` reports
   them. Everything sent goes through `sentryScrub.ts`: no player ID, key, name or table name. Game messages
   are written to the console by the development server only
+- An error while handling a server message is reported (`reportProblem.ts`)
+  and the page reconnects, to rebuild the table from the server's snapshot;
+  after 3 in 5 minutes it stops and says so (`GameState.startOver`). A card
+  the server refuses is put back the same way, on the same connection
+- `(session-replaced)` stops everything in this tab. Only "Play here" takes
+  the seat back; two tabs must never reconnect against each other
 - URL params: `?port=`/`?server=` (game server; development server only,
   see `net/serverUrl.ts`), `?join=<table>` (invite
   link), `?mock=1`, `?debug`
