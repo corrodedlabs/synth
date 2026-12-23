@@ -368,6 +368,7 @@ internal fun PlayOverlay(controller: GameController, onHelp: () -> Unit = {}) {
         }
 
         if (popover != Popover.NONE) {
+            ClosesOnBack { popover = Popover.NONE }
             val source = remember { MutableInteractionSource() }
             Box(Modifier.fillMaxSize().clickable(source, indication = null) { popover = Popover.NONE })
             Box(safe) {

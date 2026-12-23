@@ -127,7 +127,7 @@ private val LOBBY_REST = 216.dp        // the lobby's title, button and links, b
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-fun GameScreens(controller: GameController, shareInvite: (String) -> Unit) {
+fun GameScreens(controller: GameController, backLayers: BackLayers, shareInvite: (String) -> Unit) {
     var name by rememberSaveable { mutableStateOf(controller.playerName) }
     LaunchedEffect(controller.savedPlayerName) {
         if (controller.savedPlayerName.isNotBlank() && name != controller.savedPlayerName) {
@@ -142,7 +142,7 @@ fun GameScreens(controller: GameController, shareInvite: (String) -> Unit) {
     // The seats, notes and panels are laid out around a size of type, and past this they run into each other.
     val density = LocalDensity.current
     val capped = if (density.fontScale > MAX_FONT_SCALE) Density(density.density, MAX_FONT_SCALE) else density
-    CompositionLocalProvider(LocalReduceMotion provides controller.reduceMotion, LocalDensity provides capped) {
+    CompositionLocalProvider(LocalReduceMotion provides controller.reduceMotion, LocalDensity provides capped, LocalBackLayers provides backLayers) {
     Box(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }) {
         when {
             controller.updateRequiredVersion != null -> UpdateRequiredScreen()
@@ -237,6 +237,7 @@ private fun StartScreen(
     // The Play with friends step, where the match length is picked.
     var friends by rememberSaveable { mutableStateOf(false) }
     var nameError by remember { mutableStateOf(false) }
+    if (friends) ClosesOnBack { friends = false }
     val nameFocus = remember { FocusRequester() }
     val focus = LocalFocusManager.current
     val invite = controller.joinTarget
@@ -718,6 +719,7 @@ private fun StandingsScreen(
     onClaimName: (String) -> Unit,
     onClose: () -> Unit,
 ) {
+    ClosesOnBack(onClose)
     PaperScreen {
         Panel(Modifier.fillMaxWidth(0.92f).widthIn(max = 460.dp).heightIn(max = 660.dp), padding = 18.dp) {
             Row(

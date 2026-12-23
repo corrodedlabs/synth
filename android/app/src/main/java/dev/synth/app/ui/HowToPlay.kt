@@ -130,6 +130,7 @@ internal fun HowToPlayOverlay(onClose: () -> Unit) {
     val dismissSource = remember { MutableInteractionSource() }
     var step by rememberSaveable { mutableStateOf(0) }
     val stepTitles = listOf("Cards", "Bid", "Play")
+    ClosesOnBack(onClose)
 
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         // Scrim sits as a sibling behind the panel so taps inside the panel never dismiss it.

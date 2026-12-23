@@ -30,6 +30,7 @@ import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import dev.synth.app.ui.BackLayers
 import dev.synth.app.ui.GameScreens
 import dev.synth.app.ui.UnsupportedScreen
 import org.json.JSONObject
@@ -44,11 +45,13 @@ class GameActivity : SDLActivity(), LifecycleOwner, SavedStateRegistryOwner {
     private val registry = LifecycleRegistry(this)
     private val savedState = SavedStateRegistryController.create(this)
     private val backCallback = if (Build.VERSION.SDK_INT >= 33) {
-        OnBackInvokedCallback { moveTaskToBack(true) }
+        OnBackInvokedCallback { onBack() }
     } else null
 
     override val lifecycle: Lifecycle get() = registry
     override val savedStateRegistry: SavedStateRegistry get() = savedState.savedStateRegistry
+
+    private val backLayers = BackLayers()
 
     private val controller: GameController get() = (application as SynthApp).controller
 
@@ -168,7 +171,7 @@ class GameActivity : SDLActivity(), LifecycleOwner, SavedStateRegistryOwner {
 
         TableBridge.attach()
         addContentView(
-            composeView { GameScreens(controller, ::shareInvite) },
+            composeView { GameScreens(controller, backLayers, ::shareInvite) },
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
         )
         val remainingHoldMs = if (savedInstanceState == null && !controller.reduceMotion) {
@@ -254,14 +257,19 @@ class GameActivity : SDLActivity(), LifecycleOwner, SavedStateRegistryOwner {
     }
 
     /**
-     * Back leaves the app running, like Home: closing the activity would tear down the table. Older
-     * Android versions send a key event; Android 13+ uses the callback registered in onCreate.
+     * Back closes the top screen or panel. With none open it leaves the app running, like Home: closing the
+     * activity would tear down the table. Older Android versions send a key event; Android 13+ uses the
+     * callback registered in onCreate.
      */
+    private fun onBack() {
+        if (!backLayers.closeTop()) moveTaskToBack(true)
+    }
+
     @SuppressLint("GestureBackNavigation") // Only the pre-33 fallback; newer versions use backCallback.
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (Build.VERSION.SDK_INT >= 33) return super.dispatchKeyEvent(event)
         if (event.keyCode != KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(event)
-        if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) moveTaskToBack(true)
+        if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) onBack()
         return true
     }
 
