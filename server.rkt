@@ -1593,7 +1593,12 @@
                        [vote #:mutable]
                        ;; hands won so far, (evens . odds), or #f when a match
                        ;; saved by an older server didn't say
-                       [hands-won #:mutable]))
+                       [hands-won #:mutable]
+                       ;; when check-liveness! last ran while someone was asked. Kept
+                       ;; here, so that wrong answers in quick succession, each of
+                       ;; them asked again, can't put it off.
+                       [checked-at #:auto #:mutable])
+    #:auto-value 0)
 
   ;; room name → match-state
   (define *match-states* (make-hash))
@@ -1763,7 +1768,7 @@
     (let loop ((checked (now-ms)))
       (let* ((player (current-player))
              (now (now-ms))
-             (check-at (+ checked 1000))
+             (check-at (+ (match-state-checked-at state) 1000))
              (paused? (solo-human-disconnected? players))
              (deadline (and (not paused?) (match-state-turn-deadline state))))
         (cond
@@ -1777,6 +1782,7 @@
              (when (and (not paused?)
                         (or (> stopped 500) (not (eq? player (current-player)))))
                (announce-clock! players state (seat-of players (current-player)))))
+           (set-match-state-checked-at! state (now-ms))
            (loop (now-ms)))
           (else
            (let ((message (sync/timeout (/ (- (min check-at (or deadline check-at)) now) 1000.0)

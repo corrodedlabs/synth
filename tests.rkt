@@ -551,6 +551,30 @@
        (for-each close-scripted! (remove host players))
        (sleep 1.5)))
 
+   ;; a player who keeps sending an answer that won't do can't keep the table from
+   ;; noticing that somebody else has left
+   (test-begin
+     (let* ((players (seat-scripted-table 'spam-room '(spam-host spam-j1 spam-j2 spam-j3)
+                                          #:mute (hash 'spam-j3 '(request-bid))))
+            (host (last players))
+            (opener (first players)))
+       (send-msg (scripted-connection host) '(start-game spam-room))
+       (await opener (λ (events) (findf (tagged 'request-bid) events)) #:label 'spam-asked)
+       ;; whoever opens the bidding can't pass
+       (let ((spam (thread (λ ()
+                             (let loop ()
+                               (send-msg (scripted-connection opener) '(put-bid spam-j3 pass))
+                               (sleep 0.2)
+                               (loop))))))
+         (sleep 1)
+         (send-msg (scripted-connection (caddr players)) '(leave-game spam-j1))
+         (check-equal? (await host (λ (events) (findf (tagged 'seat-abandoned) events))
+                              #:timeout 5 #:label 'left-despite-spam)
+                       `(seat-abandoned 2 ,(public-email 'spam-j1)))
+         (kill-thread spam))
+       (for-each close-scripted! players)
+       (sleep 1.5)))
+
    ;; the full abandonment arc, while someone ELSE is being waited on: the
    ;; drop is noticed promptly, a bot replaces the seat on request, the
    ;; hand plays out, and a second abandonment answered with close-game
