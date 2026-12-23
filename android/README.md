@@ -131,6 +131,11 @@ seat for less). When the server says `session-replaced`, another device has take
 "Playing on another device" until the player presses "Play here". Nothing may take the seat back by itself, or two
 devices would take it from each other for ever.
 
+Giving up a match or a table may happen with no connection to say it on, so it is also written down
+(`SessionStore.left`). The next connection starts by saying it, on a connection of its own (`sayWeLeft`). Sitting down
+anywhere clears the note, so it can't end a later match. While the server still has us in the old seat, the next table
+is asked for again every second instead of going back to the match.
+
 ## Screen readers
 
 A whole match can be played with TalkBack. The table is SDL's, which a screen reader can't see into, so

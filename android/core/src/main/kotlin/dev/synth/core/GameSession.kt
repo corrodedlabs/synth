@@ -53,6 +53,12 @@ data class StoredMatch(val email: String, val name: String)
 /** The friends' table we are waiting at, and when (epoch ms) the server last had us there. */
 data class StoredLobby(val email: String, val room: String, val at: Long)
 
+/**
+ * The seat given up while its connection was gone, or before the server answered: a match's, or a waiting table's
+ * when there is a [room]. [told] is whether the server has heard it since, and [at] (epoch ms) when that changed.
+ */
+data class LeftSeat(val email: String, val room: String?, val at: Long, val told: Boolean)
+
 // Replaces localStorage. Identity persists across launches so a reconnecting
 // app presents the same email and gets its seat back; activeMatch tells the
 // next launch that there is a match worth rejoining, and lobby a table.
@@ -69,6 +75,7 @@ interface SessionStore {
     var playerName: String?
     var activeMatch: String?
     var lobby: StoredLobby?
+    var left: LeftSeat?
 }
 
 /** Where a session has its player. */
@@ -205,6 +212,18 @@ const val EMOTE_GAP_MS = 300L
 // The server keeps a seat for 5 minutes. An app opened long after that starts afresh, with nothing to explain.
 private const val LOBBY_WORTH_RETURNING_MS = 15 * 60_000L
 
+// The server gives up an unfinished match after 6 hours at most, so an older note has nothing left to leave.
+private const val LEFT_MATCH_MS = 12 * 3_600_000L
+
+// Once told, the server can take a moment to free the seat. After this it's something else that holds us.
+private const val LEFT_TOLD_MS = 5 * 60_000L
+
+// How long the server may take to answer when we say that we left.
+private const val ANSWER_WAIT_MS = 10_000L
+
+// How often to ask for a seat, a second apart, while the one we left is not yet free.
+private const val LEAVE_TRIES = 20
+
 private const val MAX_PLAYERS = 4
 
 private fun timeWords(seconds: Int): String {
@@ -279,6 +298,7 @@ class GameSession(
     // find-match is sent and not called off by the server: it may seat us even after we gave up the search
     private var searchAsked = false
     private var joinedRoomName: String? = null
+    private var leaveTries = 0
     private var cardsInTrick = 0
     private var trickPoints = 0
     private var pointsTaken = mutableListOf(0, 0, 0, 0) // accumulated per view index
@@ -319,6 +339,15 @@ class GameSession(
     }
 
     fun storedPlayerName(): String? = store.playerName
+
+    // the seat we gave up, while the server can still have us in it
+    private fun leftSeat(): LeftSeat? {
+        val left = store.left ?: return null
+        val worth = if (left.told) LEFT_TOLD_MS else if (left.room != null) LOBBY_WORTH_RETURNING_MS else LEFT_MATCH_MS
+        if (System.currentTimeMillis() - left.at <= worth) return left
+        store.left = null
+        return null
+    }
 
     private fun persistentPlayerId(): String {
         val existing = store.playerId
@@ -398,6 +427,7 @@ class GameSession(
             if (!silent) callbacks.updateRequired(it)
             return
         }
+        leaveTries = 0
         if (live) {
             // The name may have been edited since this connection was made.
             rename(playerName)
@@ -730,13 +760,17 @@ class GameSession(
 
     // Give up, from the reconnecting screen, on the match or the table we were
     // on our way back to. A retry may be mid-flight (its socket may even be
-    // live again) — turn it into an explicit leave; otherwise just forget the
-    // stored seat and let it expire in its server-side grace window.
+    // live again): it's said there if so, and on the next connection if not.
     fun stopReturning() {
         retryJob?.cancel()
         val lobby = store.lobby
         val wasMatch = store.activeMatch != null
-        if (wasMatch) leaveGame() else if (lobby != null) send(ClientCommand.LeaveRoom(lobby.room, lobby.email))
+        if (wasMatch) {
+            leaveGame()
+        } else if (lobby != null) {
+            store.left = LeftSeat(lobby.email, lobby.room, System.currentTimeMillis(), told = false)
+            send(ClientCommand.LeaveRoom(lobby.room, lobby.email))
+        }
         store.lobby = null
         teardown()
         callbacks.dispatch(GameAction.RoomLeft)
@@ -744,7 +778,9 @@ class GameSession(
         setReconnecting(null)
     }
 
+    // The connection may be gone, or dead without our knowing. So it's written down too, and the next one says it.
     private fun leaveGame() {
+        store.left = LeftSeat(store.activeMatch ?: email, null, System.currentTimeMillis(), told = false)
         store.activeMatch = null
         send(ClientCommand.LeaveGame(email))
     }
@@ -879,12 +915,16 @@ class GameSession(
     }
 
     // We have a seat at a waiting table, or in a running match: a drop or a later launch brings us back to it.
+    // The server gives a player one seat, so this proves that the one we left is gone. A note that was never
+    // delivered goes too, or it would take us out of this one.
     private fun waitingAt(room: String) {
         inRoom = true
+        store.left = null
         store.lobby = StoredLobby(email, room, System.currentTimeMillis())
     }
 
     private fun playing() {
+        store.left = null
         store.activeMatch = email
         store.lobby = null
     }
@@ -945,6 +985,7 @@ class GameSession(
         }
 
         val connected = try {
+            leftSeat()?.takeIf { !it.told }?.let { sayWeLeft(it) }
             socketFactory.connect(serverUrl)
         } catch (error: CancellationException) {
             throw error
@@ -1018,6 +1059,73 @@ class GameSession(
             heartbeat.cancel()
             reader.cancel()
         }
+    }
+
+    // A seat given up while offline is left before anything else, on a connection of its own: it may go by the
+    // name we played under then.
+    private suspend fun sayWeLeft(left: LeftSeat) {
+        val socket = socketFactory.connect(serverUrl)
+        try {
+            socket.send(encodeCommand(ClientCommand.ClientHello(CLIENT_PLATFORM, PROTOCOL_VERSION)))
+            socket.send(encodeCommand(ClientCommand.SetName(if (isRealName(displayName)) displayName else "")))
+            socket.send(encodeCommand(ClientCommand.ConnectUser(left.email, "none", persistentPlayerKey())))
+            when (answer(socket) { it == ServerEvent.UserConnected }) {
+                is ServerEvent.ServerError -> { // it won't hear us as that player, however often we ask
+                    store.left = null
+                    return
+                }
+                is ServerEvent.UpdateRequired -> return // the connection that follows hears it too
+                else -> {}
+            }
+            // a waiting table may have become a match since we last heard of it
+            socket.send(encodeCommand(ClientCommand.LeaveGame(left.email)))
+            answer(socket) { it == ServerEvent.LeaveAnswered }
+            if (left.room != null) {
+                socket.send(encodeCommand(ClientCommand.LeaveRoom(left.room, left.email)))
+                answer(socket) { it == ServerEvent.RoomLeft }
+            }
+            store.left = left.copy(at = System.currentTimeMillis(), told = true)
+        } finally {
+            socket.close()
+        }
+    }
+
+    // Waits for this answer, or a refusal, and drops whatever comes before it.
+    private suspend fun answer(socket: GameSocket, wanted: (ServerEvent) -> Boolean): ServerEvent =
+        withTimeoutOrNull(ANSWER_WAIT_MS) {
+            while (true) {
+                val frame = socket.incoming.receiveCatching().getOrNull() ?: break
+                val event = decodeServerEvent(frame) ?: continue
+                if (wanted(event) || event is ServerEvent.ServerError || event is ServerEvent.UpdateRequired) {
+                    return@withTimeoutOrNull event
+                }
+            }
+            null
+        } ?: throw SocketError("the server didn't answer")
+
+    // The server says that our old seat isn't free yet. Returns true when we've asked often enough.
+    private suspend fun askAgainSoon(): Boolean {
+        if (++leaveTries > LEAVE_TRIES) {
+            searching = false
+            goIdle()
+            callbacks.status("Your last table is still finishing. Try again in a moment.")
+            return true
+        }
+        callbacks.status("Leaving your last match…")
+        val intent = pendingIntent
+        val room = joinedRoomName
+        delay(1_000)
+        val calledOff = intent == SessionIntent.FIND_MATCH && !searching
+        if (calledOff || pendingIntent != intent || joinedRoomName != room) return false
+        // a bot taking our old seat takes it over whole, so say again who we are
+        send(ClientCommand.ConnectUser(email, "none", persistentPlayerKey()))
+        if (intent == SessionIntent.FIND_MATCH) {
+            callbacks.status("")
+            send(ClientCommand.FindMatch(email))
+        } else {
+            issueIntent(intent, room)
+        }
+        return false
     }
 
     private fun issueIntent(intent: SessionIntent, joinRoom: String?) {
@@ -1145,7 +1253,10 @@ class GameSession(
 
             ServerEvent.RemovedFromRoom -> if (inRoom) exitRoom("The host removed you from the table.")
 
-            ServerEvent.GameAborted -> if (inRoom) exitRoom("A player disconnected — the game was abandoned.")
+            // the match we left may end only once we sit at the next table
+            ServerEvent.GameAborted -> if (inRoom && !(leaveTries > 0 && callbacks.getModel().phase == GamePhase.LOBBY)) {
+                exitRoom("A player disconnected — the game was abandoned.")
+            }
 
             is ServerEvent.StartGameFailed -> {
                 val away = event.away.orEmpty()
@@ -1395,7 +1506,8 @@ class GameSession(
             }
 
             // the start screen lists no tables now; an invite link names its table
-            is ServerEvent.ActiveRooms, is ServerEvent.ProtocolOk, ServerEvent.RoomJoined, is ServerEvent.Ignored -> {}
+            is ServerEvent.ActiveRooms, is ServerEvent.ProtocolOk, ServerEvent.RoomJoined, ServerEvent.UserConnected,
+            ServerEvent.LeaveAnswered, is ServerEvent.Ignored -> {}
         }
         return false
     }
@@ -1457,7 +1569,7 @@ class GameSession(
         )
     }
 
-    private fun handleServerError(message: String): Boolean {
+    private suspend fun handleServerError(message: String): Boolean {
         val friendly = linkedMapOf(
             "already-in-match" to "You're still in a match — taking you back to it…",
             "user-not-connected" to "The server lost track of you. Try again in a moment.",
@@ -1474,6 +1586,11 @@ class GameSession(
         // our match is there but not up yet, and the server hangs up next: the way back asks again
         if (message.contains("match-not-ready")) return false
         val match = friendly.keys.firstOrNull { message.contains(it) }
+        // a match we have just left can hold us a moment longer
+        val sitting = pendingIntent != SessionIntent.REJOIN && pendingIntent != SessionIntent.STANDINGS
+        if ((match == "already-in-match" || match == "user-not-connected") && !inRoom && sitting && leftSeat() != null) {
+            return askAgainSoon()
+        }
         callbacks.status(if (match != null) friendly.getValue(match) else "Server rejected that: $message")
         // the server refused to seat us elsewhere while our match still
         // runs — go claim that seat instead of arguing
@@ -1489,6 +1606,7 @@ class GameSession(
             store.playerId = null
             store.activeMatch = null
             store.lobby = null
+            store.left = null
             goIdle()
             return true
         }

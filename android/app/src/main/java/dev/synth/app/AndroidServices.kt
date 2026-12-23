@@ -3,6 +3,7 @@ package dev.synth.app
 import android.content.Context
 import dev.synth.core.GameSocket
 import dev.synth.core.GameSocketFactory
+import dev.synth.core.LeftSeat
 import dev.synth.core.SessionStore
 import dev.synth.core.SocketError
 import dev.synth.core.StoredLobby
@@ -48,6 +49,17 @@ class PrefsStore(context: Context) : SessionStore {
             .putString("lobby-player", value?.email)
             .putString("lobby-room", value?.room)
             .putLong("lobby-at", value?.at ?: 0L)
+            .apply()
+    override var left: LeftSeat?
+        get() {
+            val email = prefs.getString("left-player", null) ?: return null
+            return LeftSeat(email, prefs.getString("left-room", null), prefs.getLong("left-at", 0L), prefs.getBoolean("left-told", false))
+        }
+        set(value) = prefs.edit()
+            .putString("left-player", value?.email)
+            .putString("left-room", value?.room)
+            .putLong("left-at", value?.at ?: 0L)
+            .putBoolean("left-told", value?.told ?: false)
             .apply()
 
     var reduceMotion: Boolean

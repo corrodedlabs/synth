@@ -267,6 +267,9 @@ sealed interface ServerEvent {
     data object SearchCancelled : ServerEvent
     data class ServerError(val message: String) : ServerEvent
 
+    data object UserConnected : ServerEvent // the answer to connect-user
+    data object LeaveAnswered : ServerEvent // to leave-game: we're out, or there was no match to leave
+
     // Answers to client-hello.
     data class ProtocolOk(val version: Int) : ServerEvent
     data class UpdateRequired(val minVersion: Int) : ServerEvent
@@ -319,6 +322,8 @@ fun decodeServerExpr(expr: SExpr, trimmed: String = writeSExpr(expr)): ServerEve
     if (isSym(expr, "room-joined")) return ServerEvent.RoomJoined
     if (isSym(expr, "room-left")) return ServerEvent.RoomLeft
     if (isSym(expr, "search-cancelled")) return ServerEvent.SearchCancelled
+    if (isSym(expr, "user-connected") || isSym(expr, "user-reconnected")) return ServerEvent.UserConnected
+    if (isSym(expr, "not-in-a-game")) return ServerEvent.LeaveAnswered
     val ignored = ServerEvent.Ignored(trimmed)
     if (expr !is SList || expr.items.isEmpty()) return ignored
     val head = expr.items[0] as? Sym ?: return ignored
@@ -326,6 +331,8 @@ fun decodeServerExpr(expr: SExpr, trimmed: String = writeSExpr(expr)): ServerEve
 
     when (head.name) {
         "session-replaced" -> return ServerEvent.SessionReplaced
+
+        "leaving" -> return ServerEvent.LeaveAnswered
 
         "table-name" -> {
             val name = rest.getOrNull(0) as? SStr ?: return ignored
