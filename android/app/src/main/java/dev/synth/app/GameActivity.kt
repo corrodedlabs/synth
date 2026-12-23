@@ -33,6 +33,8 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import dev.synth.app.ui.BackLayers
 import dev.synth.app.ui.GameScreens
 import dev.synth.app.ui.UnsupportedScreen
+import dev.synth.core.AppLink
+import dev.synth.core.readAppLink
 import org.json.JSONObject
 import org.libsdl.app.SDLActivity
 
@@ -154,7 +156,7 @@ class GameActivity : SDLActivity(), LifecycleOwner, SavedStateRegistryOwner {
         gpuProblem?.let { problem ->
             // Only in logcat: nothing leaves the phone.
             Log.i("synth", "this phone can't run the table: $problem")
-            inviteRoom = roomFrom(intent)
+            handleLink(intent)
             // This replaces SDL's view before the window first draws. SDL starts its native thread, and
             // with it the GPU, only once its surface exists, so neither ever starts.
             setContentView(composeView { UnsupportedScreen(problem) { openWebGame(this@GameActivity, inviteRoom) } })
@@ -181,7 +183,7 @@ class GameActivity : SDLActivity(), LifecycleOwner, SavedStateRegistryOwner {
 
         if (BuildConfig.DEBUG) intent.getStringExtra("server")?.let(controller::useServer)
         controller.resync()
-        handleJoin(intent)
+        handleLink(intent)
         controller.start()
         updates.start()
         // By then the table has drawn and measured its frame rate.
@@ -194,7 +196,7 @@ class GameActivity : SDLActivity(), LifecycleOwner, SavedStateRegistryOwner {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (gpuProblem != null) roomFrom(intent)?.let { inviteRoom = it } else handleJoin(intent)
+        handleLink(intent)
     }
 
     /** Display size, or a fold onto the other screen: the overlay follows by itself, and the table is told. */
@@ -273,15 +275,17 @@ class GameActivity : SDLActivity(), LifecycleOwner, SavedStateRegistryOwner {
         return true
     }
 
-    private fun handleJoin(intent: Intent?) {
-        roomFrom(intent)?.let(controller::offerJoin)
-    }
-
-    /** The table in an invite link: 28.corrodedlabs.com/?join=ROOM (or respawnfi.com, from before) or synth28://join/ROOM. */
-    private fun roomFrom(intent: Intent?): String? {
-        val data = intent?.data ?: return null
-        val room = data.getQueryParameter("join") ?: data.lastPathSegment
-        return room?.takeIf { it.isNotBlank() }
+    /** The link that opened the app: an invite, or a page of the website, which this app claims but can't show. */
+    private fun handleLink(intent: Intent?) {
+        when (val link = readAppLink(intent?.dataString)) {
+            is AppLink.Invite -> if (gpuProblem != null) inviteRoom = link.room else controller.offerJoin(link.room)
+            is AppLink.Page -> {
+                // Coming back from the recent apps brings the old link along.
+                val old = intent!!.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+                if (!old) openWebUrl(this, link.url)
+            }
+            null -> Unit
+        }
     }
 
     private fun composeView(content: @Composable () -> Unit) = ComposeView(this).apply {

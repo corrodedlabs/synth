@@ -29,8 +29,8 @@ fun openFullRules(context: Context) {
     openWebUrl(context, RULES_URL)
 }
 
-/** Opens a 28.corrodedlabs.com page in a browser Custom Tab, bypassing this app's App Links handler. */
-private fun openWebUrl(context: Context, rawUrl: String) {
+/** Opens a website page in a browser Custom Tab, bypassing this app's App Links handler. */
+fun openWebUrl(context: Context, rawUrl: String) {
     val url = Uri.parse(rawUrl)
     val browser = browserPackage(context)
     if (browser == null) {

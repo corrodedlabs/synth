@@ -55,6 +55,8 @@ import kotlinx.coroutines.SupervisorJob
 const val TRUMP_REVEAL_MS = 2_300L
 // How long "Time's up" stays on the table after the server plays a card for us.
 const val TIMED_OUT_MS = 2_200L
+// How long the note about an invite opened mid-game stays.
+const val INVITE_NOTE_MS = 6_000L
 // Longer than a connection attempt takes to give up (HANDSHAKE_MS).
 const val STANDINGS_WAIT_MS = 15_000L
 // The last seconds of our turn show beside "Your turn"; before then the clock stays out of the way.
@@ -141,6 +143,11 @@ class GameController(context: Context) : SessionCallbacks {
     var tableNote by mutableStateOf<String?>(null)
         private set
     private var joinCheck: Job? = null
+    // An invite opened while a match may be coming back: offered only if it doesn't.
+    private var heldInvite: String? = null
+    // Why an invite opened in the middle of a game goes nowhere, shown over whatever is on screen.
+    var inviteNote by mutableStateOf<String?>(null)
+        private set
     val bidNotes = mutableStateListOf<BidNote>()
     val emotes = mutableStateListOf<EmoteNote>()
     var arrangement by mutableStateOf<ArrangementPreset?>(null)
@@ -287,8 +294,8 @@ class GameController(context: Context) : SessionCallbacks {
     fun foreground() = session.nudge()
 
     // What the screens can ask for.
-    fun createTable(name: String, target: Int) { click(); tableNote = null; syncSavedName(name); session.createTable(name, target) }
-    fun playOnline(name: String) { click(); tableNote = null; syncSavedName(name); session.findMatch(name) }
+    fun createTable(name: String, target: Int) { click(); dismissJoin(); syncSavedName(name); session.createTable(name, target) }
+    fun playOnline(name: String) { click(); dismissJoin(); syncSavedName(name); session.findMatch(name) }
     fun cancelSearch() { click(); session.cancelSearch() }
     fun playBotsNow() { click(); session.playBotsNow() }
     fun joinByLink(name: String, room: String) {
@@ -323,8 +330,24 @@ class GameController(context: Context) : SessionCallbacks {
         }
     }
 
-    /** An invite link opened the app: ask about its table before offering to join it. */
+    /**
+     * An invite link opened the app: ask about its table before offering to join it. In the middle of a game it
+     * only gets a note, since leaving a match for it would cost three others theirs.
+     */
     fun offerJoin(room: String) {
+        val phase = current.phase
+        if (phase == GamePhase.FINISHED) {
+            session.goHome()
+        } else if (phase != GamePhase.IDLE && phase != GamePhase.CONNECTING) {
+            showInviteNote(phase)
+            return
+        } else if (session.storedActiveMatch() != null) {
+            heldInvite = room
+            return
+        } else if (phase == GamePhase.CONNECTING) {
+            showInviteNote(phase)
+            return
+        }
         joinTarget = room
         joinStatus = null
         tableNote = null
@@ -332,7 +355,31 @@ class GameController(context: Context) : SessionCallbacks {
         explainTable(room, refused = false)
     }
 
+    // The match an invite waited for came back, or didn't.
+    private fun settleHeldInvite() {
+        val room = heldInvite ?: return
+        val phase = current.phase
+        if (phase == GamePhase.IDLE && session.storedActiveMatch() == null) {
+            heldInvite = null
+            handler.post { offerJoin(room) }
+        } else if (phase != GamePhase.IDLE && phase != GamePhase.CONNECTING) {
+            heldInvite = null
+            showInviteNote(phase)
+        }
+    }
+
+    private fun showInviteNote(phase: GamePhase) {
+        val note = when (phase) {
+            GamePhase.LOBBY, GamePhase.CONNECTING -> "You're already at a table. Leave it, then open the invite again."
+            GamePhase.SEARCHING -> "You're already finding players. Cancel, then open the invite again."
+            else -> "You're in a match. Open the invite again when it's over."
+        }
+        inviteNote = note
+        handler.postDelayed({ if (inviteNote === note) inviteNote = null }, INVITE_NOTE_MS)
+    }
+
     fun dismissJoin() {
+        heldInvite = null
         joinCheck?.cancel()
         joinChecking = false
         joinTarget = null
@@ -545,6 +592,7 @@ class GameController(context: Context) : SessionCallbacks {
         current = gameReducer(current, action)
         uiModel = current
         present(action, before)
+        settleHeldInvite()
     }
 
     private fun clearMoments() {

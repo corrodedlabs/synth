@@ -110,6 +110,13 @@ Play shows the message with it. Release bundles carry the native libraries' func
 `adb shell am broadcast -n com.respawnfi.twentyeight/dev.synth.app.DebugBridge --es cmd fatal`, then
 `adb logcat -b crash -d`.
 
+## Links into the app
+
+The app claims every link on the two web hosts, since Android can't tell an invite (`/?join=ROOM`) from a page
+by its query. `readAppLink` in `android/core` sorts them: an invite, `synth28://join/ROOM` included, is offered
+on the start screen, and any other page goes to the browser by name, so it can't come back here. In the middle
+of a game an invite only shows a note.
+
 ## The protocol version
 
 The app sends `(client-hello "android" <version>)` when it connects, using `PROTOCOL_VERSION` in

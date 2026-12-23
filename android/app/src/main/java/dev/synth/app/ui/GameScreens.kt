@@ -188,6 +188,15 @@ fun GameScreens(controller: GameController, backLayers: BackLayers, shareInvite:
         if (showingHelp && controller.updateRequiredVersion == null && !controller.isReconnecting) {
             HowToPlayOverlay(onClose = { showingHelp = false })
         }
+        controller.inviteNote?.let { note ->
+            Panel(
+                Modifier.align(Alignment.TopCenter).windowInsetsPadding(MenuInsets).padding(top = 64.dp, start = 20.dp, end = 20.dp)
+                    .widthIn(max = 360.dp).testTag("invite-note"),
+                fill = PaperLight,
+                padding = 12.dp,
+                entering = true,
+            ) { Txt(note, size = 17) }
+        }
     }
     }
 }
