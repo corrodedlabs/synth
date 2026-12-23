@@ -10,6 +10,7 @@ import type { HandResultCopy } from "./HudModel";
 import { inSentence, limitName, monogram } from "./nameText";
 import { memberDisplayName, playerProfile } from "./PlayerProfile";
 import type { PlayerProfile } from "./PlayerProfile";
+import { FocusKeeper } from "./FocusKeeper";
 import { suitGlyph } from "./ScoreHud";
 
 export { memberDisplayName } from "./PlayerProfile";
@@ -48,6 +49,12 @@ export interface UiCallbacks {
   readonly onArrangeDone: () => void;
   // the button on a holding screen: leave, or call off, what we are waiting to get to
   readonly onStopWaiting: () => void;
+  // for a screen reader
+  readonly say: (text: string) => void;
+  // the button of the card the keyboard goes to, while there are cards in hand
+  readonly handTarget: () => HTMLElement | null;
+  // puts down a card being moved by keyboard; false if there is none
+  readonly releaseCard: () => boolean;
 }
 
 const YOUR_TURN = "Your turn";
@@ -80,6 +87,7 @@ export interface Notice {
 }
 
 export const SEAT_NAMES = ["You", "Right", "Partner", "Left"] as const;
+const SEAT_PLACES = ["here", "on your right", "opposite you", "on your left"] as const;
 
 const MODE_KEY = "game28-match-length";
 const MAX_BID = 28;
@@ -108,6 +116,15 @@ export const EMOTES: Record<string, string> = {
   think: "🤔",
   laugh: "😂",
   fire: "🔥",
+};
+
+const EMOTE_WORDS: Record<string, string> = {
+  nice: "thumbs up",
+  ouch: "ouch",
+  wow: "wow",
+  think: "thinking",
+  laugh: "laughing",
+  fire: "fire",
 };
 
 const NAME_REFUSED = "Please pick another name";
@@ -235,6 +252,7 @@ export class UiOverlay {
   private abandonPanel = element("abandon-panel");
   private abandonText = element("abandon-text");
   private reconnectPanel = element("reconnect-panel");
+  private saidWaiting: string | null = null;
   private noticeLayer = element("notice");
   private notice: Notice | null = null;
   private leaderboardPanel = element("leaderboard-panel");
@@ -258,6 +276,7 @@ export class UiOverlay {
   // The search's countdown: what the server last said, and when it said it.
   private searchClock: { secondsLeft: number; at: number } | null = null;
   private searchTimer: number | null = null;
+  private botAsked = false;
   private seatedMembers: ReadonlySet<string> = new Set();
   private statusTimer: number | null = null;
   private tableMomentTimer: number | null = null;
@@ -270,8 +289,13 @@ export class UiOverlay {
   private shareResetTimer: number | null = null;
   private joinTarget: string | null = null;
   private currentRoomName: string | null = null;
+  readonly focus: FocusKeeper;
 
   constructor(private callbacks: UiCallbacks) {
+    this.focus = new FocusKeeper(callbacks.handTarget, () => this.escape());
+    document.addEventListener("keydown", () => {
+      if (this.tableMoment.classList.contains("dismissible")) this.hideTableMoment();
+    });
     // The opening-hand cue should be easy to read, without making the player
     // wait for it before bidding. Let their next tap/click dismiss it and
     // continue to the control they intended to use.
@@ -383,7 +407,10 @@ export class UiOverlay {
       if (!this.leaveMatchButton.classList.contains("armed")) {
         this.leaveMatchButton.classList.add("armed");
         this.leaveMatchButton.textContent = this.leaveArmPrompt;
-        this.leaveArmTimer = window.setTimeout(() => this.disarmLeaveMatch(), 4000);
+        // time to hear it, for those who can't see it
+        const seconds = this.focus.active ? 10 : 4;
+        callbacks.say(`${this.leaveArmPrompt} Press again to leave.`);
+        this.leaveArmTimer = window.setTimeout(() => this.disarmLeaveMatch(), seconds * 1000);
         return;
       }
       this.disarmLeaveMatch();
@@ -530,9 +557,10 @@ export class UiOverlay {
       const button = document.createElement("button");
       button.type = "button";
       button.textContent = glyph;
+      button.setAttribute("aria-label", EMOTE_WORDS[id] ?? id);
       button.dataset.emote = id;
       button.addEventListener("click", () => {
-        this.hide(this.emoteStrip);
+        this.closePopovers();
         callbacks.onEmote(id);
       });
       this.emoteStrip.append(button);
@@ -546,6 +574,21 @@ export class UiOverlay {
     if (!opening) return;
     this.show(panel);
     trigger.setAttribute("aria-expanded", "true");
+  }
+
+  // Escape closes what is on top, if it can be closed.
+  private escape() {
+    const showing = (id: string) => !element(id).classList.contains("hidden");
+    if (!this.noticeLayer.classList.contains("hidden")) return;
+    if (showing("help-panel")) return element("help-close").click();
+    if (showing("leaderboard-panel")) return element("leaderboard-close").click();
+    if ([this.menuPanel, this.emoteStrip, this.arrangePanel].some((panel) => !panel.classList.contains("hidden"))) {
+      this.disarmLeaveMatch();
+      return this.closePopovers();
+    }
+    if (this.callbacks.releaseCard()) return;
+    if (this.arrangeButton.classList.contains("active")) return this.callbacks.onArrangeDone();
+    if (!this.startScreen.classList.contains("hidden") && showing("friends-setup")) this.showFriendsSetup(false);
   }
 
   closePopovers() {
@@ -592,6 +635,7 @@ export class UiOverlay {
   }
 
   private clearNameError() {
+    this.playerNameInput.removeAttribute("aria-invalid");
     this.playerNameInput.classList.remove("invalid");
     this.hide(this.nameError);
   }
@@ -603,6 +647,7 @@ export class UiOverlay {
       return true;
     }
     this.playerNameInput.classList.add("invalid");
+    this.playerNameInput.setAttribute("aria-invalid", "true");
     this.show(this.nameError);
     this.playerNameInput.focus();
     return false;
@@ -686,8 +731,9 @@ export class UiOverlay {
       })
     );
     const humans = Math.max(1, Math.min(4, search.found));
-    this.searchFoundLine.textContent =
-      humans === 1 ? "Looking for players online" : `${humans} of 4 players found`;
+    const found = humans === 1 ? "Looking for players online" : `${humans} of 4 players found`;
+    // written only when it changes, since that is when it is read out
+    if (this.searchFoundLine.textContent !== found) this.searchFoundLine.textContent = found;
     this.searchClock =
       search.secondsLeft === null ? null : { secondsLeft: search.secondsLeft, at: performance.now() };
     this.tickSearch();
@@ -803,6 +849,7 @@ export class UiOverlay {
     if (!glyph) return;
     const bubble = document.createElement("div");
     bubble.className = "emote-bubble";
+    bubble.setAttribute("aria-hidden", "true");
     bubble.dataset.emote = emote;
     bubble.textContent = glyph;
     bubble.style.left = `${x}px`;
@@ -835,9 +882,16 @@ export class UiOverlay {
     element("reconnect-abandon").textContent = button;
     this.reconnectPanel.classList.toggle("leaves", button !== "Cancel");
     this.show(this.reconnectPanel);
+    window.setTimeout(() => {
+      const showing = !this.reconnectPanel.classList.contains("hidden") && element("reconnect-title").textContent === title;
+      if (!showing || this.saidWaiting === title) return; // once, however many tries it takes
+      this.saidWaiting = title;
+      this.callbacks.say(`${title}. ${text}`);
+    }, 1_000);
   }
 
   hideWaiting() {
+    this.saidWaiting = null;
     this.hide(this.reconnectPanel);
   }
 
@@ -878,6 +932,8 @@ export class UiOverlay {
     const host = model.members[model.members.length - 1];
     const seats = lobbySeats(model.members, selfEmail, model.lobbySeats);
     const full = model.members.length >= 4;
+    const wasInList = this.botAsked || this.seatList.contains(document.activeElement);
+    this.botAsked = false;
     this.seatList.innerHTML = "";
     let offered = false;
     for (const seat of seats) {
@@ -897,6 +953,7 @@ export class UiOverlay {
           }
           offered = true;
           button.textContent = "Add a bot";
+          button.setAttribute("aria-label", `Add a bot ${SEAT_PLACES[seat.view]}`);
           button.classList.remove("hidden");
           button.disabled = false;
           if (seat.seat === undefined) delete button.dataset.seat;
@@ -957,6 +1014,11 @@ export class UiOverlay {
     this.leaveTableButton.textContent = model.isHost ? "Close table" : "Leave table";
 
     this.show(this.lobbyPanel);
+    // the button pressed went with the old list
+    if (wasInList) {
+      const next = this.seatList.querySelector<HTMLElement>("button:not(.kick-button):not(:disabled)");
+      (next ?? (full && model.isHost ? this.startGameButton : this.lobbyTitle)).focus({ preventScroll: true });
+    }
   }
 
   hideLobby() {
@@ -983,6 +1045,7 @@ export class UiOverlay {
 
   // One tap, one bot: the seat stops offering until the server answers.
   private seatBot(button: HTMLButtonElement) {
+    this.botAsked = document.activeElement === button; // a button turned off loses the focus
     button.disabled = true;
     const seat = button.dataset.seat;
     this.callbacks.onAddBot(seat === undefined ? undefined : Number(seat));
@@ -1184,7 +1247,9 @@ export class UiOverlay {
     this.chosenBid = value;
     this.bidConfirmHint = touched;
     for (const chip of this.bidChips.querySelectorAll<HTMLElement>("[data-bid]")) {
-      chip.setAttribute("aria-pressed", String(Number(chip.dataset.bid) === value));
+      const chosen = Number(chip.dataset.bid) === value;
+      chip.setAttribute("aria-pressed", String(chosen));
+      chip.tabIndex = chosen ? 0 : -1; // the arrow keys go to the others
     }
     this.showChosenBid(value);
   }
@@ -1319,6 +1384,7 @@ export class UiOverlay {
       this.playHintTimer = null;
     }
     this.playHintEl.textContent = message;
+    this.callbacks.say(message);
     this.show(this.playHintEl);
     this.playHintTimer = window.setTimeout(() => this.hidePlayHint(), durationMs);
   }
@@ -1361,6 +1427,7 @@ export class UiOverlay {
       if (own !== null && Math.min(own, server === null ? own : server - 1) <= 0) return this.triggerNextHand();
       const left = own ?? (server !== null && server <= DEAL_CLOCK_SECONDS ? server : null);
       this.nextHandButton.textContent = left === null ? "Next hand" : `Next hand (${left})`;
+      this.nextHandButton.setAttribute("aria-label", "Next hand"); // not read again every second
     } else if (this.resultWait.textContent?.startsWith(HOST_DEALS)) {
       this.resultWait.textContent =
         server !== null && server <= DEAL_CLOCK_SECONDS ? `${HOST_DEALS} ${server}` : HOST_DEALS;
@@ -1511,6 +1578,8 @@ export class UiOverlay {
     medallion.append(disc, enso, sheen, overlay);
 
     this.kintsugiHero.replaceChildren(rays, fan, medallion);
+    rays.setAttribute("aria-hidden", "true");
+    fan.setAttribute("aria-hidden", "true");
     this.kintsugiHero.onclick = () => {
       this.kintsugiHero.classList.add("flick");
       window.setTimeout(() => this.kintsugiHero.classList.remove("flick"), 360);
