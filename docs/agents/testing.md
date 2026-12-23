@@ -9,7 +9,8 @@ suites, headless — on each push.
 1. **Racket unit** — `raco test game.rkt` (dealing, bidding, trick
    resolution incl. trump-exposure timing, scoring), `raco test client.rkt`
    (bot bidding/trump/play heuristics), and `raco test storage.rkt`
-   (persistence rows, history, leaderboard, search log), plus the report
+   (persistence rows, history, leaderboard, search log), `raco test names.rkt`
+   (what players may call themselves), plus the report
    scripts, `raco test rows-tests.rkt searches.rkt abandonments.rkt` (these need
    the `sqlite3` command), and
    `raco test listener.rkt` (limits on what a connection may send).

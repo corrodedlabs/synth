@@ -45,6 +45,8 @@ jobs:
         run: raco test game.rkt
       - name: Bot heuristic unit tests
         run: raco test client.rkt
+      - name: Player name unit tests
+        run: raco test names.rkt
       - name: Storage unit tests
         run: raco test storage.rkt
       # rows.sh runs on it, here as on fly.io

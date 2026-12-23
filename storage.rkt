@@ -26,6 +26,8 @@
          claim-player-id!
          unnamed-player?
          display-player-name
+         save-player-name!
+         chosen-player-name
          +hand-win-points+
          +match-win-quick-points+
          +match-win-classic-points+
@@ -49,6 +51,7 @@
 (require racket/date)
 (require racket/list)
 (require racket/string)
+(require (only-in "./names.rkt" clean-player-name))
 
 ;; the worker's job channel, or #f when storage is off
 (define *jobs* (box #f))
@@ -105,6 +108,14 @@
                         (substring spaced 1))))
       (else clean))))
 
+;; a saved name as others see it: a chosen one is already as its player wrote it
+(define (shown-name name chosen?)
+  (cond
+    (chosen? name)
+    (else
+     (define clean (clean-player-name (display-player-name name)))
+     (if (string=? clean "") "Player" clean))))
+
 ;; ---------------------------------------------------------------------
 ;; worker plumbing: jobs are (cons reply-channel-or-#f proc-of-connection);
 ;; a dead disk must never take the game down with it
@@ -148,6 +159,7 @@
         (query-exec connection "PRAGMA journal_mode=WAL")
         (query-exec connection "PRAGMA busy_timeout=2000")
         (for-each (λ (ddl) (query-exec connection ddl)) +schema+)
+        (add-chosen-names! connection)
         (add-standings-totals! connection)
         (backfill-standings-events! connection)
         (set-box! *jobs* jobs)
@@ -218,11 +230,14 @@
       completed INTEGER NOT NULL DEFAULT 0,
       abandoned INTEGER NOT NULL DEFAULT 0,
       PRIMARY KEY (day, platform))"
-   ;; Latest chosen display name per stable player id (updated on play or rename).
+   ;; Latest display name per stable player id. chosen: 1 for one the player gave
+   ;; as it is (save-player-name!), 0 for the plain letters in front of an email,
+   ;; which is all that older apps send (updated on play or rename).
    "CREATE TABLE IF NOT EXISTS player_names (
       player_id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
-      updated_at INTEGER NOT NULL)"
+      updated_at INTEGER NOT NULL,
+      chosen INTEGER NOT NULL DEFAULT 0)"
    ;; The secret that proves a player id is theirs, hashed: see claim-player-id!
    "CREATE TABLE IF NOT EXISTS player_keys (
       player_id TEXT PRIMARY KEY,
@@ -255,14 +270,37 @@
    "CREATE INDEX IF NOT EXISTS idx_match_abandonments_at
       ON match_abandonments (at)"))
 
+;; databases from before players' names had a field of their own
+(define (add-chosen-names! c)
+  (unless (query-maybe-value c "SELECT 1 FROM pragma_table_info('player_names') WHERE name = 'chosen'")
+    (query-exec c "ALTER TABLE player_names ADD COLUMN chosen INTEGER NOT NULL DEFAULT 0")))
+
+;; the name in front of an email, which never replaces a chosen one
 (define (upsert-player-name! c id name now)
   (unless (or (string=? id "") (unnamed-player? name))
     (query-exec c
                 "INSERT INTO player_names (player_id, name, updated_at)
                  VALUES ($1, $2, $3)
                  ON CONFLICT(player_id) DO UPDATE
-                 SET name = $2, updated_at = $3"
+                 SET name = $2, updated_at = $3 WHERE chosen = 0"
                 id name now)))
+
+;; the name a player gave, already cleaned (names.rkt); "" takes theirs away
+(define (save-player-name! id name #:at [now (current-seconds)])
+  (post! (λ (c)
+           (if (string=? name "")
+               (query-exec c "DELETE FROM player_names WHERE player_id = $1" id)
+               (query-exec c
+                           "INSERT INTO player_names (player_id, name, updated_at, chosen)
+                            VALUES ($1, $2, $3, 1)
+                            ON CONFLICT(player_id) DO UPDATE
+                            SET name = $2, updated_at = $3, chosen = 1"
+                           id name now)))))
+
+;; the same back, or #f
+(define (chosen-player-name id)
+  (ask #f (λ (c)
+            (query-maybe-value c "SELECT name FROM player_names WHERE player_id = $1 AND chosen = 1" id))))
 
 ;; Running totals of standings_events, so that nobody has to add up the whole
 ;; history to show the standings: a row per player for all time (day -1) and one
@@ -338,7 +376,7 @@
                     (list +all-time+)))))
   (apply query-rows c
          (format "SELECT t.player_id, COALESCE(pn.name, t.name), points, played, won,
-                         hands_played, hands_won
+                         hands_played, hands_won, COALESCE(pn.chosen, 0) = 1
                   FROM (~a) t LEFT JOIN player_names pn ON pn.player_id = t.player_id"
                  rows)
          arguments))
@@ -570,11 +608,11 @@
   (ask '()
        (λ (c)
          (map (λ (row)
-                (list (display-player-name (vector-ref row 0))
+                (list (shown-name (vector-ref row 0) (= 1 (vector-ref row 3)))
                       (vector-ref row 1)
                       (vector-ref row 2)))
               (query-rows c
-                          "SELECT COALESCE(pn.name, p.name), p.played, p.won
+                          "SELECT COALESCE(pn.name, p.name), p.played, p.won, COALESCE(pn.chosen, 0)
                            FROM players p
                            LEFT JOIN player_names pn ON pn.player_id = p.id
                            WHERE p.won > 0
@@ -619,6 +657,7 @@
            (define agg (make-hash))
            (for ([row (totals-since c since)])
              (hash-set! agg (vector-ref row 0) (vector->list row)))
+           (define (entry-name e) (shown-name (second e) (= 1 (eighth e))))
            (define public-eligible
              (filter (λ (e)
                        (and (> (third e) 0)
@@ -631,8 +670,7 @@
                        ((not (= (third a) (third b))) (> (third a) (third b)))
                        ((not (= (fifth a) (fifth b))) (> (fifth a) (fifth b)))
                        ((not (= (seventh a) (seventh b))) (> (seventh a) (seventh b)))
-                       (else (string-ci<? (display-player-name (second a))
-                                          (display-player-name (second b))))))))
+                       (else (string-ci<? (entry-name a) (entry-name b)))))))
            (define rank-by-id (make-hash))
            (for ([e sorted] [i (in-naturals 1)])
              (hash-set! rank-by-id (first e) i))
@@ -640,20 +678,22 @@
              (for/list ([e (take sorted (min limit (length sorted)))]
                         [i (in-naturals 1)])
                `((rank . ,i)
-                 (name . ,(display-player-name (second e)))
+                 (name . ,(entry-name e))
                  (points . ,(third e))
                  (played . ,(fourth e))
                  (won . ,(fifth e))
                  (hands-won . ,(seventh e))
                  (is-you . ,(and my-id (string=? (first e) my-id))))))
-           (define my-saved-name
-             (and my-id
-                  (let ((v (query-maybe-value c "SELECT name FROM player_names WHERE player_id = $1" my-id)))
-                    (and v (not (sql-null? v)) v))))
+           ;; (vector name chosen), or #f
+           (define my-saved
+             (and my-id (query-maybe-row c "SELECT name, chosen FROM player_names WHERE player_id = $1" my-id)))
+           (define my-saved-name (and my-saved (vector-ref my-saved 0)))
+           (define my-chosen? (and my-saved (= 1 (vector-ref my-saved 1))))
            (define my-entry (and my-id (hash-ref agg my-id #f)))
            (define my-effective-raw
              (cond
-               ((and (not (unnamed-player? my-raw))) my-raw)
+               (my-chosen? my-saved-name)
+               ((not (unnamed-player? my-raw)) my-raw)
                ((and my-saved-name (not (unnamed-player? my-saved-name))) my-saved-name)
                (my-entry (second my-entry))
                (else my-raw)))
@@ -661,7 +701,7 @@
            (define my-rank (if my-id (hash-ref rank-by-id my-id 0) 0))
            `((window . ,window-sym)
              (you . ((rank . ,my-rank)
-                     (name . ,(display-player-name my-effective-raw))
+                     (name . ,(shown-name my-effective-raw my-chosen?))
                      (named . ,my-named?)
                      (points . ,(if my-entry (third my-entry) 0))
                      (played . ,(if my-entry (fourth my-entry) 0))
@@ -1103,6 +1143,25 @@
       (check-equal? (second rows) (list "Badri" 3 1))
       (check-false (findf (λ (r) (regexp-match? #rx"bot" (first r))) rows))))
 
+  (test-case "a chosen name is shown as written, and the letters in an email don't replace it"
+    (define (row-of email)
+      (findf (λ (row) (cdr (assq 'is-you row))) (cdr (assq 'rows (standings email 'all)))))
+    ;; hidden until now: the email of a name in another script says "player"
+    (define meera "player-mee001@game.local")
+    (record-match! 'n1 500 1 'evens 2 0 (list meera "bot-1" "bot-2" "bot-3") #:target 2)
+    (check-false (row-of meera))
+    (save-player-name! "mee001" "മീര")
+    (check-equal? (cdr (assq 'name (row-of meera))) "മീര")
+    (check-equal? (cdr (assq 'name (cdr (assq 'you (standings meera 'all))))) "മീര")
+    (check-true (cdr (assq 'named (cdr (assq 'you (standings meera 'all))))))
+    (check-not-false (member (list "മീര" 1 1) (leaderboard 50)))
+    (check-equal? (chosen-player-name "mee001") "മീര")
+    (save-player-name! "jos001" "jean-josé")
+    (record-hand! 0 #t '("jean-jos-jos001@game.local" "bot-1" "bot-2" "bot-3"))
+    (standings "jean-jos-jos001@game.local" 'all)
+    (check-equal? (cdr (assq 'name (row-of "jean-jos-jos001@game.local"))) "jean-josé")
+    (check-false (chosen-player-name "aaa111")))
+
   (test-case "a rename keeps the history under the latest name"
     (record-match! 'r4 400 3 'evens 6 1
                    '("ashes-aaa111@game.local" "bot-9" "bot-10" "bot-11"))
@@ -1166,7 +1225,7 @@
   (define (added-up c since)
     (query-rows c "SELECT e.player_id, COALESCE(pn.name, MAX(e.name)), SUM(points),
                           SUM(kind = 'match'), SUM(kind = 'match' AND won = 1),
-                          SUM(kind = 'hand'), SUM(kind = 'hand' AND won = 1)
+                          SUM(kind = 'hand'), SUM(kind = 'hand' AND won = 1), COALESCE(pn.chosen, 0) = 1
                    FROM standings_events e
                    LEFT JOIN player_names pn ON pn.player_id = e.player_id
                    WHERE at >= $1 GROUP BY e.player_id ORDER BY 1"
