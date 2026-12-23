@@ -22,6 +22,7 @@
  *   clear                                  the trick disappears at once
  *   pacing <travel> <reveal> <collect> <stagger>   milliseconds
  *   motion <0|1>                           0: reduced motion, so cards are at once where they belong
+ *   density <scale>                        pixels per dp, when the phone's display size changes; main.c's
  *   sound <name>, mute <0|1>               handled by sound.c, not here
  *   dump                                   logs where every fan card is on screen, for tests
  * A card is <suit>-<rank>, such as hearts-10. Anything malformed is logged and ignored. */

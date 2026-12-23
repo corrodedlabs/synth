@@ -191,8 +191,7 @@ private enum class Popover { NONE, MENU, SORT, EMOTE }
 @Composable
 internal fun PlayOverlay(controller: GameController, onHelp: () -> Unit = {}) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val width = maxWidth
-        val height = maxHeight
+        val (width, height) = sizeNow()
         val landscape = width > height
         val model = controller.uiModel
         val pending = model.pendingRequest

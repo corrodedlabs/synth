@@ -4,6 +4,7 @@ import android.animation.AnimatorSet
 import android.animation.ObjectAnimator
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
@@ -193,10 +194,19 @@ class GameActivity : SDLActivity(), LifecycleOwner, SavedStateRegistryOwner {
         if (gpuProblem != null) roomFrom(intent)?.let { inviteRoom = it } else handleJoin(intent)
     }
 
+    /** Display size, or a fold onto the other screen: the overlay follows by itself, and the table is told. */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        sendDensity()
+    }
+
+    private fun sendDensity() = TableBridge.command("density ${resources.configuration.densityDpi / 160f}")
+
     override fun onStart() {
         // Before SDL wakes the table, so it never draws the old one.
         if (gpuProblem == null && TableBridge.away) {
             controller.tableBack()
+            sendDensity()
         }
         super.onStart()
         registry.handleLifecycleEvent(Lifecycle.Event.ON_START)

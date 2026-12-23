@@ -362,6 +362,7 @@ private fun StartScreen(
 
     PaperScreen {
         BoxWithConstraints(Modifier.fillMaxSize()) {
+            val (maxWidth, maxHeight) = sizeNow()
             val height = maxHeight
             val inset = if (maxWidth < 340.dp) 20.dp else 44.dp
             // Two columns only on a phone that's really on its side. A keyboard also makes a portrait phone wider
@@ -607,6 +608,7 @@ private fun SearchScreen(controller: GameController, typedName: String, found: B
 
     PaperScreen(Modifier.testTag("search-screen")) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
+            val (maxWidth, maxHeight) = sizeNow()
             val wide = maxWidth > maxHeight
             val tight = wide && maxHeight < LOBBY_TIGHT
             val ringHeight = (maxHeight - SEARCH_REST).coerceIn(240.dp, 360.dp)
@@ -1155,6 +1157,7 @@ private fun LobbyScreen(controller: GameController, shareInvite: (String) -> Uni
 
     PaperScreen {
         BoxWithConstraints(Modifier.fillMaxSize()) {
+            val (maxWidth, maxHeight) = sizeNow()
             val wide = maxWidth > maxHeight
             // A phone on its side has to fit it all, down to the links, without scrolling.
             val tight = wide && maxHeight < LOBBY_TIGHT
