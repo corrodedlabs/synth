@@ -6,7 +6,9 @@
       // The game moved here from respawnfi.com. A browser keeps saved settings per site, so the old name's
       // home page carries the player's (the game28- keys: their name, their seat's id, an unfinished match)
       // in the part after #, which never reaches a server. The new name takes each one only when it has
-      // none of its own, then drops the # from the address. netlify/lib/domain-move.ts sends everything else.
+      // none of its own, and only from a visit the browser says came from the old name: a link anywhere else
+      // can't fill them in. Either way it drops the # from the address. netlify/lib/domain-move.ts sends
+      // everything else.
       (function () {
         var PREFIX = "game28-";
         try {
@@ -23,6 +25,7 @@
           var found = /^#handover=(.+)$/.exec(location.hash);
           if (!found) return;
           history.replaceState(null, "", location.pathname + location.search);
+          if (!/^https:\/\/(www\.)?respawnfi\.com\//.test(document.referrer)) return;
           var data = JSON.parse(decodeURIComponent(found[1]));
           for (var name in data) {
             if (name.indexOf(PREFIX) === 0 && typeof data[name] === "string" && localStorage.getItem(name) === null)

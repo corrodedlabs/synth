@@ -108,6 +108,18 @@ you remove it from the toml; prefer keeping one source).
 - **WhatsApp caches previews** per URL, so a link that was already shared keeps
   its old preview. Test with a fresh room name.
 
+### Security headers
+
+`netlify.toml` sends a content security policy and friends with every page. It names everything the site loads
+or talks to, so these need a matching change there:
+
+- a new game server address: `VITE_SERVER_URL` and `connect-src`;
+- another crash reporter or beacon address, also when it's set in the Netlify UI: `connect-src`;
+- an edited inline `<script>` in any page: its sha256 in `script-src` (`npm test` prints the new value).
+
+`app/scripts/test-security-headers.mjs` serves a local build under its real names with these headers and plays
+a hand. A blocked request shows in the browser's console as a policy violation.
+
 ### Domains
 
 - **28.corrodedlabs.com** is the game's name. Its DNS is in Cloudflare (zone `corrodedlabs.com`): a CNAME
@@ -119,18 +131,16 @@ you remove it from the toml; prefer keeping one source).
   0.1 Android app all use it.
 - **What the old name does** is the edge function `app/netlify/edge-functions/domain-move.ts` (rules in
   `app/netlify/lib/domain-move.ts`, tested by vitest):
-  - every page, and every crawler or link-preview bot even on `/`, gets a 301 to the same path and query
-    on the new name;
-  - a person on `/` gets the page itself. The first script in `index.html` hands their `game28-` settings
-    (name, seat id, an unfinished match) to the new name after `#`, which never reaches a server, and goes
-    there. The new name takes each one only when it has none of its own.
-    `app/scripts/test-domain-move.mjs` checks that against a local build;
+  - every page, `/` included, gets a 301 to the same path and query on the new name;
+  - a copy of `/` that still runs on the old name (the first script in `index.html`) hands the player's
+    `game28-` settings (name, seat id, an unfinished match) to the new name after `#`, which never reaches a
+    server, and goes there. The new name takes each one only when it has none of its own, and only when the
+    browser says the visit came from the old name (`document.referrer`). A browser that hides where it came
+    from hands nothing over. `app/scripts/test-domain-move.mjs` checks that against a local build;
   - `/.well-known/` keeps answering on the old name, because Android checks `assetlinks.json` there without
-    following redirects. While the old name serves it, 0.1 phones keep opening old invite links in the app;
-  - the page's own files (`/assets/`, `/fonts/`, …) keep answering too, so an old page that's still loading
-    keeps working until its script moves it on.
-- **Retiring the hand-over:** once few people still arrive on the old name's home page, give `/` the same
-  301 as everything else (drop the `/` case in `domain-move.ts`) and remove the script from `index.html`.
+    following redirects. While the old name serves it, 0.1 phones keep opening old invite links in the app.
+- **Retiring the hand-over:** `/` on the old name already gets the 301, so new visits never run the script.
+  It can be removed from `index.html`, with its check and its sha256 in `netlify.toml`.
 - **Search Console:** the new name has its own property and sitemap; respawnfi.com's property has had a
   Change of Address to it.
 
