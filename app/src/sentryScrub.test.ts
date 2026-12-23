@@ -98,3 +98,18 @@ describe("what an error report may carry", () => {
     expect(scrubText("Al called Also, al. Été été-1", ["Al", "Été"])).toBe("[removed] called Also, [removed]. [removed] [removed]-1");
   });
 });
+
+it("takes out a name written as it is in an address", () => {
+  expect(scrubText("GET /table/Jos%C3%A9%20K. failed", ["José K."])).toBe("GET /table/[removed] failed");
+});
+
+it("drops the variables a stack frame could carry", () => {
+  const event = { exception: { values: [{ stacktrace: { frames: [{ function: "seat", vars: { me: "Asha" } }] } }] } };
+  expect(JSON.stringify(scrubEvent(event, ["Asha"]))).toBe(
+    '{"exception":{"values":[{"stacktrace":{"frames":[{"function":"seat"}]}}]}}'
+  );
+});
+
+it("still cleans a report when a name ends in half an emoji", () => {
+  expect(scrubText("no seat for Asha\ud83d here", ["Asha\ud83d"])).toBe("no seat for [removed] here");
+});

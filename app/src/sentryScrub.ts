@@ -29,13 +29,22 @@ export function privateWords(): string[] {
 // An invite link holds a table's name after ?, and a move from respawnfi.com the saved settings after #.
 const withoutQuery = (text: string) => text.replace(/[?#][\w-]+=[^\s"<>]*/g, "");
 
+function asInAddress(word: string): string {
+  try {
+    return encodeURIComponent(word);
+  } catch {
+    return word; // half an emoji can't be written in an address
+  }
+}
+
 export function scrubText(text: string, words: readonly string[]): string {
   let clean = withoutQuery(text)
     // a page element's own words: a button's label can name a player
     .replace(/\[(?:aria-label|title|alt|name|type)=".*?"\](?=[.[\s>]|$)/g, "")
     // these protocol errors quote the server's message
     .replace(/(not a card|malformed card|unexpected room member|unsupported reader syntax)\b[^]*/, "$1");
-  for (const word of words) {
+  // as typed, and as an address writes it
+  for (const word of words.flatMap((word) => [word, asInAddress(word)])) {
     const literal = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     // whole words only; no lookbehind, which older Safari can't read
     clean = clean.replace(new RegExp(`(^|[^\\p{L}\\p{N}])${literal}(?![\\p{L}\\p{N}])`, "giu"), `$1${REMOVED}`);
@@ -63,7 +72,11 @@ function scrubFrames(value: unknown): unknown {
   if (typeof value === "string") return withoutQuery(value);
   if (Array.isArray(value)) return value.map(scrubFrames);
   if (value === null || typeof value !== "object") return value;
-  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, scrubFrames(item)]));
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([key]) => key !== "vars")
+      .map(([key, item]) => [key, scrubFrames(item)])
+  );
 }
 
 interface Report {
