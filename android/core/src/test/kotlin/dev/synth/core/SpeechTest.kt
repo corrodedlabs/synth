@@ -40,6 +40,7 @@ class SpeechTest {
     fun `the table says how the bidding and the trick stand`() {
         val bidding = table.copy(phase = GamePhase.BIDDING)
         assertEquals("No bids yet", spokenTable(bidding))
+        assertEquals("The bid is 16, by you", spokenTable(bidding.copy(highBidder = 0, currentBid = 16)))
         assertEquals("The bid is 17, by Mira", spokenTable(bidding.copy(highBidder = 1, currentBid = 17)))
         assertEquals(
             "You won the bid at 17. Trump is being chosen",

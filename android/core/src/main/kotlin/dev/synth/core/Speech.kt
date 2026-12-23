@@ -19,6 +19,15 @@ fun spokenCardState(model: GameModel, card: CardModel): String? =
     if (model.pendingRequest is PendingRequest.Play && isLegalPlay(model, card)) "Playable"
     else unplayableReason(model)?.replace(SUIT_MARK, "")
 
+/** The server's reactions in words. */
+fun spokenEmote(id: String): String = when (id) {
+    "nice" -> "Thumbs up"
+    "think" -> "Thinking"
+    "laugh" -> "Laughing"
+    "fire" -> "On fire"
+    else -> id.replaceFirstChar(Char::uppercase)
+}
+
 /** The seats as we sit: the partner is opposite. */
 fun spokenSeat(seat: PlayerIndex): String = when (seat) {
     0 -> "you"
@@ -33,7 +42,7 @@ fun spokenTable(model: GameModel): String {
     return when {
         model.phase == GamePhase.CHOOSING_TRUMP ->
             "${playerWord(model, model.bidWinner ?: 0)} won the bid at ${model.finalBid}. Trump is being chosen"
-        model.phase != GamePhase.PLAYING -> if (bidder == null) "No bids yet" else "The bid is ${model.currentBid}, by ${playerWord(model, bidder)}"
+        model.phase != GamePhase.PLAYING -> if (bidder == null) "No bids yet" else "The bid is ${model.currentBid}, by ${if (bidder == 0) "you" else playerWord(model, bidder)}"
         model.playedCards.isEmpty() -> "No cards on the table"
         else -> "On the table: " + model.playedCards.joinToString(", ") { "${playerWord(model, it.playerIndex)}, ${it.card.spoken}" }
     }

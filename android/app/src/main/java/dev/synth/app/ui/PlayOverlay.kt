@@ -123,13 +123,10 @@ import dev.synth.core.matchStandingsCard
 import dev.synth.core.matchWinBonus
 import dev.synth.core.Suit
 import dev.synth.core.playerProfile
+import dev.synth.core.spokenEmote
 import dev.synth.core.spokenSeat
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-
-private val EMOTE_WORDS = mapOf(
-    "nice" to "Thumbs up", "ouch" to "Ouch", "wow" to "Wow", "think" to "Thinking", "laugh" to "Laughing", "fire" to "On fire",
-)
 
 // ids must match the server's whitelist (UiOverlay.ts EMOTES)
 private val EMOTES = listOf(
@@ -922,7 +919,7 @@ private fun EmoteStrip(controller: GameController, close: () -> Unit) {
         EMOTES.forEachIndexed { index, (id, glyph) ->
             Pressable(
                 { controller.sendEmote(id); close() },
-                Modifier.size(40.dp).testTag("emote-$id").semantics { contentDescription = EMOTE_WORDS[id] ?: id }
+                Modifier.size(40.dp).testTag("emote-$id").semantics { contentDescription = spokenEmote(id) }
                     .then(if (index == 0) Modifier.readFirst() else Modifier),
                 shape = RoundedCornerShape(50),
                 border = Color.Transparent,

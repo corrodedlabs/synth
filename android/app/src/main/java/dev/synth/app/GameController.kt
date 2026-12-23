@@ -49,6 +49,7 @@ import dev.synth.core.isRealName
 import dev.synth.core.countHumanMembers
 import dev.synth.core.matchPointsEarned
 import dev.synth.core.memberDisplayName
+import dev.synth.core.spokenEmote
 import dev.synth.core.unplayableReason
 import dev.synth.app.ui.glyph
 import kotlinx.coroutines.CoroutineScope
@@ -645,6 +646,7 @@ class GameController(context: Context) : SessionCallbacks {
 
     override fun emote(seat: PlayerIndex, emote: String) {
         command("sound emote")
+        if (seat != 0) say("${seatName(seat)}: ${spokenEmote(emote)}.")
         val note = EmoteNote(seat, emote, emoteKey++)
         // A seat shows one at a time: a new one takes the old one's place rather than landing on it.
         emotes.removeAll { it.seat == seat }
