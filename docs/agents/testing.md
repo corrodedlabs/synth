@@ -41,6 +41,7 @@ suites, headless — on each push.
    HEADED=1 node scripts/test-reconnect.mjs      "http://localhost:5179/?port=8082"
    HEADED=1 node scripts/test-connection.mjs     "http://localhost:5179/?port=8082"
    HEADED=1 node scripts/test-names.mjs          "http://localhost:5179/?port=8085"  # RECONNECT-GRACE=4 MATCH-TARGET=0 SEARCH-WAIT-ALONE=20
+   HEADED=1 node scripts/test-keyboard.mjs       "http://localhost:5179/?port=8086"  # RECONNECT-GRACE=4
    HEADED=1 node scripts/test-lobby-controls.mjs "http://localhost:5179/?port=8082"
    HEADED=1 node scripts/test-multi-tables.mjs   "http://localhost:5179/?port=8082"
    HEADED=1 node scripts/test-play-online.mjs    "http://localhost:5179/?port=8082"  # server with SEARCH-WAIT-ALONE=20
@@ -77,6 +78,11 @@ suites, headless — on each push.
    - `test-names.mjs` — four people with names in Malayalam, Hindi, emoji,
      HTML and 20 wide letters: every screen that names a player, a rename in
      the match, and names that fit. `SIZE=360x800` for a phone.
+   - `test-keyboard.mjs` — a whole match without the mouse: where the focus is
+     at each step, the accessibility tree of the hand, dialogs and Escape,
+     placing cards by hand, and what the live regions say, in order and at a
+     pace. `SIZE=390x844` for a phone, `MOTION=reduce` for reduced motion. It
+     reads Chrome's accessibility tree; it is not a real screen reader.
    - `test-lobby-controls.mjs` — standings panel, invite links (the seats
      left under the join button; a closed or unknown table's link saying why
      with no join offered; an invite that goes stale while open recovering to

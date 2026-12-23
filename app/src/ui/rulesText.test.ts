@@ -6,7 +6,7 @@ const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta
 
 // The text around the match target: the help's list, and each rules page's paragraph after the score table.
 const texts = {
-  "the help": /<ul id="help-rules">.*?<\/ul>/s.exec(read("index.html"))?.[0],
+  "the help": /<ul id="help-rules"[^>]*>.*?<\/ul>/s.exec(read("index.html"))?.[0],
   ...Object.fromEntries(
     ["rules", "hi/rules", "ml/rules"].map((page) => [
       `/${page}/`,

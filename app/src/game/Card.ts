@@ -12,6 +12,9 @@ const DIMMED = new THREE.Color(0.62, 0.62, 0.62 * 0.95);
 const WINNER_SCALE = 1.08;
 const WINNER_RIM = new THREE.MeshBasicMaterial({ color: 0xc99a3c });
 const RIM_WIDTH = 0.011;
+// The card the keyboard is on has the same thin rim, in the red that marks a focused button.
+const FOCUS_RIM = new THREE.MeshBasicMaterial({ color: 0xa33c2e });
+const FOCUS_RIM_WIDTH = 0.016;
 
 export class Card {
   public mesh: THREE.Group;
@@ -25,6 +28,7 @@ export class Card {
   private sideMaterial: THREE.MeshBasicMaterial;
   private dimmed = false;
   private rim: THREE.Mesh | null = null;
+  private focusRim: THREE.Mesh | null = null;
   private positionTween: TWEEN.Tween<THREE.Vector3> | TWEEN.Tween<{ progress: number }> | null = null;
   private bounceTween: TWEEN.Tween<{ progress: number }> | null = null;
   private bounceBaseScale = 1;
@@ -233,10 +237,21 @@ export class Card {
     this.rim?.removeFromParent();
     this.rim = null;
     if (!shown) return;
-    this.rim = new THREE.Mesh(CARD_OUTLINE, WINNER_RIM);
-    this.rim.position.z = -0.004; // behind the card's back
-    this.rim.scale.set(1 + (RIM_WIDTH * 2) / CARD_WIDTH, 1 + (RIM_WIDTH * 2) / CARD_HEIGHT, 1);
-    this.mesh.add(this.rim);
+    this.rim = this.addRim(WINNER_RIM, RIM_WIDTH);
+  }
+
+  private addRim(material: THREE.Material, width: number): THREE.Mesh {
+    const rim = new THREE.Mesh(CARD_OUTLINE, material);
+    rim.position.z = -0.004; // behind the card's back
+    rim.scale.set(1 + (width * 2) / CARD_WIDTH, 1 + (width * 2) / CARD_HEIGHT, 1);
+    this.mesh.add(rim);
+    return rim;
+  }
+
+  public setFocused(focused: boolean) {
+    if (focused === (this.focusRim !== null)) return;
+    this.focusRim?.removeFromParent();
+    this.focusRim = focused ? this.addRim(FOCUS_RIM, FOCUS_RIM_WIDTH) : null;
   }
 
   // Clears both card movement and the winner emphasis when a snapshot, leave,

@@ -6,6 +6,8 @@ import type { ScreenPoint } from './TableLayout';
 
 // World units a playable card rises by, at card scale 1 (a card is 0.9 tall).
 const LIFT = 0.12;
+// How far the card with the keyboard's focus comes out of the fan, towards the eye: enough to lie on its neighbours.
+const FOCUS_NUDGE = 0.14;
 
 export class Hand {
   private cards: Card[] = [];
@@ -19,6 +21,20 @@ export class Hand {
   private dealTimers = new Set<number>();
   // Cards standing proud of the fan: the ones that can be played right now.
   private liftedIds: ReadonlySet<string> = new Set();
+  private focusedId: string | null = null;
+  private onChange: () => void = () => undefined;
+
+  // Told whenever a card comes, goes or changes places.
+  public setOnChange(onChange: () => void) {
+    this.onChange = onChange;
+  }
+
+  // Marks the card the keyboard is on.
+  public setFocused(id: string | null, immediate: boolean) {
+    if (id === this.focusedId) return;
+    this.focusedId = id;
+    this.arrangeCards(null, immediate, 140);
+  }
 
   public setWidthScale(scale: number) {
     if (scale === this.widthScale) return;
@@ -70,6 +86,7 @@ export class Hand {
     card.setRotation(this.faceCameraRotX(spawn), 0, 0, true);
     this.scene.add(card.mesh);
     this.arrangeCards();
+    this.onChange();
   }
 
   // The server already sends four cards before the auction and four after
@@ -125,7 +142,9 @@ export class Hand {
     const index = this.cards.indexOf(card);
     if (index > -1) {
       this.cards.splice(index, 1);
+      card.setFocused(false);
       this.arrangeCards();
+      this.onChange();
     }
   }
 
@@ -153,6 +172,7 @@ export class Hand {
     }
     this.cards = ordered;
     this.arrangeCards();
+    this.onChange();
   }
 
   // Move one card while leaving it under the pointer. Neighbours animate to
@@ -165,6 +185,7 @@ export class Hand {
     this.cards.splice(currentIndex, 1);
     this.cards.splice(clamped, 0, card);
     this.arrangeCards(card);
+    this.onChange();
     return true;
   }
 
@@ -237,13 +258,27 @@ export class Hand {
   public layoutOf(card: Card): { position: THREE.Vector3; rotation: THREE.Euler } | null {
     const index = this.cards.indexOf(card);
     if (index < 0) return null;
-    return this.computeLayout(index, this.cards.length);
+    return this.placeOf(index);
+  }
+
+  // A card's slot, nearer the eye while the keyboard is on it.
+  private placeOf(index: number): { position: THREE.Vector3; rotation: THREE.Euler } {
+    const layout = this.computeLayout(index, this.cards.length);
+    if (this.isFocused(this.cards[index])) {
+      const toCamera = this.camera.position.clone().sub(layout.position).normalize();
+      layout.position.addScaledVector(toCamera, FOCUS_NUDGE);
+    }
+    return layout;
+  }
+
+  private isFocused(card: Card): boolean {
+    return this.focusedId !== null && card.mesh.userData.modelId === this.focusedId;
   }
 
   public arrangeCards(floatingCard: Card | null = null, immediate = false, duration = 400) {
-    const count = this.cards.length;
     this.cards.forEach((card, index) => {
-      const layout = this.computeLayout(index, count);
+      const layout = this.placeOf(index);
+      card.setFocused(this.isFocused(card));
       if (card === floatingCard) {
         card.mesh.traverse((obj) => {
           if (obj instanceof THREE.Mesh) obj.renderOrder = 100;
@@ -252,7 +287,7 @@ export class Hand {
       }
       card.setPosition(layout.position.x, layout.position.y, layout.position.z, immediate, duration);
 
-      const renderOrder = index;
+      const renderOrder = this.isFocused(card) ? 100 : index;
       card.mesh.traverse((obj) => {
         if (obj instanceof THREE.Mesh) {
           obj.renderOrder = renderOrder;
@@ -310,6 +345,21 @@ export class Hand {
       top = Math.min(top, objectScreenBounds(slot, this.camera, canvas).top);
     }
     return { top, bottom, left, right };
+  }
+
+  // Where each card's slot is on screen, by the card's id.
+  public slotScreenBounds(canvas: HTMLElement) {
+    return new Map(
+      this.cards.map((card, index) => {
+        const { position, rotation } = this.computeLayout(index, this.cards.length);
+        const slot = new THREE.Group();
+        slot.position.copy(position);
+        slot.rotation.copy(rotation);
+        slot.scale.setScalar(this.cardScale);
+        slot.add(new THREE.Mesh(CARD_GEOMETRY));
+        return [(card.mesh.userData.modelId as string) ?? "", objectScreenBounds(slot, this.camera, canvas)] as const;
+      })
+    );
   }
 
   // Where the top of the fan is on screen with every card in its slot, whether or not it has got there yet.

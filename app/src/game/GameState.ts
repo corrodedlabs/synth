@@ -18,8 +18,11 @@ import {
   matchWinBonus,
   scoreText,
 } from "../ui/HudModel";
+import { Announcer } from "../ui/Announcer";
+import { HandButtons } from "../ui/HandButtons";
 import { inSentence } from "../ui/nameText";
 import { playerProfile } from "../ui/PlayerProfile";
+import { contractWords, handCardName, newsOf, tableWords, whyNot } from "../ui/spoken";
 import { ScoreHud, suitGlyph } from "../ui/ScoreHud";
 import type { HudTrump } from "../ui/ScoreHud";
 import { CHOOSE_TRUMP, createPlayerIdentity, SEAT_NAMES, trumpRevealCaption, UiOverlay, YOUR_BID } from "../ui/UiOverlay";
@@ -126,6 +129,12 @@ export class GameState {
   private raiseHintShown = false;
   private lastMatchEarnedPts = 0;
   private decidedFallbackTimer: number | null = null;
+  private announcer = new Announcer(
+    document.getElementById("spoken-log") as HTMLElement,
+    document.getElementById("spoken-now") as HTMLElement
+  );
+  private handButtons: HandButtons;
+  private clockSaid = false; // for this turn
 
   constructor(sceneManager: SceneManager) {
     this.sceneManager = sceneManager;
@@ -133,6 +142,13 @@ export class GameState {
     this.lighting = new Lighting(this.sceneManager.scene);
     this.table = new Table(this.sceneManager.scene);
     this.hand = new Hand(this.sceneManager.scene, this.sceneManager.camera);
+    this.handButtons = new HandButtons(document.getElementById("hand-cards") as HTMLElement, {
+      press: (id) => this.pressCard(id),
+      move: (id, by) => this.moveCardBy(id, by),
+      focused: (id) => this.hand.setFocused(id, this.pacing.profile().reducedMotion),
+      say: (text) => this.say(text),
+    });
+    this.hand.setOnChange(() => this.renderHandButtons());
     this.playArea = new PlayArea(this.sceneManager.scene, this.sceneManager.camera);
     this.playArea.setPacing(this.pacing.profile());
     this.playArea.setOnCardLand(() => this.sound.cardLand());
@@ -225,6 +241,9 @@ export class GameState {
       onArrangeCustom: () => this.startCustomArrangement(),
       onArrangeDone: () => this.finishCustomArrangement(),
       onStopWaiting: () => this.stopWaiting(),
+      say: (text) => this.say(text),
+      handTarget: () => this.handButtons.target(),
+      releaseCard: () => this.handButtons.release(),
     });
     this.sceneManager.onPictureLost((lost) => this.pictureLost(lost));
 
@@ -297,6 +316,7 @@ export class GameState {
     this.placeTableMessage(document.querySelector<HTMLElement>("#table-moment.visible"));
     // re-laying out the fan flattens a raised card — it must not stay armed
     this.dragControls.clearSelection();
+    this.renderHandButtons();
   }
 
   // The trick is a cross between the partner and our hand, laid out from what
@@ -533,8 +553,6 @@ export class GameState {
       const action = document.createElement("span");
       action.id = `seat-action-${seat}`;
       action.className = "seat-action";
-      action.setAttribute("aria-live", "polite");
-      action.setAttribute("aria-atomic", "true");
       label.replaceChildren(identity);
       if (seat === 2) {
         const tag = document.createElement("span");
@@ -757,12 +775,20 @@ export class GameState {
         dispatch: (action) => this.dispatch(action),
         getModel: () => this.model,
         getPacing: () => this.pacing.profile(),
-        status: (text) => this.ui.status(text),
+        status: (text) => {
+          this.ui.status(text);
+          // The start screen and the holding screens speak for themselves, and the deal has its cards to tell.
+          const here = this.model.phase === "lobby" || this.model.seatNames !== null;
+          if (here && text !== "Dealing…" && text !== "Starting…") this.say(text);
+        },
         presentDeal: (firstBidder, firstPacket) => this.presentDeal(firstBidder, firstPacket),
         emote: (seat, emote) => this.showEmote(seat, emote),
         turnTimer: (seat, deadline) => this.setTurnDeadline(seat === 0 ? deadline : null),
         dealTimer: (deadline) => this.ui.setDealDeadline(deadline),
-        dealtForUs: () => this.ui.status("Time's up — the next hand is dealt", true),
+        dealtForUs: () => {
+          this.ui.status("Time's up — the next hand is dealt", true);
+          this.say("Time's up. The next hand is dealt.");
+        },
         nameSet: (name, typed) => this.ui.nameAnswered(name, typed),
         cardReturned: (reason) => this.ui.showPlayHint(reason, 2600),
         replaced: (place) => this.playingElsewhere(place),
@@ -786,6 +812,7 @@ export class GameState {
         seatAbandoned: (name) => {
           this.setTurnDeadline(null); // the turn's clock stands still for the vote, and starts again after it
           this.ui.showAbandonPanel(name);
+          this.say("Replace them with a bot, or end the match?");
         },
         joinRefused: (roomName) => void this.explainTable(roomName, true),
         seatResolved: () => {
@@ -823,6 +850,7 @@ export class GameState {
         : null;
     if (!screen) return;
     this.sound.emote();
+    if (seat !== 0) this.announcer.say({ text: `${this.seatName(seat)} sends: ${emote}.`, minor: true });
     this.ui.showEmoteAt(seat, screen.x, screen.y, emote);
   }
 
@@ -887,6 +915,59 @@ export class GameState {
     return true;
   }
 
+  private say(text: string) {
+    // the suit's name is there too
+    this.announcer.say(text.replace(/[♠♥♦♣]\uFE0E?\s*/g, "").trim());
+  }
+
+  // The hand's buttons and the words for the table, kept up with the model and with the cards' places.
+  private renderHandButtons() {
+    const boxes = this.hand.slotScreenBounds(this.sceneManager.domElement);
+    const cards = this.hand.orderIds().flatMap((id) => this.model.hand.find((card) => card.id === id) ?? []);
+    this.handButtons.render(
+      cards.map((card) => ({
+        id: card.id,
+        name: handCardName(this.model, card),
+        playable: isLegalPlay(this.model, card),
+        box: boxes.get(card.id) ?? null,
+      })),
+      this.arranging
+    );
+  }
+
+  private renderTableWords() {
+    const root = document.getElementById("table-words");
+    if (!root || this.model.seatNames === null) return;
+    const lines = root.querySelectorAll("p");
+    tableWords(this.model).forEach((text, index) => {
+      const line = lines[index] ?? root.appendChild(document.createElement("p"));
+      if (line.textContent !== text) line.textContent = text;
+    });
+    document.getElementById("contract")?.setAttribute("aria-label", contractWords(this.model));
+  }
+
+  // Enter or Space on a card's button, or a screen reader's press: the same as a click on the card.
+  private pressCard(id: string) {
+    const card = this.hand.getCards().find((handCard) => handCard.mesh.userData.modelId === id);
+    if (!card) return;
+    if (this.cardIsPlayable(card)) {
+      this.tryPlayCard(card);
+      return;
+    }
+    const why = unplayableReason(this.model);
+    if (why) this.ui.showPlayHint(why);
+    else this.say(whyNot(this.model));
+  }
+
+  private moveCardBy(id: string, by: number) {
+    const cards = this.hand.getCards();
+    const at = cards.findIndex((card) => card.mesh.userData.modelId === id);
+    if (at < 0 || !this.arranging) return;
+    this.hand.moveCard(cards[at], at + by);
+    this.hand.arrangeCards();
+    this.saveArrangement();
+  }
+
   private applyArrangementPreset(preset: ArrangementPreset): boolean {
     if (!this.arrangementAvailable) return false;
     if (preset === "trump" && this.model.trumpSuit === null) return false;
@@ -918,6 +999,8 @@ export class GameState {
     this.ui.setArranging(true);
     this.ui.setArrangementSelection("custom");
     this.saveArrangement();
+    this.renderHandButtons();
+    if (this.ui.focus.active) this.say("Press Enter to pick up a card, and Escape when you are done.");
     return true;
   }
 
@@ -928,6 +1011,7 @@ export class GameState {
     this.ui.setArranging(false);
     this.renderLegality(); // back to playing: the playable cards rise again
     this.saveArrangement();
+    this.renderHandButtons();
   }
 
   private enableArrangement() {
@@ -1381,8 +1465,16 @@ export class GameState {
   }
 
   public dispatch(action: GameAction) {
-    this.model = gameReducer(this.model, action);
+    const before = this.model;
+    this.model = gameReducer(before, action);
+    const fromTable = action._tag === "PhaseChanged" && action.phase === "idle" && before.roomName !== null;
+    if (action._tag === "RoomLeft" || fromTable) this.announcer.clear();
+    if (action._tag === "RequestCleared") this.announcer.answered();
+    this.announcer.say(newsOf(action, before, this.model));
     this.renderAction(action);
+    this.renderHandButtons();
+    this.renderTableWords();
+    if (action._tag === "RequestReceived") this.ui.focus.toHand();
   }
 
   private renderAction(action: GameAction) {
@@ -1588,6 +1680,7 @@ export class GameState {
       case "RequestReceived":
         this.sound.yourTurn();
         this.playedForUs = false;
+        this.clockSaid = false;
         switch (action.request.kind) {
           case "bid":
             this.ui.status(YOUR_BID);
@@ -1917,6 +2010,7 @@ export class GameState {
   private sayDoneForUs(what: string) {
     this.playedForUs = false;
     this.ui.showTableMoment("", "Time's up", what, 2_600);
+    this.say(`Time's up. ${what}.`);
     this.placeTableMessage(document.getElementById("table-moment"));
   }
 
@@ -1933,7 +2027,12 @@ export class GameState {
     const asked = this.model.pendingRequest !== null;
     const left =
       this.turnDeadline === null ? null : Math.max(0, Math.ceil((this.turnDeadline - Date.now()) / 1000));
-    this.ui.setTurnClock(asked && left !== null && left <= TURN_CLOCK_SECONDS ? left : null);
+    const shown = asked && left !== null && left <= TURN_CLOCK_SECONDS;
+    this.ui.setTurnClock(shown ? left : null);
+    if (shown && left > 0 && !this.clockSaid) {
+      this.clockSaid = true;
+      this.announcer.sayNow(`${left} seconds left`);
+    }
     if (left === 0 && this.turnClockTick !== null) {
       window.clearInterval(this.turnClockTick);
       this.turnClockTick = null;

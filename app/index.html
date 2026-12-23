@@ -345,7 +345,7 @@
         left: 50%;
         transform: translateX(-50%);
         font-size: 12px;
-        opacity: 0.52;
+        opacity: 0.78;
         letter-spacing: 1px;
         text-shadow: 0 1px 7px rgba(253, 250, 243, 0.95);
       }
@@ -856,30 +856,31 @@
         <feDisplacementMap in="SourceGraphic" in2="n" scale="3.4" />
       </filter>
     </svg>
-    <div id="app"></div>
-    <div id="ui-layer">
+    <div id="app" aria-hidden="true"></div>
+    <div id="ui-layer" role="main">
       <div id="fx-dim"></div>
 
-      <div id="seat-action-0" class="seat-action" aria-live="polite" aria-atomic="true"></div>
-      <div id="trick-outcome" aria-live="polite" aria-atomic="true"></div>
-      <div id="table-moment" aria-live="polite" aria-atomic="true">
+      <!-- What these show is said in words by #spoken-log, and can be read in #table-words. -->
+      <div id="seat-action-0" class="seat-action" aria-hidden="true"></div>
+      <div id="trick-outcome" aria-hidden="true"></div>
+      <div id="table-moment" aria-hidden="true">
         <div id="table-moment-symbol"></div>
         <div id="table-moment-title"></div>
         <div id="table-moment-detail"></div>
         <div id="table-moment-hint"></div>
       </div>
 
-      <div id="seat-label-1" class="seat-name-label"></div>
-      <div id="seat-label-2" class="seat-name-label"></div>
-      <div id="seat-label-3" class="seat-name-label"></div>
+      <div id="seat-label-1" class="seat-name-label" aria-hidden="true"></div>
+      <div id="seat-label-2" class="seat-name-label" aria-hidden="true"></div>
+      <div id="seat-label-3" class="seat-name-label" aria-hidden="true"></div>
 
       <div id="top-bar">
-        <button id="menu-button" class="round-button" type="button" aria-label="Menu" aria-haspopup="menu" aria-expanded="false" title="Menu">
+        <button id="menu-button" class="round-button" type="button" aria-label="Menu" aria-controls="menu-panel" aria-expanded="false" title="Menu">
           <svg viewBox="0 0 18 18" fill="none" aria-hidden="true">
             <path d="M2 4h14M2 9h14M2 14h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
           </svg>
         </button>
-        <div id="score-display" role="group" aria-label="Score">
+        <div id="score-display" role="img" aria-label="Score">
           <div id="score-pips">
             <span class="pip-name">You</span>
             <span id="pips-us" class="pip-row us"></span>
@@ -897,7 +898,7 @@
             <span id="hp-them" class="hp-num them"></span>
           </div>
         </div>
-        <div id="contract">
+        <div id="contract" role="img" aria-label="No bid yet">
           <div id="contract-marks">
             <div id="bid-seal" class="seal small"></div>
             <div id="trump-indicator" class="mini-card"></div>
@@ -906,7 +907,7 @@
         </div>
       </div>
 
-      <div id="menu-panel" class="popover hidden" role="menu" aria-label="Menu">
+      <div id="menu-panel" class="popover hidden" role="group" aria-label="Menu">
         <div id="menu-scores">
           <div class="menu-stat"><span>Match</span><span id="match-value">0 — 0</span></div>
           <div class="menu-stat"><span>This hand</span><span id="score-value">0 — 0</span></div>
@@ -925,7 +926,7 @@
           <span class="sound-word-on">Sound on</span><span class="sound-word-off">Sound off</span>
         </button>
         <button id="speed-button" class="menu-row" type="button">speed: standard</button>
-        <button id="motion-button" class="menu-row" type="button" role="menuitemcheckbox" aria-checked="false">Reduce motion: off</button>
+        <button id="motion-button" class="menu-row" type="button" role="switch" aria-checked="false">Reduce motion: off</button>
         <button id="menu-help" class="menu-row" type="button">How to play</button>
         <button id="leave-match" class="menu-row hidden" type="button">leave match</button>
       </div>
@@ -938,8 +939,15 @@
         </svg>
       </button>
 
+      <!-- The table for people who don't see it: read when they like, and the hand as buttons (ui/HandButtons.ts). -->
+      <section id="table-words" class="unseen" aria-labelledby="table-words-title">
+        <h2 id="table-words-title">The table</h2>
+      </section>
+      <div id="hand-cards" class="hidden" role="toolbar" aria-label="Your hand"></div>
+      <button id="expose-button" type="button" class="hidden">Reveal trump</button>
+
       <div id="bottom-bar">
-        <button id="arrange-button" class="round-button hidden" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Arrange cards" title="Arrange cards">
+        <button id="arrange-button" class="round-button hidden" type="button" aria-controls="arrange-panel" aria-expanded="false" aria-label="Arrange cards" title="Arrange cards">
           <span class="arrange-trigger-icon arrange-trigger-cards" aria-hidden="true">
             <svg viewBox="0 0 20 20" fill="none">
               <path d="M6 17V3M6 3 3 6.2M6 3l3 3.2M14 3v14M14 17l-3-3.2M14 17l3-3.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
@@ -951,8 +959,8 @@
             </svg>
           </span>
         </button>
-        <div id="status-line" role="status"></div>
-        <button id="emote-button" class="round-button hidden" type="button" aria-label="Send a reaction" aria-haspopup="menu" aria-expanded="false" title="send an emote">
+        <div id="status-line"></div>
+        <button id="emote-button" class="round-button hidden" type="button" aria-label="Send a reaction" aria-controls="emote-strip" aria-expanded="false" title="send an emote">
           <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
             <circle cx="10" cy="10" r="7.6" stroke="currentColor" stroke-width="1.5"/>
             <circle cx="7.3" cy="8.2" r="1.05" fill="currentColor"/>
@@ -961,8 +969,8 @@
           </svg>
         </button>
       </div>
-      <div id="emote-strip" class="popover hidden" role="menu" aria-label="Reactions"></div>
-      <div id="arrange-panel" class="hidden" role="menu" aria-label="Arrange cards">
+      <div id="emote-strip" class="popover hidden" role="group" aria-label="Reactions"></div>
+      <div id="arrange-panel" class="hidden" role="group" aria-label="Arrange cards">
         <div class="arrange-panel-heading">
           <span class="arrange-panel-mark" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none">
@@ -976,7 +984,7 @@
             <small>Choose a pattern or move every card</small>
           </span>
         </div>
-        <div class="arrange-options">
+        <div class="arrange-options" role="menu" aria-label="Order of the cards">
           <button type="button" role="menuitemradio" aria-checked="false" data-arrangement-mode="suit" data-arrangement-preset="suit">
             <span class="arrange-choice-icon arrange-suits" aria-hidden="true"><span>♠</span><span class="red">♥</span><span>♣</span><span class="red">♦</span></span>
             <span class="arrange-choice-copy"><strong>Suit groups</strong><small>Keep suits together</small></span>
@@ -1009,35 +1017,35 @@
         </div>
       </div>
 
-      <div id="abandon-panel" class="panel hidden">
-        <div id="abandon-text"></div>
+      <div id="abandon-panel" class="panel hidden" role="group" aria-labelledby="abandon-text">
+        <div id="abandon-text" tabindex="-1"></div>
         <button id="replace-bot" type="button">Replace with a bot</button>
         <button id="end-match" type="button">End the match</button>
       </div>
 
-      <div id="reconnect-panel" class="panel hidden">
-        <div id="reconnect-title" class="panel-title">Connection lost</div>
-        <div id="reconnect-text" role="status">Your match is still running — getting you back to the table…</div>
+      <div id="reconnect-panel" class="panel hidden" role="group" aria-labelledby="reconnect-title">
+        <div id="reconnect-title" class="panel-title" role="heading" aria-level="2" tabindex="-1">Connection lost</div>
+        <div id="reconnect-text">Your match is still running — getting you back to the table…</div>
         <button id="reconnect-abandon" type="button">Abandon the match</button>
       </div>
 
-      <div id="leaderboard-panel" class="panel hidden">
+      <div id="leaderboard-panel" class="panel hidden" role="dialog" aria-modal="true" aria-labelledby="standings-title">
         <div class="standings-header">
-          <div class="panel-title">Standings</div>
+          <div id="standings-title" class="panel-title" role="heading" aria-level="2" tabindex="-1">Standings</div>
           <div id="standings-tabs" class="standings-tabs" role="tablist" aria-label="Standings timeframe">
             <button type="button" class="standings-tab active" data-window="week" role="tab" aria-selected="true">This Week</button>
             <button type="button" class="standings-tab" data-window="all" role="tab" aria-selected="false">All Time</button>
           </div>
         </div>
         <div id="standings-you" class="standings-you hidden"></div>
-        <ol id="leaderboard-list"></ol>
+        <ol id="leaderboard-list" role="list" tabindex="0" aria-label="Players by points"></ol>
         <div class="standings-legend">Points: +2 hand won · +10 quick / +15 classic match · +5 vs players</div>
         <button id="leaderboard-close" type="button">Close</button>
       </div>
 
-      <div id="help-panel" class="panel hidden">
-        <div class="panel-title">Twenty-Eight</div>
-        <ul id="help-rules">
+      <div id="help-panel" class="panel hidden" role="dialog" aria-modal="true" aria-labelledby="help-title">
+        <div id="help-title" class="panel-title" role="heading" aria-level="2" tabindex="-1">Twenty-Eight</div>
+        <ul id="help-rules" tabindex="0" aria-label="The rules in short">
           <li>32 cards, four players — you and the player opposite are a team.</li>
           <li>Card points: <b>J&nbsp;3</b> · <b>9&nbsp;2</b> · <b>A&nbsp;1</b> · <b>10&nbsp;1</b> — 28 in all, hence the name.</li>
           <li>You get 4 cards, then everyone bids 16–28: the bid is how many points your team promises to take.</li>
@@ -1067,8 +1075,8 @@
         </div>
       </div>
 
-      <div id="trump-panel" class="panel hidden">
-        <div class="panel-title">Choose trump</div>
+      <div id="trump-panel" class="panel hidden" role="group" aria-labelledby="trump-title">
+        <div id="trump-title" class="panel-title">Choose trump</div>
         <div id="trump-cards">
           <button type="button" data-suit="hearts" class="suit-card red-suit" aria-label="Trump hearts">&#x2665;&#xFE0E;</button>
           <button type="button" data-suit="diamonds" class="suit-card red-suit" aria-label="Trump diamonds">&#x2666;&#xFE0E;</button>
@@ -1077,15 +1085,14 @@
         </div>
       </div>
 
-      <div id="play-hint" class="hidden" role="status" aria-live="polite"></div>
-      <button id="expose-button" type="button" class="hidden">Reveal trump</button>
+      <div id="play-hint" class="hidden" aria-hidden="true"></div>
 
-      <div id="result-panel" class="panel hidden">
+      <div id="result-panel" class="panel hidden" role="group" aria-label="Result">
         <canvas id="kintsugi-fx" class="hidden" aria-hidden="true"></canvas>
         <div id="kintsugi-hero" class="hidden"></div>
         <div id="result-team" class="hidden"></div>
-        <div id="result-title" class="hidden"></div>
-        <div id="result-seal" class="seal big"></div>
+        <div id="result-title" class="hidden" role="heading" aria-level="2"></div>
+        <div id="result-seal" class="seal big" role="heading" aria-level="2" tabindex="-1"></div>
         <div id="result-detail"></div>
         <div id="result-delta" class="hidden"></div>
         <div id="result-note"></div>
@@ -1105,13 +1112,13 @@
         </div>
       </div>
 
-      <div id="lobby-panel" class="panel hidden">
+      <div id="lobby-panel" class="panel hidden" role="group" aria-labelledby="lobby-title">
         <div id="lobby-head">
-          <div id="lobby-title"></div>
+          <div id="lobby-title" role="heading" aria-level="2" tabindex="-1"></div>
           <div id="lobby-subtitle"></div>
         </div>
         <div id="lobby-table">
-          <ul id="seat-list"></ul>
+          <ul id="seat-list" role="list" aria-label="Seats"></ul>
         </div>
         <div id="lobby-controls">
           <button id="start-game" type="button" disabled>Start game</button>
@@ -1128,13 +1135,13 @@
         </div>
       </div>
 
-      <div id="search-panel" class="hidden" role="dialog" aria-labelledby="search-title">
+      <div id="search-panel" class="hidden" role="group" aria-labelledby="search-title">
         <div id="search-head">
-          <div id="search-title">Finding players</div>
+          <div id="search-title" role="heading" aria-level="2" tabindex="-1">Finding players</div>
           <div id="search-found" aria-live="polite"></div>
         </div>
         <div id="search-table">
-          <ul id="search-seats"></ul>
+          <ul id="search-seats" role="list" aria-label="Seats"></ul>
           <div id="search-clock">
             <span id="search-seconds"></span>
             <span id="search-note"></span>
@@ -1158,7 +1165,7 @@
             <div class="home-seat home-seat-you"><span id="home-avatar"></span></div>
           </div>
           <label id="home-name">
-            <input id="player-name" type="text" placeholder="Enter your name" aria-label="Your name" autocomplete="off" required />
+            <input id="player-name" type="text" placeholder="Enter your name" aria-label="Your name" aria-describedby="name-error" autocomplete="off" required />
             <svg class="name-pencil" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M11.8 1.9a1.5 1.5 0 0 1 2.1 2.1L5.4 12.5 2 13.5l1-3.4 8.8-8.2Zm1.1 1a.2.2 0 0 0-.3 0L4.2 11.3l-.4 1.3 1.3-.4 8.4-8.4a.2.2 0 0 0 0-.3l-.6-.6Z"/></svg>
           </label>
           <div id="name-error" class="hidden" role="alert">Please enter your name to play</div>
@@ -1251,7 +1258,7 @@
         }, true);
       </script>
 
-      <div id="notice" class="hidden" role="alertdialog" aria-labelledby="notice-title" aria-describedby="notice-text">
+      <div id="notice" class="hidden" role="alertdialog" aria-modal="true" aria-labelledby="notice-title" aria-describedby="notice-text">
         <div class="panel">
           <div id="notice-title" class="panel-title"></div>
           <div id="notice-text"></div>
@@ -1262,6 +1269,10 @@
       </div>
 
       <div id="fx-layer" aria-hidden="true"></div>
+
+      <!-- What happens at the table, said to a screen reader (ui/Announcer.ts). -->
+      <div id="spoken-log" class="unseen" role="log" aria-live="polite" aria-label="What happened"></div>
+      <div id="spoken-now" class="unseen" role="alert"></div>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

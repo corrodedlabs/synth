@@ -63,6 +63,18 @@ Server events drive a pure reducer; rendering reacts to dispatched actions
   itself and its table by the `(name-set …)` answer. Count, cut and shorten
   names with `ui/nameText.ts`, never by `length` or `slice`; put them in the
   page with `textContent` only, and in a sentence through `inSentence`
+- **Keyboard and screen readers:** the 3D table is a picture, so it is also
+  there in words and buttons. `ui/HandButtons.ts` keeps a real, unseen button
+  over each card (one Tab stop, arrow keys between cards); the pressed card goes
+  through the same `tryPlayCard` as a click, and the focused one gets a red rim
+  (`Hand.setFocused`). `ui/spoken.ts` holds every spoken word, as pure functions
+  of the model: `newsOf` for what just happened, `tableWords` for what can be
+  read at any time (`#table-words`). It must never name a trump the model
+  doesn't have, and which cards can be played comes from `isLegalPlay` as for
+  the dimming. `ui/Announcer.ts` says the news in `#spoken-log` at a readable
+  pace, so don't put `aria-live` on anything else at the table.
+  `ui/FocusKeeper.ts` moves the focus as panels come and go, only for someone
+  at the keyboard: a new panel or dialog needs a line in its `PANELS`
 - URL params: `?port=`/`?server=` (game server; development server only,
   see `net/serverUrl.ts`), `?join=<table>` (invite
   link), `?mock=1`, `?debug`
