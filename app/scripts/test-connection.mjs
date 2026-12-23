@@ -514,8 +514,7 @@ const checks = {
       const end = Date.now() + 20_000;
       while (Date.now() < end) {
         const left = await clock(page);
-        if (left !== null) ticks++;
-        if (left === "5") await page.screenshot({ path: `${SHOTS}/clocks-${kind}-${width}x${height}.png` });
+        if (left !== null && ++ticks === 3) await page.screenshot({ path: `${SHOTS}/clocks-${kind}-${width}x${height}.png` });
         const moment = await text(page, "#table-moment");
         if (moment.includes("Time's up")) {
           words.push(moment);
