@@ -421,7 +421,7 @@
   ;; Racket puts those on the lines after the first, and match on the first.
   (define (error-text e)
     (define line (car (regexp-match #rx"^[^\n]*" (exn-message e))))
-    (regexp-replace* #rx"[^ ]*@game[.]local"
+    (regexp-replace* #px"(player )?\\S*@game[.]local"
                      (regexp-replace #rx"(no matching clause) for .*" line "\\1")
                      "a player"))
 
