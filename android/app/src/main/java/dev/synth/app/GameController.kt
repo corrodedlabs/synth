@@ -7,9 +7,11 @@ import dev.synth.core.unavailableNote
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import android.content.Context
+import android.database.ContentObserver
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -68,10 +70,11 @@ data class TrickWin(val seat: Int, val key: Long)
  * everything; this only presents it. Lives on the main thread.
  */
 class GameController(context: Context) : SessionCallbacks {
+    private val app = context.applicationContext
     private val store = PrefsStore(context)
     private val handler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val gamePacing = GamePacing()
+    private val gamePacing = GamePacing(reducedMotion = { reduceMotion })
 
     var serverUrl: String = BuildConfig.SERVER_URL
         private set
@@ -143,7 +146,11 @@ class GameController(context: Context) : SessionCallbacks {
     // How many hands the finished match took, as the server counted them.
     var matchHands by mutableStateOf<Int?>(null)
         private set
-    var reduceMotion by mutableStateOf(store.reduceMotion)
+    // The phone's own "Remove animations", which our switch can't override.
+    var phoneRemovesMotion by mutableStateOf(phoneRemovesMotion(context))
+        private set
+    // Ours or the phone's: what the screens, the pacing and the native table all go by.
+    var reduceMotion by mutableStateOf(store.reduceMotion || phoneRemovesMotion)
         private set
     // The dealer is shuffling a match's first hand: the table shows, though the deal hasn't landed yet.
     var shuffling by mutableStateOf(false)
@@ -189,6 +196,13 @@ class GameController(context: Context) : SessionCallbacks {
     val canArrange: Boolean get() = uiModel.hand.size > 1 && uiModel.phase != GamePhase.IDLE
 
     init {
+        val watcher = object : ContentObserver(handler) {
+            override fun onChange(selfChange: Boolean) {
+                phoneRemovesMotion = phoneRemovesMotion(app)
+                updateMotion()
+            }
+        }
+        app.contentResolver.registerContentObserver(Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE), false, watcher)
         TableBridge.onPlay = { token -> playToken(token) }
         TableBridge.onUnplayable = {
             unplayableReason(uiModel)?.let { why ->
@@ -391,8 +405,13 @@ class GameController(context: Context) : SessionCallbacks {
     fun thump() { thumps++ }
 
     fun toggleReduceMotion() {
-        reduceMotion = !reduceMotion
-        store.reduceMotion = reduceMotion
+        store.reduceMotion = !store.reduceMotion
+        updateMotion()
+    }
+
+    private fun updateMotion() {
+        reduceMotion = store.reduceMotion || phoneRemovesMotion
+        sendPacing()
     }
 
     fun toggleDiagnostics() {
@@ -671,6 +690,7 @@ class GameController(context: Context) : SessionCallbacks {
     private fun sendPacing() {
         val p = getPacing()
         command("pacing ${p.cardTravelMs} ${p.winnerRevealMs} ${p.cardCollectMs} ${p.dealCardStaggerMs}")
+        command("motion ${if (p.reducedMotion) 0 else 1}")
     }
 
     private fun sendLegal() {
@@ -694,3 +714,7 @@ class GameController(context: Context) : SessionCallbacks {
             "reconnecting=$isReconnecting status='$statusText'")
     }
 }
+
+/** Accessibility's "Remove animations" sets every animation scale to 0. */
+private fun phoneRemovesMotion(context: Context): Boolean =
+    Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f

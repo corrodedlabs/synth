@@ -186,6 +186,8 @@ static void move_card(TableCard *c, vec3 p, float rx, float rz, float scale, dou
 
 static void arrange_hand(Table *t, float seconds)
 {
+    if (t->still)
+        seconds = 0;
     for (int i = 0; i < t->hand_count; i++) {
         if (t->dragging && t->hand[i] == t->drag_card)
             continue;
@@ -200,7 +202,7 @@ static void arrange_hand(Table *t, float seconds)
         if (c->state == CARD_DEALING) {
             /* It holds below the fan until its moment, then slides in. */
             float delay = (float)(c->show_at - t->now);
-            move_card(c, p, rx, rz, t->layout.hand_card_scale, t->now, delay > 0 ? delay : 0, 0.4f);
+            move_card(c, p, rx, rz, t->layout.hand_card_scale, t->now, delay > 0 ? delay : 0, t->still ? 0 : 0.4f);
         } else {
             move_card(c, p, rx, rz, t->layout.hand_card_scale, t->now, 0, seconds);
         }
@@ -215,7 +217,7 @@ static void place_trick_card(Table *t, int card, int stack, bool immediate)
     vec3 p = t->played[c->seat];
     float rx = face_camera_rx(t, p);
     p.y += (stack + 1) * 0.005f;
-    float seconds = immediate ? 0 : t->travel_ms / 1000.0f;
+    float seconds = immediate || t->still ? 0 : t->travel_ms / 1000.0f;
     move_card(c, p, rx, TILTS[c->seat], t->layout.table_card_scale, t->now, 0, seconds);
     c->flight_start = t->now;
     c->flight_end = t->now + seconds;
@@ -941,11 +943,12 @@ void table_command(Table *t, const char *text)
             t->trick_count = 0;
             t->pending_winner = -1;
         } else {
+            float seconds = t->still ? 0 : 0.18f;
             for (int i = 0; i < t->trick_count; i++) {
                 TableCard *c = &t->cards[t->trick[i]];
                 if (c->seat == winner) {
-                    anim_to(&c->glow, 1, t->now, 0, 0.18f, ANIM_QUAD_OUT);
-                    anim_to(&c->scale, t->layout.table_card_scale * 1.08f, t->now, 0, 0.18f, ANIM_BACK_OUT);
+                    anim_to(&c->glow, 1, t->now, 0, seconds, ANIM_QUAD_OUT);
+                    anim_to(&c->scale, t->layout.table_card_scale * 1.08f, t->now, 0, seconds, ANIM_BACK_OUT);
                 }
             }
             t->pending_winner = winner;
@@ -966,6 +969,9 @@ void table_command(Table *t, const char *text)
             t->collect_ms = atoi(c);
             t->stagger_ms = atoi(d);
         }
+    } else if (!strcmp(word, "motion")) {
+        char *on = strtok_r(NULL, " ", &save);
+        t->still = on && atoi(on) == 0;
     } else if (!strcmp(word, "dump")) {
         dump(t);
     } else if (strcmp(word, "sound") && strcmp(word, "mute")) {

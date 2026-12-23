@@ -31,7 +31,8 @@ build/native/synth_table --demo
 ```
 
 The native table takes the commands listed in `native/src/table.h`. While the app is off screen the table stands
-still and gets none: on the way back `GameController.tableBack` sends it everything as it is now. Rerun `app/scripts/bake-atlas.mjs`
+still and gets none: on the way back `GameController.tableBack` sends it everything as it is now. With Reduced
+motion on, or the phone's own "Remove animations", cards go straight to their places (`motion 0`). Rerun `app/scripts/bake-atlas.mjs`
 when the card art changes. The atlas's card back gets a printed frame the web's back doesn't have (an ink
 line, a red one and a suit in each corner), because the table draws backs small and flat. Each back is drawn
 over a darker copy a little larger and nearer the player, so a pile shows its edges. The dealer's deck is

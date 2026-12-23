@@ -670,9 +670,11 @@ private fun MenuPanel(controller: GameController, modifier: Modifier, onHelp: ()
         Pressable(
             { controller.toggleReduceMotion() },
             Modifier.fillMaxWidth().heightIn(min = 44.dp).testTag("reduce-motion"),
+            enabled = !controller.phoneRemovesMotion,
             border = Ink.copy(alpha = 0.3f),
         ) {
-            Txt(if (controller.reduceMotion) "Reduced motion: on" else "Reduced motion: off", size = 16, maxLines = 1)
+            val state = if (controller.phoneRemovesMotion) "on (phone)" else if (controller.reduceMotion) "on" else "off"
+            Txt("Reduced motion: $state", size = 16, maxLines = 1)
         }
         Spacer(Modifier.size(6.dp))
         Pressable(

@@ -413,6 +413,37 @@ static void test_queued_plays(void)
     CHECK(left == 2);
 }
 
+/* Reduced motion: every step puts its cards where they belong at once, and nothing is left moving. */
+static void test_reduced_motion(void)
+{
+    static Table t;
+    table_init(&t);
+    table_resize(&t, 1080, 2340, 2.81f);
+    table_command(&t, "pacing 0 900 0 0");
+    table_command(&t, "motion 0");
+    table_update(&t, 10);
+    static const char *steps[] = {
+        "deal hearts-J spades-9 clubs-A diamonds-10", "legal hearts-J", "order clubs-A hearts-J spades-9 diamonds-10",
+        "play 1 hearts-9", "play 0 hearts-J",
+    };
+    for (size_t i = 0; i < sizeof steps / sizeof *steps; i++) {
+        table_command(&t, steps[i]);
+        CHECK(!table_busy(&t, t.now));
+    }
+    table_command(&t, "trick 0");
+    TablePose pose;
+    CHECK(table_pose(&t, table_card_index("hearts-J"), &pose) && pose.glow > 0.99f);
+    table_update(&t, 10.9);
+    CHECK(!table_pose(&t, table_card_index("hearts-J"), &pose));
+    CHECK(!table_busy(&t, t.now));
+
+    /* And back: with motion on, a play travels again. */
+    table_command(&t, "motion 1");
+    table_command(&t, "pacing 400 700 600 100");
+    table_command(&t, "play 2 hearts-A");
+    CHECK(table_busy(&t, t.now));
+}
+
 /* A played card arcs and bounces, and busy lasts until it has settled. */
 static void test_flight(void)
 {
@@ -648,6 +679,7 @@ int main(void)
     test_touch_log();
     test_order_and_snapshot();
     test_queued_plays();
+    test_reduced_motion();
     printf(failures ? "%d failed\n" : "all passed\n", failures);
     return failures ? 1 : 0;
 }

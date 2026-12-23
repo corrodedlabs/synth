@@ -21,6 +21,7 @@
  *   trick <seat>                           show the winner, then sweep to them; -1 just clears
  *   clear                                  the trick disappears at once
  *   pacing <travel> <reveal> <collect> <stagger>   milliseconds
+ *   motion <0|1>                           0: reduced motion, so cards are at once where they belong
  *   sound <name>, mute <0|1>               handled by sound.c, not here
  *   dump                                   logs where every fan card is on screen, for tests
  * A card is <suit>-<rank>, such as hearts-10. Anything malformed is logged and ignored. */
@@ -103,6 +104,7 @@ typedef struct {
     int active;
 
     int travel_ms, reveal_ms, collect_ms, stagger_ms;
+    bool still;            /* reduced motion */
     double now;
     int pending_winner;    /* of the trick being shown; collected when reveal_at passes */
     double reveal_at;

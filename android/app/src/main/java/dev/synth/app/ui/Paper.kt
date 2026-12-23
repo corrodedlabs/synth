@@ -169,7 +169,8 @@ private val ENTRANCE = tween<Float>(320, easing = FastOutSlowInEasing)
 /** Banners settle in gently; a modifier only, so it never affects touches. A Panel has its own. */
 @Composable
 internal fun Modifier.entrance(): Modifier {
-    val progress = remember { Animatable(0f) }
+    val reduce = LocalReduceMotion.current
+    val progress = remember { Animatable(if (reduce) 1f else 0f) }
     LaunchedEffect(Unit) { progress.animateTo(1f, ENTRANCE) }
     return graphicsLayer {
         alpha = progress.value
@@ -199,7 +200,8 @@ internal fun Panel(
     entering: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val progress = remember { Animatable(if (entering) 0f else 1f) }
+    val reduce = LocalReduceMotion.current
+    val progress = remember { Animatable(if (entering && !reduce) 0f else 1f) }
     LaunchedEffect(Unit) { progress.animateTo(1f, ENTRANCE) }
     Column(
         modifier
