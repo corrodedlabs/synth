@@ -1,10 +1,12 @@
 import * as THREE from 'three';
 import * as TWEEN from '@tweenjs/tween.js';
 
-const SIDE = 0xf5f0e6;
-// Shades laid over a card's own colours.
-const DIMMED = 0x8f8a82;
-const WINNER = 0xffe3a0;
+const SIDE = new THREE.Color(0xf5f0e6);
+// Shades laid over a card's own colours. The dimming is the Android table's
+// (draw_card in native/src/main.c), and like it, in linear light.
+const PLAIN = new THREE.Color(1, 1, 1);
+const DIMMED = new THREE.Color(0.62, 0.62, 0.62 * 0.95);
+const WINNER = new THREE.Color(0xffe3a0);
 
 export class Card {
   public mesh: THREE.Group;
@@ -178,10 +180,10 @@ export class Card {
 
   // The material color multiplies the painted face.
   private tint() {
-    const shade = this.winning ? WINNER : this.dimmed ? DIMMED : 0xffffff;
-    this.frontMaterial.color.setHex(shade);
-    this.backMaterial.color.setHex(shade);
-    this.sideMaterial.color.setHex(SIDE).multiply(this.frontMaterial.color);
+    const shade = this.winning ? WINNER : this.dimmed ? DIMMED : PLAIN;
+    this.frontMaterial.color.copy(shade);
+    this.backMaterial.color.copy(shade);
+    this.sideMaterial.color.copy(SIDE).multiply(shade);
   }
 
   public isDimmed(): boolean {

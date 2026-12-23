@@ -118,7 +118,7 @@ export class DealerDeck {
     const side = new THREE.MeshBasicMaterial({ color: 0xb8aea0 });
     // Warm darkened paper rim under each card (matching native/src/main.c draw_back_edge)
     // so a pile reads as a layered stack of cards rather than one flat sheet.
-    const edgeMaterial = new THREE.MeshBasicMaterial({ color: 0x9e9283 });
+    const edgeMaterial = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.52, 0.48, 0.43) });
     for (let index = 0; index < DECK_SIZE; index++) {
       const group = new THREE.Group();
       const card = new THREE.Mesh(geometry, [side, side, side, side, this.backMaterial, this.backMaterial]);

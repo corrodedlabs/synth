@@ -13,10 +13,11 @@ describe("a card on the table", () => {
     expect(face(card()).color.getHex()).toBe(0xffffff);
   });
 
-  it("is clearly darker while it can't be played, and back to full after", () => {
+  it("is dimmed as on Android while it can't be played, and back to full after", () => {
     const dimmed = card();
     dimmed.setDimmed(true);
-    expect(face(dimmed).color.getHSL({ h: 0, s: 0, l: 0 }, THREE.SRGBColorSpace).l).toBeLessThan(0.6);
+    const { r, g, b } = face(dimmed).color;
+    expect([r, g, b]).toEqual([0.62, 0.62, expect.closeTo(0.589)]);
     dimmed.setDimmed(false);
     expect(face(dimmed).color.getHex()).toBe(0xffffff);
   });
