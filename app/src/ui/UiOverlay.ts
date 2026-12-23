@@ -1446,11 +1446,9 @@ export class UiOverlay {
     return { team: this.resultTeam, title: this.resultTitle, seal: this.resultSeal };
   }
 
+  // The player's choice or the device's: GameState puts the class on for either.
   private isReducedMotion(): boolean {
-    return (
-      document.documentElement.classList.contains("reduced-motion") ||
-      Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches)
-    );
+    return document.documentElement.classList.contains("reduce-motion");
   }
 
   private stopKintsugiAnim() {
