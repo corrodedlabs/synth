@@ -191,6 +191,7 @@ let shotHand = false;
 let shotTrick = false;
 let checkedDimming = false;
 let checkedArming = false;
+let checkedCancel = false;
 let checkedDealMoment = false;
 let checkedSeatAction = false;
 let checkedSeatClearance = false;
@@ -308,8 +309,28 @@ while (Date.now() < deadline) {
       if (wrong.length) console.log("  mismatches:", JSON.stringify(wrong));
       checkedDimming = true;
     }
-    // touch plays are two-step: the first tap arms the card…
     const cardId = snapshot.legal[0];
+    // a touch the phone takes away mid-drag (a call, a system gesture) puts the card back
+    if (!checkedCancel) {
+      const from = await settledTapPoint(cardId);
+      const rest = await page.evaluate((id) => window.__game.cardScreenPos(id), cardId);
+      const cdp = await context.newCDPSession(page);
+      const touch = (type, y) =>
+        cdp.send("Input.dispatchTouchEvent", { type, touchPoints: y === null ? [] : [{ x: from.x, y }] });
+      await touch("touchStart", from.y);
+      for (let step = 1; step <= 6; step++) await touch("touchMove", from.y - step * 40);
+      const lifted = await page.evaluate((id) => window.__game.cardScreenPos(id), cardId);
+      await touch("touchCancel", null);
+      await page.waitForTimeout(700);
+      const back = await page.evaluate((id) => window.__game.cardScreenPos(id), cardId);
+      const off = back ? Math.hypot(back.x - rest.x, back.y - rest.y) : Infinity;
+      check(
+        `a cancelled touch returns the card (dragged ${Math.round(rest.y - lifted.y)}px, back within ${off.toFixed(1)}px)`,
+        rest.y - lifted.y > 60 && off < 2 && (await state()).hand.includes(cardId)
+      );
+      checkedCancel = true;
+    }
+    // touch plays are two-step: the first tap arms the card…
     // In a full fan the next card covers a card's centre, so tap the part a player can see.
     const pos = await settledTapPoint(cardId);
     if (pos) {

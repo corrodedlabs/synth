@@ -37,6 +37,8 @@ export class DragControls {
   private downPoint = new THREE.Vector2();
   private dragMoved = false;
   private selectedMode: "play" | "arrange" | null = null;
+  // The hand's order when the press began, to go back to if the touch is cancelled.
+  private orderAtPress: string[] = [];
   // Touch plays are two-step: the first tap raises the card, a second tap
   // on the same card commits it. Mouse keeps direct click-to-play.
   private armedCard: Card | null = null;
@@ -62,6 +64,7 @@ export class DragControls {
     this.canvas.addEventListener('touchstart', this.onDown.bind(this), { passive: false });
     this.canvas.addEventListener('touchmove', this.onMove.bind(this), { passive: false });
     this.canvas.addEventListener('touchend', this.onUp.bind(this), { passive: false });
+    this.canvas.addEventListener('touchcancel', this.onCancel.bind(this));
 
     // Mouse events (for desktop testing)
     this.canvas.addEventListener('mousedown', this.onDown.bind(this));
@@ -148,6 +151,7 @@ export class DragControls {
         this.selectedCard = card;
         this.isDragging = true;
         this.selectedMode = mode;
+        this.orderAtPress = this.hand.orderIds();
         this.dragMoved = false;
         this.downPoint.copy(this.pointerPosition(event));
 
@@ -324,6 +328,15 @@ export class DragControls {
     this.selectedMode = null;
     this.disarm();
     this.clearHover();
+  }
+
+  // The browser took the touch away (a call, a system gesture): nothing was
+  // played or moved, and the card goes back where it was.
+  private onCancel() {
+    if (!this.isDragging) return;
+    if (this.selectedMode === "arrange") this.hand.setOrder(this.orderAtPress);
+    this.clearSelection();
+    this.hand.arrangeCards();
   }
 
   private onUp(event: MouseEvent | TouchEvent) {
