@@ -40,6 +40,7 @@ suites, headless — on each push.
    HEADED=1 node scripts/test-match.mjs          "http://localhost:5179/?port=8082"
    HEADED=1 node scripts/test-reconnect.mjs      "http://localhost:5179/?port=8082"
    HEADED=1 node scripts/test-connection.mjs     "http://localhost:5179/?port=8082"
+   HEADED=1 node scripts/test-names.mjs          "http://localhost:5179/?port=8085"  # RECONNECT-GRACE=4 MATCH-TARGET=0 SEARCH-WAIT-ALONE=20
    HEADED=1 node scripts/test-lobby-controls.mjs "http://localhost:5179/?port=8082"
    HEADED=1 node scripts/test-multi-tables.mjs   "http://localhost:5179/?port=8082"
    HEADED=1 node scripts/test-play-online.mjs    "http://localhost:5179/?port=8082"  # server with SEARCH-WAIT-ALONE=20
@@ -73,6 +74,9 @@ suites, headless — on each push.
      3D graphics. `ONLY=` picks checks and `SIZE=390x844` a window; a second
      URL, of a server with short limits (named at the top of the script), adds
      the vote and the countdowns.
+   - `test-names.mjs` — four people with names in Malayalam, Hindi, emoji,
+     HTML and 20 wide letters: every screen that names a player, a rename in
+     the match, and names that fit. `SIZE=360x800` for a phone.
    - `test-lobby-controls.mjs` — standings panel, invite links (the seats
      left under the join button; a closed or unknown table's link saying why
      with no join offered; an invite that goes stale while open recovering to

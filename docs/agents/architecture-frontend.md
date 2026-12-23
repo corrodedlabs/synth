@@ -55,6 +55,14 @@ Server events drive a pure reducer; rendering reacts to dispatched actions
   the server refuses is put back the same way, on the same connection
 - `(session-replaced)` stops everything in this tab. Only "Play here" takes
   the seat back; two tabs must never reconnect against each other
+- **Names:** `memberDisplayName`/`playerProfile` (`ui/PlayerProfile.ts`) are the
+  only way from a member's email to a name. They read what `(player-names …)`
+  has told this connection, and only without that the email's letters.
+  `GameSession` sends `(set-name …)` before every `connect-user` and on a
+  rename (`rename()`, same connection and email, also in a match), and calls
+  itself and its table by the `(name-set …)` answer. Count, cut and shorten
+  names with `ui/nameText.ts`, never by `length` or `slice`; put them in the
+  page with `textContent` only, and in a sentence through `inSentence`
 - URL params: `?port=`/`?server=` (game server; development server only,
   see `net/serverUrl.ts`), `?join=<table>` (invite
   link), `?mock=1`, `?debug`

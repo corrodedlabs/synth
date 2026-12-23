@@ -7,6 +7,7 @@ import type { TableStatus } from "../game/GameSession";
 import type { StandingsData, StandingsRow, StandingsWindow, TableState } from "../net/protocol";
 import { lobbySeats, matchGoalNote, matchStandingsCard, scoreText, searchSeats, seatsNote, secondsShown, unavailableNote } from "./HudModel";
 import type { HandResultCopy } from "./HudModel";
+import { inSentence, limitName, monogram } from "./nameText";
 import { memberDisplayName, playerProfile } from "./PlayerProfile";
 import type { PlayerProfile } from "./PlayerProfile";
 import { suitGlyph } from "./ScoreHud";
@@ -109,6 +110,9 @@ export const EMOTES: Record<string, string> = {
   fire: "🔥",
 };
 
+const NAME_REFUSED = "Please pick another name";
+const savedAs = (name: string) => `Saved as ${inSentence(name)} — you're on Standings!`;
+
 export function createPlayerIdentity(
   profile: PlayerProfile,
   context: "lobby" | "table" = "lobby"
@@ -152,6 +156,7 @@ export function createPlayerIdentity(
 
 export class UiOverlay {
   private startScreen = element("start-screen");
+  private nameRefused = false;
   private playerNameInput = element("player-name") as HTMLInputElement;
   private nameError = element("name-error");
   private homeChoices = element("home-choices");
@@ -311,6 +316,8 @@ export class UiOverlay {
       });
     }
     this.selectMode(this.selectedTarget);
+    limitName(this.playerNameInput);
+    limitName(this.resultClaimInput);
     this.playerNameInput.addEventListener("input", () => {
       this.refreshHomeAvatar();
       if (this.playerNameInput.value.trim()) {
@@ -417,7 +424,7 @@ export class UiOverlay {
       this.playerNameInput.value = claimed;
       this.refreshHomeAvatar();
       this.hide(this.resultClaim);
-      this.resultClaimSaved.textContent = `Saved as ${claimed} — you're on Standings!`;
+      this.resultClaimSaved.textContent = savedAs(claimed);
       this.show(this.resultClaimSaved);
       callbacks.onClaimName(claimed, false);
     });
@@ -564,7 +571,20 @@ export class UiOverlay {
 
   // Your seat at the home table wears your initial as soon as you type it.
   refreshHomeAvatar() {
-    this.homeAvatar.textContent = this.playerNameInput.value.trim().slice(0, 1).toUpperCase();
+    this.homeAvatar.textContent = monogram(this.playerNameInput.value);
+  }
+
+  // The server's word on the name we gave: as others see it, or "" when it can't be shown.
+  nameAnswered(name: string, typed: string) {
+    this.nameRefused = name === "" && !/^(player|guest)?$/i.test(typed);
+    if (this.resultClaimSaved.classList.contains("hidden")) return;
+    if (name) this.resultClaimSaved.textContent = savedAs(name);
+    else {
+      this.hide(this.resultClaimSaved);
+      this.resultClaimInput.value = "";
+      this.resultClaimInput.placeholder = NAME_REFUSED;
+      this.show(this.resultClaim);
+    }
   }
 
   currentPlayerName(): string {
@@ -647,7 +667,7 @@ export class UiOverlay {
         const avatar = document.createElement("span");
         avatar.className = "player-avatar";
         avatar.setAttribute("aria-hidden", "true");
-        avatar.textContent = seat.name.trim().slice(0, 1).toUpperCase() || "?";
+        avatar.textContent = monogram(seat.name) || "?";
         const name = document.createElement("span");
         name.className = "player-display-name";
         name.textContent = seat.name;
@@ -1894,7 +1914,7 @@ export class UiOverlay {
     const avatar = document.createElement("span");
     avatar.className = row.isYou ? "standings-avatar is-you" : "standings-avatar";
     if (!row.isYou) avatar.style.setProperty("--avatar-accent", this.standingsAccent(row.name));
-    avatar.textContent = row.name.slice(0, 1).toUpperCase() || "•";
+    avatar.textContent = monogram(row.name) || "•";
 
     const main = document.createElement("div");
     main.className = "standings-row-main";
@@ -1943,7 +1963,7 @@ export class UiOverlay {
 
     const avatar = document.createElement("span");
     avatar.className = you.named ? "standings-avatar is-you" : "standings-avatar";
-    avatar.textContent = you.name.slice(0, 1).toUpperCase() || "•";
+    avatar.textContent = monogram(you.name) || "•";
 
     const copy = document.createElement("div");
     copy.className = "standings-you-copy";
@@ -1989,8 +2009,8 @@ export class UiOverlay {
       form.className = "name-claim";
       const input = document.createElement("input");
       input.type = "text";
-      input.maxLength = 20;
-      input.placeholder = "Pick a name for the board";
+      limitName(input);
+      input.placeholder = this.nameRefused ? NAME_REFUSED : "Pick a name for the board";
       input.setAttribute("aria-label", "Pick a name for the board");
       input.autocomplete = "off";
       const submit = document.createElement("button");

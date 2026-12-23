@@ -9,6 +9,7 @@ class FakeSocket {
   static all: FakeSocket[] = [];
   static network: "up" | "silent" = "up"; // silent: connections never open, pings are never answered
   static welcome = true;
+  static names = true; // false: a server from before names
   static get last() {
     return FakeSocket.all[FakeSocket.all.length - 1];
   }
@@ -31,6 +32,7 @@ class FakeSocket {
     if (FakeSocket.network === "silent") return;
     if (frame.startsWith("(connect-user") && FakeSocket.welcome) this.frame("user-connected");
     if (frame.startsWith("(leave-game")) this.frame("(leaving)");
+    if (frame.startsWith("(set-name")) this.frame(FakeSocket.names ? frame.replace("(set-name", "(name-set") : "invalid-request");
     if (frame === "(ping)") this.frame("pong");
   }
   frame(data: string) {
@@ -43,7 +45,7 @@ class FakeSocket {
   }
   // what it was sent once it had said who it was
   get asked() {
-    return this.sent.filter((frame) => !/^\((client-hello|connect-user|ping)/.test(frame));
+    return this.sent.filter((frame) => !/^\((client-hello|connect-user|set-name|ping)/.test(frame));
   }
 }
 
@@ -117,6 +119,7 @@ beforeEach(() => {
   FakeSocket.all = [];
   FakeSocket.network = "up";
   FakeSocket.welcome = true;
+  FakeSocket.names = true;
   saved = new Map([["game28-player-id", "k3j2x1"], ["game28-table-tag", "q7z"]]);
   vi.stubGlobal("localStorage", {
     getItem: (key: string) => saved.get(key) ?? null,
@@ -438,6 +441,115 @@ describe("another tab taking over", () => {
     expect(FakeSocket.all).toHaveLength(1);
     saved.set("game28-playing-tab", "the other one");
     expect(playingInAnotherTab()).toBe(true);
+  });
+});
+
+describe("names", () => {
+  const PLAYER = "player-k3j2x1@game.local";
+
+  it("go before the player does, in any script, and the table is called after them", async () => {
+    newSession("മീര").createRoom();
+    session.start();
+    await settle();
+    expect(FakeSocket.last.sent.slice(1, 3)).toEqual(['(set-name "മീര")', expect.stringContaining(`"${PLAYER}"`)]);
+    expect(FakeSocket.last.asked[0]).toContain('"മീര\'s table #q7z"');
+  });
+
+  it("are the ones the server settled on", async () => {
+    newSession("  Asha   Rao ").createRoom();
+    session.start();
+    vi.spyOn(FakeSocket.prototype, "send").mockImplementation(function (this: FakeSocket, frame: string) {
+      this.sent.push(frame);
+      if (frame.startsWith("(set-name")) this.frame('(name-set "Asha Rao")');
+      if (frame.startsWith("(connect-user")) this.frame("user-connected");
+    });
+    await settle();
+    expect(session.displayName).toBe("Asha Rao");
+    expect(FakeSocket.last.asked[0]).toContain('"Asha Rao\'s table #q7z"');
+  });
+
+  it("show as Player when the server can't show them", async () => {
+    newSession("Server");
+    session.start();
+    await settle();
+    FakeSocket.last.frame('(name-set "")');
+    expect(session.displayName).toBe("Player");
+    expect(session.roomName).toBe("Player's table #q7z");
+  });
+
+  it("are shown for the emails that come after them, and drawn again when they change", async () => {
+    newSession().rejoin();
+    session.start();
+    await settle();
+    await say('(player-names (("b@x" "अनिल कुमार") ("c@x" "")))', snapshot(PLAYING));
+    expect(model.seatNames).toEqual(["Asha", "अनिल कुमार", expect.any(String), "Player"].map((name, seat) => (seat === 0 ? "asha" : name)));
+    await say('(player-names (("b@x" "José 👨‍👩‍👧")))');
+    expect(model.seatNames?.[1]).toBe("José 👨‍👩‍👧");
+    await say('(seat-replaced 0 "b@x" ' + MEMBERS + ")");
+    expect(heard.status.at(-1)).toBe("José 👨‍👩‍👧 is back.");
+  });
+
+  it("are forgotten with the connection that told them", async () => {
+    newSession().rejoin();
+    session.start();
+    await settle();
+    await say('(player-names (("b@x" "José")))', snapshot(PLAYING));
+    session.destroy();
+    model = initialGameModel;
+    await inMatch();
+    expect(model.seatNames?.[1]).toBe("b");
+  });
+
+  it("change on the same connection, also in a match, and never the email", async () => {
+    await inMatch();
+    session.rename("മീര");
+    expect(FakeSocket.all).toHaveLength(1);
+    expect(FakeSocket.last.sent.at(-1)).toBe('(set-name "മീര")');
+    expect(FakeSocket.last.sent.filter((frame) => frame.startsWith("(connect-user"))).toHaveLength(1);
+    expect(saved.get("game28-player-name")).toBe("മീര");
+    expect(saved.get("game28-active-match")).toBe(ME);
+    session.playCard(model.hand[0]);
+    expect(FakeSocket.last.asked.at(-1)).toContain(`"${ME}"`);
+  });
+
+  it("are settled before the table that is called after them is made", async () => {
+    newSession().requestStandings("week");
+    session.start();
+    await settle();
+    const answer = vi.spyOn(FakeSocket.last, "frame").mockImplementation(() => {});
+    session.rename("Meera");
+    session.createRoom();
+    expect(FakeSocket.last.asked).toHaveLength(1); // the standings
+    answer.mockRestore();
+    await say('(name-set "Meera")');
+    expect(FakeSocket.last.asked.at(-1)).toContain('"Meera\'s table #q7z"');
+  });
+
+  it("don't hold anything up on a server from before them", async () => {
+    FakeSocket.names = false;
+    newSession().requestStandings("week");
+    session.start();
+    await settle();
+    session.rename("Meera");
+    session.createRoom();
+    await settle();
+    expect(FakeSocket.last.asked.at(-1)).toContain('"Meera\'s table #q7z"');
+  });
+
+  it("name the next table, when they changed during a match", async () => {
+    await inMatch();
+    session.rename("Meera");
+    await say('(game-aborted "T")');
+    session.createRoom();
+    expect(FakeSocket.last.asked.at(-1)).toContain('"Meera\'s table #q7z"');
+  });
+
+  it("keep the id, whatever name is stored", async () => {
+    for (const name of ["Asha", "മീര", "", "José", "🔥"]) {
+      expect(newSession(name).email).toMatch(/-k3j2x1@game\.local$/);
+    }
+    expect(newSession("മീര", ME).email).toBe(ME);
+    expect(saved.get("game28-player-id")).toBe("k3j2x1");
   });
 });
 

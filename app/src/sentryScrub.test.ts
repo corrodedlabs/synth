@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { forgetNames, learnNames } from "./ui/PlayerProfile";
 import { privateWords, scrubBreadcrumb, scrubEvent, scrubSpan, scrubText } from "./sentryScrub";
 
 const ID = "k3j2x1";
@@ -121,4 +122,38 @@ it("drops the variables a stack frame could carry", () => {
 
 it("still cleans a report when a name ends in half an emoji", () => {
   expect(scrubText("no seat for Asha\ud83d here", ["Asha\ud83d"])).toBe("no seat for [removed] here");
+});
+
+describe("names in any script", () => {
+  const NAMES = ["മീര", "अनिल कुमार", "محمد علی", "李小龙", "José", "👨‍👩‍👧", "🔥", "Asha 🔥", "Thị Hương", "ക്ഷേമ"];
+  it.each(NAMES)("takes out %s, plain or in an address, with accents written either way", (name) => {
+    for (const form of [name.normalize("NFC"), name.normalize("NFD")]) {
+      const encoded = encodeURIComponent(form);
+      const lower = encoded.replace(/%[0-9A-F]{2}/g, (byte) => byte.toLowerCase());
+      for (const text of [form, `${form}'s turn`, `no seat for ${form}, sorry`, encoded, lower, `/t/x%20${encoded}%27s`, encoded.replace(/%20/g, "+")]) {
+        const clean = scrubText(`at ${text} end`, [name]);
+        expect(clean).toContain("[removed]");
+        expect(clean).not.toContain(form);
+        expect(clean.toLowerCase()).not.toContain(encoded.toLowerCase());
+        expect(clean).toMatch(/^at .* end$/);
+      }
+    }
+  });
+
+  it("takes out a name glued to other words, where whole words can't be told", () => {
+    expect(scrubText("xമീരംy a🔥b", ["മീര", "🔥"])).not.toMatch(/മീര|🔥/);
+  });
+
+  it("takes out a table in an address by its form alone", () => {
+    const table = encodeURIComponent("മീര's table #q7z");
+    for (const text of [table, table.replace("'", "%27"), table.replace(/%20/g, "+")]) {
+      expect(scrubText(`GET /x/${text}`, [])).toBe("GET [removed]");
+    }
+  });
+
+  it("knows the names the server told us, and leaves the word player alone", () => {
+    learnNames([["a@game.local", "ലീല"], ["b@game.local", ""], ["c@game.local", "Player"]]);
+    expect(privateWords()).toEqual(["ലീല"]);
+    forgetNames();
+  });
 });

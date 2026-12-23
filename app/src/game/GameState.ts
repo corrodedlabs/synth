@@ -18,6 +18,7 @@ import {
   matchWinBonus,
   scoreText,
 } from "../ui/HudModel";
+import { inSentence } from "../ui/nameText";
 import { playerProfile } from "../ui/PlayerProfile";
 import { ScoreHud, suitGlyph } from "../ui/ScoreHud";
 import type { HudTrump } from "../ui/ScoreHud";
@@ -508,9 +509,10 @@ export class GameState {
     return { name: this.seatName(holder), partner: holder === 2 };
   }
 
+  // for the table's sentences
   private seatName(playerIndex: PlayerIndex): string {
     if (playerIndex === 0) return "You";
-    return this.model.seatNames?.[playerIndex] ?? SEAT_NAMES[playerIndex];
+    return inSentence(this.model.seatNames?.[playerIndex] ?? SEAT_NAMES[playerIndex]);
   }
 
   // Build each opponent as one projected seat: the avatar is centered inside
@@ -545,6 +547,23 @@ export class GameState {
     }
     this.positionSeatAnchors();
     this.setActiveSeat(this.model.activePlayer);
+  }
+
+  // New names go into the seats as they stand: building them again would drop the bids beside them.
+  private renameSeats() {
+    const members = this.model.seatMembers;
+    if (!members) return;
+    for (const seat of [1, 2, 3] as const) {
+      const label = document.getElementById(`seat-label-${seat}`);
+      const profile = playerProfile(members[seat] ?? "", members);
+      const name = label?.querySelector(".player-display-name");
+      const avatar = label?.querySelector(".player-avatar");
+      if (name) name.textContent = profile.displayName;
+      if (avatar) avatar.textContent = profile.avatar;
+    }
+    this.positionSeatAnchors();
+    this.setActiveSeat(this.model.activePlayer);
+    this.syncHud();
   }
 
   // Whose turn it is should read at a glance: the seat lights up and says what it's doing,
@@ -630,7 +649,7 @@ export class GameState {
   public createTable(playerName: string, target = 6) {
     if (!this.tableCanShow(() => this.createTable(playerName, target))) return;
     const session = this.sessionFor(playerName);
-    if (!session.canRename()) return;
+    if (!session.canSitDown()) return;
     session.tableTarget = target;
     this.ui.showWaiting("create");
     session.createRoom();
@@ -663,7 +682,7 @@ export class GameState {
   public joinTable(playerName: string, roomName: string) {
     if (!this.tableCanShow(() => this.joinTable(playerName, roomName))) return;
     const session = this.sessionFor(playerName);
-    if (!session.canRename()) return;
+    if (!session.canSitDown()) return;
     this.ui.showWaiting("join");
     session.join(roomName);
   }
@@ -720,20 +739,18 @@ export class GameState {
       this.showStandings(clean, this.session?.standingsWindow ?? "week");
     } else {
       this.standingsOpen = false;
-      this.session?.claimName(clean);
+      this.session?.rename(clean);
+      this.session?.requestStandings();
     }
   }
 
   // The connection we have, or a new one on its way. What to do with it is asked at once: the session keeps the
   // request until it is connected.
   private sessionFor(playerName: string, email?: string): GameSession {
-    // The name was fixed when this connection was made: one edited since then
-    // (after the standings, or after leaving a table) needs a connection of its own.
-    if (this.session?.canRename() && (playerName.trim() || "Player") !== this.session.displayName) {
-      this.session.destroy();
-      this.session = null;
+    if (this.session) {
+      this.session.rename(playerName);
+      return this.session;
     }
-    if (this.session) return this.session;
     this.mockMode = false;
     this.session = new GameSession(
       {
@@ -746,6 +763,7 @@ export class GameState {
         turnTimer: (seat, deadline) => this.setTurnDeadline(seat === 0 ? deadline : null),
         dealTimer: (deadline) => this.ui.setDealDeadline(deadline),
         dealtForUs: () => this.ui.status("Time's up — the next hand is dealt", true),
+        nameSet: (name, typed) => this.ui.nameAnswered(name, typed),
         cardReturned: (reason) => this.ui.showPlayHint(reason, 2600),
         replaced: (place) => this.playingElsewhere(place),
         broken: () => this.startOver(),
@@ -1431,6 +1449,15 @@ export class GameState {
         // or while the between-hands result panel is up)
         this.clearTableScene();
         this.ui.showStartScreen();
+        break;
+
+      case "NamesChanged":
+        if (this.model.search) {
+          this.ui.showSearch(this.model.search, this.session?.displayName ?? "", this.session?.email ?? "");
+        } else if (this.model.phase === "lobby" && !this.model.online) {
+          this.ui.updateLobby(this.model, this.session?.email ?? "");
+        }
+        this.renameSeats();
         break;
 
       case "SeatNamesSet":
