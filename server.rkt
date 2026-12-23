@@ -275,6 +275,7 @@
            create-bot-user
            convert-to-bot!
            make-ghost-user
+           step-out!
            set-user-platform!
            user-platform
            set-user-protocol!
@@ -386,6 +387,9 @@
 
   (define (remove-user email)
     (hash-remove! *names* (email->player-id email))
+    (when (hash-has-key? *stepped-out* (email->player-id email))
+      (hash-remove! *stepped-out* (email->player-id email))
+      (hash-remove! *user-platforms* (format "~a" email)))
     (hash-remove! *called* (format "~a" email))
     (hash-remove! *connected-users* email))
 
@@ -446,9 +450,14 @@
   (define mask-secret (crypto-random-bytes 32))
   (define +mask-digits+ "0123456789abcdefghijklmnopqrstuvwxyz")
 
+  ;; the id a seat has after its player stepped out -> the player's own, so that
+  ;; the others go on seeing the same person there (step-out!)
+  (define *stepped-out* (make-hash))
+
   (define (masked-id id)
     (define digest
-      (sha256-bytes (bytes-append mask-secret (string->bytes/utf-8 id))))
+      (sha256-bytes (bytes-append mask-secret
+                                  (string->bytes/utf-8 (hash-ref *stepped-out* id id)))))
     (list->string
      (for/list ((byte (in-bytes digest 0 6)))
        (string-ref +mask-digits+ (remainder byte (string-length +mask-digits+))))))
@@ -715,6 +724,35 @@
       (hash-set! *connected-users* email u)
       (name-player! email #f)
       u))
+
+  ;; A player walks out of a match that can't give their seat away yet. The seat
+  ;; keeps the struct, under an email nobody has and with a connection that has
+  ;; ended, so the match neither sends to them nor hears from them. The player
+  ;; gets a new struct, as if they had just connected. #f, with nothing changed,
+  ;; when the seat isn't theirs any more.
+  (define (step-out! seat-user)
+    (define ended (parameterize ((current-custodian *bot-custodian*)) (ghost-connection)))
+    (with-users-lock
+     (λ ()
+       (define email (user-email seat-user))
+       (define connection (user-connection seat-user))
+       (define id (email->player-id email))
+       (define seat-id (bytes->hex-string (crypto-random-bytes 16)))
+       (define seat-email (format "~a-~a@game.local" (email->player-name email) seat-id))
+       (cond
+         ((not (eq? (get-user-by-email email) seat-user)) #f)
+         (else
+          (hash-set! *stepped-out* seat-id id)
+          (when (hash-has-key? *names* id)
+            (hash-set! *names* seat-id (hash-ref *names* id)))
+          (set-user-platform! seat-email (user-platform email))
+          (set-user-email! seat-user seat-email)
+          (set-user-connection! seat-user ended)
+          (if (ws-conn-closed? connection)
+              (remove-user email)
+              (hash-set! *connected-users* email
+                         (user connection email '() (make-async-channel) (user-pic-url seat-user))))
+          #t)))))
 
   ;; an abandoned seat keeps its struct (the running match holds it
   ;; everywhere) but becomes a bot: new identity, new socket, new brain.
@@ -1369,50 +1407,89 @@
   (define (seat-of players player)
     (index-where players (λ (p) (eq? p player))))
 
+  ;; Someone walked out while the table can't give their seat away yet: they are
+  ;; free at once, and the seat waits as one whose player has left. If that fails,
+  ;; they are held until the seat is dealt with.
+  (define (free-leaver! leaver)
+    (define email (user-email leaver))
+    (define room (user-in-running-game? email))
+    (hash-set! *leavers* email #t)
+    (when (with-handlers ((exn:fail? (λ (e)
+                                       (displayln (format "can't free ~a yet: ~a"
+                                                          (log-name email) (error-text e)))
+                                       #f)))
+            (step-out! leaver))
+      (hash-set! *leavers* (user-email leaver) #t)
+      (hash-remove! *leavers* email)
+      (hash-remove! *gone-since* email)
+      ;; nor may a restart bring them back into it
+      (let ((row (findf (λ (row) (equal? (snap-ref row 'room) room)) (load-live-matches))))
+        (when row
+          (save-live-match!
+           room
+           (for/list ((field row))
+             (if (eq? (car field) 'members)
+                 (cons 'members (for/list ((member (cdr field)))
+                                  (if (email=? (car member) email) (cons (car member) #t) member)))
+                 field)))))))
+
   ;; the private-table vote: replace the lost seat with a bot or end the match.
   ;; It is called off when the missing player comes back first, unless they had
   ;; left on purpose. A voter who drops keeps their usual grace, and is asked
-  ;; again when they rejoin (see rejoin-snapshot).
+  ;; again when they rejoin (see rejoin-snapshot). Anyone who leaves meanwhile is
+  ;; free, and their seat comes up once this one is decided.
   (define (abandon-gate! players seat lost voters reason)
-    (let* ((lost-email (user-email lost))
-           (state (match-state-of lost-email))
+    (define (left? player) (hash-ref *leavers* (user-email player) #f))
+    ;; still the user struct their connection belongs to?
+    (define (held? player) (eq? (get-user-by-email (user-email player)) player))
+    (when (eq? reason 'leave) (free-leaver! lost))
+    (let* ((state (match-state-of (user-email lost)))
            (kept (filter-not vote-message? (append-map waiting-messages! voters))))
       (define (set-vote! vote)
         (with-vote-lock (λ () (when state (set-match-state-vote! state vote)))))
-      (set-vote! (list seat lost-email (eq? reason 'leave)))
-      (send-datum-to-all players `(seat-abandoned ,seat ,lost-email))
+      (define (ask!) (set-vote! (list seat (user-email lost) (and (left? lost) #t))))
+      (ask!)
+      (send-datum-to-all players `(seat-abandoned ,seat ,(user-email lost)))
       (let decision-loop ((kept kept))
         (let* ((message (apply sync/timeout 1 (map user-comm voters)))
-               (left? (or (eq? reason 'leave) (hash-ref *leavers* lost-email #f)))
-               (back? (not (or left? (ws-conn-closed? (user-connection lost)))))
+               (back? (not (or (left? lost) (ws-conn-closed? (user-connection lost)))))
                (answer (and (vote-message? message) (car message))))
           (define (settle!)
             (set-vote! #f)
-            (hash-remove! *leavers* lost-email)
+            (hash-remove! *leavers* (user-email lost))
             ;; what the others were sent for the game itself still counts
             (for ((m kept))
               (let ((voter (findf (λ (p) (email=? (user-email p) (cadr m))) voters)))
                 (when voter (async-channel-put (user-comm voter) m)))))
+          ;; before the match goes on: the seats of those who left meanwhile
+          (define (next-seat!)
+            (when (ormap left? voters) (check-liveness! players)))
           (cond
             (back?
              (settle!)
-             (keep-seat! players seat lost))
+             (keep-seat! players seat lost)
+             (next-seat!))
             ((eq? answer 'replace-with-bot)
-             (settle!)
-             (replace-seat! players seat lost (if left? 'leave reason)))
+             (let ((reason (if (left? lost) 'leave reason)))
+               (settle!)
+               (replace-seat! players seat lost reason)
+               (next-seat!)))
             ((eq? answer 'close-game)
              (settle!)
              (raise-abort 'leave
                           (format "the table ended the match after ~a left"
-                                  lost-email)
-                          lost-email))
+                                  (user-email lost))
+                          (user-email lost)))
             ;; deciders can go for good too; with nobody left to answer, close
             ((all-gone? players voters)
              (settle!)
              (raise-abort reason
                           "everyone left during the abandon decision"
-                          lost-email))
+                          (user-email lost)))
             (else
+             (for ((player (cons lost voters)) #:when (and (left? player) (held? player)))
+               (free-leaver! player)
+               (when (eq? player lost) (ask!)))
              (decision-loop (if message (append kept (list message)) kept))))))))
 
   (define (vote-message? message)

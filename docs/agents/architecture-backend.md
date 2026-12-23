@@ -191,6 +191,10 @@ All communication uses s-expressions over WebSocket text frames:
     a person, not a bot, means they are back. A deliberate `leave-game` can't be undone this way.
   - A voter who drops keeps the usual `RECONNECT-GRACE`. Their `rejoin` gets the snapshot, with `(vote . ((seat . n)
     (email . e)))`, and right after it `seat-abandoned` again, for apps that don't read that field.
+  - Whoever sends `leave-game`, the first to go or a voter, is out within a second, whatever the others decide: they can
+    sit down elsewhere, and hear no more of that match, not even `game-aborted`. The seat waits without them
+    (`step-out!`) and looks the same to the others. A voter's seat comes up in a vote of its own, `seat-abandoned` right
+    after the first one's `seat-replaced`. When nobody is left to vote, the match closes.
   - `(rejoin …)` answers `(no-running-game replaced)` when a bot took the seat over while the player was gone.
   - The turn's clock stands still during a vote, and a new `turn-timer` follows it.
 - Hands won: `hand-result`, `match-over` and the snapshot carry `(hands-won . ((evens . n) (odds . n)))` for this
