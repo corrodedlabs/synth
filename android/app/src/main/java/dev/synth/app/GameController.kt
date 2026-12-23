@@ -638,6 +638,8 @@ class GameController(context: Context) : SessionCallbacks {
 
     override fun dealtForUs() = sayDoneForUs("The next hand is dealt")
 
+    override fun cardReturned(reason: String) = showPlayHint(reason, 2_600)
+
     // Said once what the server did for us shows.
     private fun sayDoneForUs(what: String) {
         playedForUs = false

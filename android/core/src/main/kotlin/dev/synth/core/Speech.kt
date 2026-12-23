@@ -92,7 +92,7 @@ class Narrator {
                 val found = after.search?.found ?: 1
                 if (found > 1 && found != before.search?.found) return "$found of 4 players found."
             }
-            is GameAction.SnapshotRestored -> {
+            is GameAction.SnapshotRestored -> if (!action.correction) {
                 heard.clear()
                 return "Back at the table."
             }

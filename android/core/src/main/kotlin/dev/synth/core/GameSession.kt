@@ -132,6 +132,9 @@ interface SessionCallbacks {
     // is kept so the updated app can still rejoin it.
     fun updateRequired(minVersion: Int)
 
+    // The server didn't take the card we had already laid down. It's back in the hand, and this is why.
+    fun cardReturned(reason: String) {}
+
     // a table we asked to join turned us away (gone or full since the link was opened)
     fun joinRefused(roomName: String) {}
 }
@@ -189,6 +192,8 @@ fun unavailableNote(roomName: String, state: TableState): String {
 enum class SessionIntent { CREATE_ROOM, FIND_MATCH, REJOIN, JOIN, RETURN, STANDINGS }
 
 enum class AbandonChoice { REPLACE, CLOSE }
+
+private class Correction(val reason: String, val mustTrump: Boolean)
 
 // App-level liveness ping so hosting proxies (fly.io) don't cull a quiet lobby socket.
 const val PING_INTERVAL_MS = 25_000L
@@ -309,6 +314,7 @@ class GameSession(
     @Volatile private var myDeadline: Long? = null
     private var chosenTrump: Suit? = null
     private var justExposed = false // we called for the trump, must trump if able
+    private var correcting: Correction? = null // the table is asked for again, to put right a card that wasn't taken
 
     var email: String = ""
         private set
@@ -474,6 +480,7 @@ class GameSession(
         searching = false
         searchAsked = false
         joinedRoomName = null
+        correcting = null
         this.standingsWindow = standingsWindow
         pendingIntent = intent
         pendingJoinRoom = joinRoom
@@ -783,6 +790,13 @@ class GameSession(
         store.left = LeftSeat(store.activeMatch ?: email, null, System.currentTimeMillis(), told = false)
         store.activeMatch = null
         send(ClientCommand.LeaveGame(email))
+    }
+
+    // Asks for the table as the server has it.
+    private fun correctTable(reason: String, mustTrump: Boolean = false) {
+        if (correcting != null) return
+        correcting = Correction(reason, mustTrump)
+        send(ClientCommand.Rejoin(email))
     }
 
     // The match is over: back to the start screen on a fresh connection. The
@@ -1332,7 +1346,11 @@ class GameSession(
             is ServerEvent.CardPlayed -> {
                 cardsInTrick++
                 trickPoints += cardPoints(event.card)
-                if (!locallyPlayed.remove(event.card.id)) { // otherwise already rendered
+                if (locallyPlayed.remove(event.card.id)) return false // already rendered
+                if (toView(event.playerIndex) == 0 && locallyPlayed.isNotEmpty()) {
+                    // ours was too late: the server had already picked another
+                    correctTable("Time's up — another card was played for you")
+                } else {
                     presentThenPause(
                         GameAction.CardPlayed(event.card, toView(event.playerIndex)),
                         callbacks.getPacing().cardPauseMs,
@@ -1463,9 +1481,11 @@ class GameSession(
             }
 
             is ServerEvent.GameSnapshot -> {
-                restoreSnapshot(event.snapshot)
+                val correction = correcting
+                correcting = null
+                restoreSnapshot(event.snapshot, correction)
                 setReconnecting(null)
-                callbacks.status("Reconnected — back at the table.")
+                callbacks.status(if (correction != null) "" else "Reconnected — back at the table.")
                 // before the panels it counts down on
                 event.snapshot.nextHandIn?.let { startTurnClock(0, it) }
                 // between hands, the verdict panel comes back up
@@ -1481,6 +1501,7 @@ class GameSession(
                 val left = event.snapshot.turnEndsIn
                 if (awaiting != null && left != null) startTurnClock(awaiting, left)
                 event.snapshot.vote?.let { askForVote(it.email) }
+                if (correction != null) callbacks.cardReturned(correction.reason)
             }
 
             is ServerEvent.ServerError -> return handleServerError(event.message)
@@ -1512,7 +1533,7 @@ class GameSession(
         return false
     }
 
-    private fun restoreSnapshot(s: MatchSnapshot) {
+    private fun restoreSnapshot(s: MatchSnapshot, correction: Correction?) {
         inRoom = true
         myServerIndex = s.yourSeat
         cardsInTrick = s.trick.size
@@ -1520,7 +1541,7 @@ class GameSession(
         pointsTaken = (0..3).map { view -> s.points[toServer(view)] ?: 0 }.toMutableList()
         locallyPlayed.clear()
         chosenTrump = null
-        justExposed = false
+        justExposed = correction?.mustTrump ?: false
         askedNextHand = false
         playing()
 
@@ -1564,7 +1585,8 @@ class GameSession(
                     matchTarget = s.target,
                     handNumber = s.handNumber,
                     handsWon = ourHandsWon(s.handsWon),
-                )
+                ),
+                correction = correction != null,
             )
         )
     }
@@ -1599,6 +1621,11 @@ class GameSession(
             searchAsked = false
             pendingIntent = SessionIntent.REJOIN
             send(ClientCommand.Rejoin(email))
+            return false
+        }
+        // the card we have already laid on the table isn't there: back to what the server has
+        if ((match == "invalid-card" || match == "must-play-trump") && locallyPlayed.isNotEmpty()) {
+            correctTable(friendly.getValue(match), mustTrump = match == "must-play-trump")
             return false
         }
         // the server knows our ID by another key, so we can't play as it any more: the next session makes a new one

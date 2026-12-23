@@ -80,6 +80,7 @@ private class Harness(scope: CoroutineScope, val store: FakeStore = FakeStore())
     var dealtForUs = 0
     val replacedAt = mutableListOf<SessionPlace>()
     val refusals = mutableListOf<String>()
+    val cardsReturned = mutableListOf<String>()
     val profile = gamePacing()
     val dealsPresented = mutableListOf<Pair<Int, Boolean>>()
     var dealHold = 0L
@@ -124,6 +125,7 @@ private class Harness(scope: CoroutineScope, val store: FakeStore = FakeStore())
     override fun timedOut(seat: PlayerIndex) { timeouts.add(seat) }
     override fun dealtForUs() { dealtForUs++ }
     override fun replaced(place: SessionPlace) { replacedAt.add(place) }
+    override fun cardReturned(reason: String) { cardsReturned.add(reason) }
     override fun joinRefused(roomName: String) { refusals.add(roomName) }
 
     private fun secondsTo(deadline: Long) = ((deadline - System.currentTimeMillis()) / 1000.0).roundToInt()
@@ -135,6 +137,9 @@ private const val HELLO = "(client-hello \"android\" 3)"
 private const val CONNECT = "(connect-user \"$ME\" \"none\" \"key1\")"
 private const val NAME = "(set-name \"Asha\")"
 private const val FIND = "(find-match \"$ME\")"
+private const val JACK = "#s(card jack 7 club 3)"
+private const val SEVEN = "#s(card seven 0 heart 0)"
+private const val OUR_TURN = "play-card (cards-played) (game-state (trump-suit . #f) (first-suit . #f))"
 private const val MIN_DEAL = "(hand \"$ME\" (#s(card jack 7 club 3) #s(card seven 0 heart 0)))"
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -1050,6 +1055,83 @@ class GameSessionTest {
         assertEquals("That table is no longer open.", h.statuses.last())
         assertTrue(h.socket.closed)
         assertEquals(emptyList(), h.reconnectStates)
+    }
+
+    // --- a card the server doesn't take ---
+
+    // Our turn at seat 2, with the jack of clubs already laid on the table here. Returns the server's state.
+    private fun TestScope.laidACard(h: Harness): String {
+        seatedAtTwo(h)
+        h.socket.receive("($OUR_TURN)")
+        settle()
+        assertTrue(h.session.playCardById("clubs-J"))
+        assertEquals(listOf("hearts-7"), h.state.hand.map { it.id })
+        return "(game-snapshot ((room . \"their table\") (members \"g@x\" bot-1 \"$ME\" \"host@x\") (your-seat . 2) " +
+            "(hand-number . 1) (evens . 0) (odds . 0) (target . 6) (stage . playing) (high-bid . #f) (bid-result 17 . 1) " +
+            "(trump . #f) (trump-exposed . #f) (your-hand $JACK $SEVEN) (trick-leader . 2) (trick) " +
+            "(points (0 . 0) (1 . 0) (2 . 0) (3 . 0)) (tricks (0 . 0) (1 . 0) (2 . 0) (3 . 0)) (last-result . #f) " +
+            "(awaiting . 2) (request $OUR_TURN)))"
+    }
+
+    @Test
+    fun `a refused card comes back from the server's state, with the reason`() = runTest {
+        val h = harness()
+        val table = laidACard(h)
+        h.socket.receive("(error invalid-card)", "(error invalid-card)")
+        settle()
+        assertEquals(1, h.socket.sent.count { it == "(rejoin \"$ME\")" })
+        val said = h.statuses.size
+        h.socket.receive(table)
+        settle()
+        assertEquals(listOf("clubs-J", "hearts-7"), h.state.hand.map { it.id })
+        assertEquals(emptyList(), h.state.playedCards)
+        assertEquals(PendingRequest.Play(null, null, false), h.state.pendingRequest)
+        assertEquals(listOf("You must follow suit while you can."), h.cardsReturned)
+        assertTrue(h.statuses.drop(said).none { it.startsWith("Reconnected") })
+        assertEquals(1, h.sockets.size)
+        // and the next refusal is put right too
+        assertTrue(h.session.playCardById("hearts-7"))
+        h.socket.receive("(error invalid-card)")
+        settle()
+        assertEquals(2, h.socket.sent.count { it == "(rejoin \"$ME\")" })
+    }
+
+    @Test
+    fun `a card refused for not being trump still has to be one`() = runTest {
+        val h = harness()
+        val table = laidACard(h)
+        h.socket.receive("(error must-play-trump)", table)
+        settle()
+        assertEquals(PendingRequest.Play(null, null, true), h.state.pendingRequest)
+        assertEquals(listOf("You called for the trump, so you must play one."), h.cardsReturned)
+    }
+
+    @Test
+    fun `a card that came too late goes back when the server had already played another`() = runTest {
+        val h = harness()
+        val table = laidACard(h)
+        h.socket.receive("(timed-out 2)", "(played 2 $SEVEN)")
+        settle()
+        assertEquals("(rejoin \"$ME\")", h.socket.sent.last())
+        assertEquals(listOf("hearts-7"), h.state.hand.map { it.id }) // not both gone
+        h.socket.receive(
+            table.replace("$JACK $SEVEN", JACK).replace("(trick)", "(trick (2 . $SEVEN))")
+                .replace("(awaiting . 2) (request $OUR_TURN)", "(awaiting . 3) (request . #f)")
+        )
+        settle()
+        assertEquals(listOf("clubs-J"), h.state.hand.map { it.id })
+        assertEquals(listOf("hearts-7"), h.state.playedCards.map { it.card.id })
+        assertEquals(listOf("Time's up — another card was played for you"), h.cardsReturned)
+    }
+
+    @Test
+    fun `nothing is asked for when the card is taken`() = runTest {
+        val h = harness()
+        laidACard(h)
+        h.socket.receive("(played 2 $JACK)", "(played 3 #s(card nine 6 club 2))")
+        settle()
+        assertTrue(h.socket.sent.none { it.startsWith("(rejoin") })
+        assertEquals(listOf("clubs-J", "clubs-9"), h.state.playedCards.map { it.card.id })
     }
 
     // --- leaving ---

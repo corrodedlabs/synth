@@ -116,6 +116,7 @@ class SpeechTest {
         assertEquals(listOf("Your turn."), narrator.hear(table, GameAction.RequestReceived(PendingRequest.Play(null, null))))
         narrator.hear(table, GameAction.CardPlayed(card(Suit.CLUBS, Rank.A), 1))
         assertEquals(listOf("Back at the table."), narrator.hear(table, GameAction.SnapshotRestored(table)))
+        assertEquals(emptyList(), narrator.hear(table, GameAction.SnapshotRestored(table, correction = true)))
     }
 
     @Test

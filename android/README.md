@@ -136,6 +136,10 @@ Giving up a match or a table may happen with no connection to say it on, so it i
 anywhere clears the note, so it can't end a later match. While the server still has us in the old seat, the next table
 is asked for again every second instead of going back to the match.
 
+A card shows on the table before the server has taken it. When it refuses the card, or had already played another for
+us, the session asks for the table with `rejoin` on the same connection (`correctTable`), and the snapshot puts the card
+back. `cardReturned` says why.
+
 ## Screen readers
 
 A whole match can be played with TalkBack. The table is SDL's, which a screen reader can't see into, so
