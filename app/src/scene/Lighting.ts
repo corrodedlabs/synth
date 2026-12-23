@@ -17,8 +17,8 @@ export class Lighting {
     this.directionalLight.castShadow = true;
     
     // Shadow configuration for soft, realistic shadows
-    this.directionalLight.shadow.mapSize.width = 4096;
-    this.directionalLight.shadow.mapSize.height = 4096;
+    this.directionalLight.shadow.mapSize.width = 1024;
+    this.directionalLight.shadow.mapSize.height = 1024;
     this.directionalLight.shadow.camera.near = 1;
     this.directionalLight.shadow.camera.far = 30;
     this.directionalLight.shadow.camera.left = -10;
