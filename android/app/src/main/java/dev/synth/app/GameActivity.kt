@@ -171,6 +171,9 @@ class GameActivity : SDLActivity(), LifecycleOwner, SavedStateRegistryOwner {
             return
         }
 
+        // A screen reader can't see into SDL's view, and would stop on it as an empty thing the size of the screen.
+        SDLActivity.mSurface?.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        controller.onSay = { words -> window.decorView.announceForAccessibility(words) }
         TableBridge.attach()
         addContentView(
             composeView { GameScreens(controller, backLayers, ::shareInvite) },
@@ -247,6 +250,7 @@ class GameActivity : SDLActivity(), LifecycleOwner, SavedStateRegistryOwner {
             controller.onHandFinished = null
             controller.onMatchFinished = null
             controller.requestReview = null
+            controller.onSay = null
             reviews.stop()
             updates.stop()
         }

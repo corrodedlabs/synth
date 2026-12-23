@@ -286,20 +286,53 @@ static void fit_trick(Table *t)
     }
 }
 
-TableLayout table_fitted_layout(float width, float height)
+/* A bare table for asking where things go in a view this size, in CSS pixels. free() it. */
+static Table *measuring_table(float width, float height)
 {
     Table *t = calloc(1, sizeof *t);
     if (!t)
-        return table_layout(width, height);
+        return NULL;
     t->view_w = t->css_w = width;
     t->view_h = t->css_h = height;
     t->layout = table_layout(width, height);
     update_camera(t);
     t->hand_center = screen_on_plane(t, t->layout.hand_center, HAND_Y);
+    return t;
+}
+
+TableLayout table_fitted_layout(float width, float height)
+{
+    Table *t = measuring_table(width, height);
+    if (!t)
+        return table_layout(width, height);
     fit_trick(t);
     TableLayout l = t->layout;
     free(t);
     return l;
+}
+
+int table_fan_bounds(float width, float height, int count, float out[][4])
+{
+    Table *t = count > 0 && count <= TABLE_MAX_HAND ? measuring_table(width, height) : NULL;
+    if (!t)
+        return 0;
+    for (int i = 0; i < count; i++) {
+        TablePose pose = {.scale = t->layout.hand_card_scale};
+        fan_slot(t, i, count, &pose.position, &pose.rx, &pose.rz);
+        TablePoint q[4];
+        table_card_corners(t, &pose, q);
+        float *b = out[i];
+        b[0] = b[2] = q[0].x;
+        b[1] = b[3] = q[0].y;
+        for (int k = 1; k < 4; k++) {
+            b[0] = fminf(b[0], q[k].x);
+            b[1] = fminf(b[1], q[k].y);
+            b[2] = fmaxf(b[2], q[k].x);
+            b[3] = fmaxf(b[3], q[k].y);
+        }
+    }
+    free(t);
+    return count;
 }
 
 static void relayout(Table *t)

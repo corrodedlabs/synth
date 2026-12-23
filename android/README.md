@@ -131,6 +131,19 @@ seat for less). When the server says `session-replaced`, another device has take
 "Playing on another device" until the player presses "Play here". Nothing may take the seat back by itself, or two
 devices would take it from each other for ever.
 
+## Screen readers
+
+A whole match can be played with TalkBack. The table is SDL's, which a screen reader can't see into, so
+`TableReader` (`ui/Reader.kt`) lays a node over each card of the hand, where `table_fan_bounds` says it's drawn, and
+one over the trick. They draw nothing and take no touches: without a reader, fingers still reach the table. `Narrator`
+(`android/core`) says what happens. The others' bids and cards wait and are said together at our turn or at the end
+of the trick. In the screens:
+
+- `readAs` gives a drawing its words, `unread` hides what the Narrator or a neighbour already says
+- `readFirst` is where the reader starts in a panel, and `readAfter` on a panel's button is where it comes back to
+- buttons smaller than 48 dp get a touch area of 48 dp from Compose by themselves. Cards and bids side by side
+  can't: there is no room beside them.
+
 ## The protocol version
 
 The app sends `(client-hello "android" <version>)` when it connects, using `PROTOCOL_VERSION` in

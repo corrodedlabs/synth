@@ -81,6 +81,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
@@ -143,8 +145,12 @@ fun GameScreens(controller: GameController, backLayers: BackLayers, shareInvite:
     // The seats, notes and panels are laid out around a size of type, and past this they run into each other.
     val density = LocalDensity.current
     val capped = if (density.fontScale > MAX_FONT_SCALE) Density(density.density, MAX_FONT_SCALE) else density
-    CompositionLocalProvider(LocalReduceMotion provides controller.reduceMotion, LocalDensity provides capped, LocalBackLayers provides backLayers) {
+    CompositionLocalProvider(LocalReduceMotion provides controller.reduceMotion, LocalDensity provides capped, LocalBackLayers provides backLayers, LocalReader provides rememberReader()) {
+    val helpShows = showingHelp && controller.updateRequiredVersion == null && controller.returningTo == null && controller.playingElsewhere == null
+    // Where a screen reader carries on when the start screen comes back.
+    var sawStandings by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }) {
+        Box(Modifier.fillMaxSize().behind(helpShows)) {
         when {
             controller.updateRequiredVersion != null -> UpdateRequiredScreen()
             controller.playingElsewhere != null -> PlayingElsewhereScreen(controller)
@@ -161,6 +167,7 @@ fun GameScreens(controller: GameController, backLayers: BackLayers, shareInvite:
                 },
                 onClose = {
                     fetchingStandings = false
+                    sawStandings = true
                     controller.closeStandings()
                 },
             )
@@ -177,17 +184,20 @@ fun GameScreens(controller: GameController, backLayers: BackLayers, shareInvite:
                     controller.showStandings(name, StandingsWindow.WEEK)
                 },
                 onHelp = { showingHelp = true },
+                helpOpen = helpShows,
+                fromStandings = sawStandings,
             )
             phase == GamePhase.CONNECTING -> ConnectingScreen(controller)
             // Play online seated us: no lobby, the deal is on its way.
             // The dealer's shuffle before the first deal shows on the table itself.
-            phase == GamePhase.LOBBY && controller.shuffling -> PlayOverlay(controller, onHelp = { showingHelp = true })
+            phase == GamePhase.LOBBY && controller.shuffling -> PlayOverlay(controller, helpShows, onHelp = { showingHelp = true })
             phase == GamePhase.SEARCHING || (phase == GamePhase.LOBBY && controller.uiModel.online) ->
                 SearchScreen(controller, name, found = phase == GamePhase.LOBBY)
             phase == GamePhase.LOBBY -> LobbyScreen(controller, shareInvite)
-            else -> PlayOverlay(controller, onHelp = { showingHelp = true })
+            else -> PlayOverlay(controller, helpShows, onHelp = { showingHelp = true })
         }
-        if (showingHelp && controller.updateRequiredVersion == null && controller.returningTo == null && controller.playingElsewhere == null) {
+        }
+        if (helpShows) {
             HowToPlayOverlay(onClose = { showingHelp = false })
         }
         controller.inviteNote?.let { note ->
@@ -209,9 +219,10 @@ private val MenuInsets: WindowInsets
 
 /** Opaque paper for the menus, scrolled when a short screen or the keyboard leaves too little room. */
 @Composable
-private fun PaperScreen(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+private fun PaperScreen(title: String, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Box(
         modifier
+            .semantics { paneTitle = title }
             .fillMaxSize()
             .paperBackground()
             .takesTouches()
@@ -244,10 +255,13 @@ private fun StartScreen(
     onName: (String) -> Unit,
     onStandings: () -> Unit,
     onHelp: () -> Unit,
+    helpOpen: Boolean,
+    fromStandings: Boolean,
 ) {
     var target by rememberSaveable { mutableStateOf(2) }
     // The Play with friends step, where the match length is picked.
     var friends by rememberSaveable { mutableStateOf(false) }
+    var sawFriends by remember { mutableStateOf(false) }
     var nameError by remember { mutableStateOf(false) }
     if (friends) ClosesOnBack { friends = false }
     val nameFocus = remember { FocusRequester() }
@@ -260,6 +274,7 @@ private fun StartScreen(
             return true
         }
         nameError = true
+        controller.say("Please enter your name to play")
         runCatching { nameFocus.requestFocus() }
         return false
     }
@@ -316,7 +331,7 @@ private fun StartScreen(
         val buttonModifier = Modifier.padding(horizontal = inset).widthIn(max = 330.dp).fillMaxWidth().height(buttonHeight)
         if (friends) {
             // Play with friends: how long the match runs, then a table to invite them to.
-            Txt("Play with friends", Modifier.testTag("friends-title"), size = if (compact) 21 else 24, weight = FontWeight.W500)
+            Txt("Play with friends", Modifier.testTag("friends-title").readFirst(), size = if (compact) 21 else 24, weight = FontWeight.W500)
             Spacer(Modifier.size(if (compact) 6.dp else 10.dp))
             val cardHeight = if (squeezed) 50.dp else if (compact) 62.dp else 84.dp
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -333,7 +348,7 @@ private fun StartScreen(
                 }
             }
             Spacer(Modifier.size(if (compact) 4.dp else 12.dp))
-            LinkButton("back", { focus.clearFocus(); friends = false }, Modifier.testTag("friends-back"), size = 18)
+            LinkButton("back", { focus.clearFocus(); friends = false; sawFriends = true }, Modifier.testTag("friends-back"), size = 18)
         } else {
             // Online is the headline: the server finds people, and bots fill the seats it can't.
             BigSealButton("Play online", Modifier.testTag("play-online").then(buttonModifier), fontSize = buttonFont) {
@@ -346,7 +361,7 @@ private fun StartScreen(
             Spacer(Modifier.size(if (squeezed) 10.dp else if (compact) 14.dp else 22.dp))
             BigSealButton(
                 "Play with friends",
-                Modifier.testTag("friends-button").then(buttonModifier),
+                Modifier.testTag("friends-button").then(if (sawFriends) Modifier.readFirst() else Modifier).then(buttonModifier),
                 fontSize = buttonFont,
                 fill = Ink,
                 edge = Color(0xFF241C18),
@@ -362,9 +377,9 @@ private fun StartScreen(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                LinkButton("Standings", { focus.clearFocus(); onStandings() }, Modifier.testTag("standings-button"), size = 18)
-                Txt("·", size = 16, opacity = 0.4f)
-                LinkButton("How to play", { focus.clearFocus(); onHelp() }, Modifier.testTag("help-button"), size = 18)
+                LinkButton("Standings", { focus.clearFocus(); onStandings() }, Modifier.testTag("standings-button").then(if (fromStandings && !sawFriends) Modifier.readFirst() else Modifier), size = 18)
+                Txt("·", Modifier.unread(), size = 16, opacity = 0.4f)
+                LinkButton("How to play", { focus.clearFocus(); onHelp() }, Modifier.testTag("help-button").readAfter(helpOpen), size = 18)
             }
         }
         Spacer(Modifier.size(if (compact) 2.dp else 6.dp))
@@ -373,7 +388,7 @@ private fun StartScreen(
         UpdateNote(controller, compact)
     }
 
-    PaperScreen {
+    PaperScreen("28") {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val (maxWidth, maxHeight) = sizeNow()
             val height = maxHeight
@@ -427,7 +442,7 @@ private fun StartScreen(
 @Composable
 private fun HomeTable(name: String, scale: Float) {
     val atlas = rememberCardAtlas()
-    Box(Modifier.size(width = HOME_TABLE_WIDTH * scale, height = HOME_TABLE_HEIGHT * scale), contentAlignment = Alignment.Center) {
+    Box(Modifier.unread().size(width = HOME_TABLE_WIDTH * scale, height = HOME_TABLE_HEIGHT * scale), contentAlignment = Alignment.Center) {
         Box(
             Modifier.requiredSize(width = HOME_TABLE_WIDTH, height = HOME_TABLE_HEIGHT).graphicsLayer {
                 scaleX = scale
@@ -514,7 +529,7 @@ private fun NameField(
       BasicTextField(
         value = name,
         onValueChange = onName,
-        modifier = Modifier.testTag("name-input").focusRequester(focusRequester).width(230.dp),
+        modifier = Modifier.testTag("name-input").semantics { contentDescription = "Your name" }.focusRequester(focusRequester).width(230.dp),
         singleLine = true,
         textStyle = style,
         cursorBrush = SolidColor(Ink),
@@ -619,7 +634,7 @@ private fun SearchScreen(controller: GameController, typedName: String, found: B
         }
     }
 
-    PaperScreen(Modifier.testTag("search-screen")) {
+    PaperScreen("Finding players", Modifier.testTag("search-screen")) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val (maxWidth, maxHeight) = sizeNow()
             val wide = maxWidth > maxHeight
@@ -733,7 +748,7 @@ private fun StandingsScreen(
     onClose: () -> Unit,
 ) {
     ClosesOnBack(onClose)
-    PaperScreen {
+    PaperScreen("Standings") {
         Panel(Modifier.fillMaxWidth(0.92f).widthIn(max = 460.dp).heightIn(max = 660.dp), padding = 18.dp) {
             Row(
                 Modifier.fillMaxWidth(),
@@ -979,7 +994,7 @@ internal fun InlineNameClaimRow(placeholder: String, onSave: (String) -> Unit) {
             BasicTextField(
                 value = draft,
                 onValueChange = { draft = it.take(NAME_LIMIT) },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().semantics { contentDescription = placeholder },
                 singleLine = true,
                 textStyle = fieldStyle,
                 cursorBrush = SolidColor(Ink),
@@ -1006,6 +1021,10 @@ private fun StandingRow(row: StandingsRow, last: Boolean) {
         Row(
             Modifier
                 .fillMaxWidth()
+                .readAs(
+                    "${row.rank}, ${if (row.isYou) "you, " else ""}${row.name}, ${row.points} points, " +
+                        "won ${row.won} of ${row.played} matches, ${row.handsWon} hands",
+                )
                 .then(
                     if (row.isYou) {
                         Modifier
@@ -1127,7 +1146,7 @@ private fun Hairline() {
 
 @Composable
 private fun ConnectingScreen(controller: GameController) {
-    PaperScreen {
+    PaperScreen("Connecting") {
         Stack(gap = 14.dp) {
             Txt("28", size = 64, weight = FontWeight.W500, spacing = 4f)
             StatusNote(controller.statusText.ifEmpty { "Connecting…" })
@@ -1181,7 +1200,7 @@ private fun LobbyScreen(controller: GameController, shareInvite: (String) -> Uni
         }
     }
 
-    PaperScreen {
+    PaperScreen("Your table") {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val (maxWidth, maxHeight) = sizeNow()
             val wide = maxWidth > maxHeight
@@ -1246,7 +1265,8 @@ private fun LobbyScreen(controller: GameController, shareInvite: (String) -> Uni
 @Composable
 private fun OpenSeat(canFill: Boolean, open: Boolean, waiting: Boolean, modifier: Modifier, onFill: () -> Unit) {
     val body = if (canFill && open) modifier.testTag("add-bot").clickable(role = Role.Button, onClick = onFill) else modifier
-    Column(body.width(104.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    val words = if (waiting) "Seating a bot" else if (canFill && open) "Empty seat, add a bot" else "Empty seat"
+    Column(body.readAs(words).width(104.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(72.dp), contentAlignment = Alignment.Center) {
             BrushedEnso(false, Modifier.alpha(0.42f))
             Txt(if (waiting) "…" else "+", size = 30, opacity = 0.6f, spacing = 0f)
@@ -1267,6 +1287,8 @@ private fun TakenSeat(profile: PlayerProfile, tag: String?, away: Boolean, onKic
         }
     }
     Column(modifier.width(104.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        val words = listOfNotNull(profile.displayName, tag?.replace(" · ", ", ")).joinToString(", ")
+        Column(Modifier.fillMaxWidth().readAs(words), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
             Modifier.size(72.dp).graphicsLayer {
                 scaleX = arrive.value
@@ -1284,10 +1306,11 @@ private fun TakenSeat(profile: PlayerProfile, tag: String?, away: Boolean, onKic
         }
         Txt(profile.displayName, size = 17, maxLines = 1)
         if (tag != null) Txt(tag, size = 14, opacity = 0.6f, maxLines = 1)
+        }
         if (onKick != null) {
-            Box(Modifier.size(40.dp).testTag("kick").clickable(role = Role.Button, onClick = onKick), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(40.dp).testTag("kick").semantics { contentDescription = "Remove ${profile.displayName}" }.clickable(role = Role.Button, onClick = onKick), contentAlignment = Alignment.Center) {
                 Box(Modifier.size(22.dp).border(1.dp, Red.copy(alpha = 0.4f), CircleShape), contentAlignment = Alignment.Center) {
-                    BasicText("✕", style = TextStyle(color = Red, fontSize = 12.sp))
+                    BasicText("✕", Modifier.wordless(), style = TextStyle(color = Red, fontSize = 12.sp))
                 }
             }
         }
@@ -1312,7 +1335,7 @@ private fun ReconnectingScreen(controller: GameController) {
     val toLobby = controller.returningTo == SessionPlace.LOBBY
     val pulse = rememberInfiniteTransition(label = "reconnect")
     val titleAlpha by pulse.animateFloat(1f, 0.45f, infiniteRepeatable(tween(1_100), RepeatMode.Reverse), label = "title")
-    PaperScreen(Modifier.testTag("reconnecting-screen")) {
+    PaperScreen("Connection lost", Modifier.testTag("reconnecting-screen")) {
         Panel(Modifier.fillMaxWidth(0.86f).widthIn(max = 420.dp).verticalScroll(rememberScrollState())) {
             Txt("Connection lost", Modifier.alpha(titleAlpha), size = 22, weight = FontWeight.W500)
             Spacer(Modifier.size(10.dp))
@@ -1336,7 +1359,7 @@ private fun ReconnectingScreen(controller: GameController) {
 /** Only the player may take the seat back: two devices reconnecting by themselves would fight over it for ever. */
 @Composable
 private fun PlayingElsewhereScreen(controller: GameController) {
-    PaperScreen(Modifier.testTag("elsewhere-screen")) {
+    PaperScreen("Playing on another device", Modifier.testTag("elsewhere-screen")) {
         Panel(Modifier.fillMaxWidth(0.86f).widthIn(max = 420.dp).verticalScroll(rememberScrollState())) {
             Txt("Playing on another device", size = 22, weight = FontWeight.W500)
             Spacer(Modifier.size(10.dp))
@@ -1451,7 +1474,7 @@ private fun UpdateNote(controller: GameController, compact: Boolean) {
 @Composable
 private fun UpdateRequiredScreen() {
     val context = LocalContext.current
-    PaperScreen(Modifier.testTag("update-screen")) {
+    PaperScreen("Time to update", Modifier.testTag("update-screen")) {
         Stack(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 28.dp), gap = 12.dp) {
             Txt("28", size = 64, weight = FontWeight.W500, spacing = 4f)
             Txt("Time to update", size = 24, weight = FontWeight.W500)
@@ -1469,7 +1492,7 @@ private fun UpdateRequiredScreen() {
 @Composable
 internal fun UnsupportedScreen(reason: String, onPlayInBrowser: () -> Unit) {
     Box(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }) {
-        PaperScreen(Modifier.testTag("unsupported-screen")) {
+        PaperScreen("Can't run the table", Modifier.testTag("unsupported-screen")) {
             // SDL never starts here, so the system bars stay up, over the paper.
             Stack(Modifier.windowInsetsPadding(WindowInsets.systemBars).verticalScroll(rememberScrollState()).padding(horizontal = 28.dp), gap = 12.dp) {
                 Txt("28", size = 64, weight = FontWeight.W500, spacing = 4f)

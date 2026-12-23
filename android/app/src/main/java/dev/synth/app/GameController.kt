@@ -28,6 +28,7 @@ import dev.synth.core.GamePacingProfile
 import dev.synth.core.GamePhase
 import dev.synth.core.GameSession
 import dev.synth.core.LeaderboardRow
+import dev.synth.core.Narrator
 import dev.synth.core.StandingsData
 import dev.synth.core.StandingsRow
 import dev.synth.core.StandingsWindow
@@ -52,6 +53,8 @@ import dev.synth.app.ui.glyph
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+
+private val SUIT_MARKS = Regex("[♠♥♦♣]\uFE0E? ?")
 
 /** A short table message, such as "You take 4". */
 const val TRUMP_REVEAL_MS = 2_300L
@@ -187,6 +190,12 @@ class GameController(context: Context) : SessionCallbacks {
     // Each completed match, for Play's in-app review flow (AppReviews).
     var onMatchFinished: ((won: Boolean) -> Unit)? = null
     var requestReview: (() -> Unit)? = null
+    // The hand as it lies on the table, left to right, for a screen reader.
+    var handOrder by mutableStateOf<List<CardModel>>(emptyList())
+        private set
+    // Reads out, when a screen reader is on (GameActivity). Everyone else sees the same on the table.
+    var onSay: ((String) -> Unit)? = null
+    private val narrator = Narrator()
     // A short vibration each time this ticks.
     var thumps by mutableStateOf(0)
         private set
@@ -241,7 +250,14 @@ class GameController(context: Context) : SessionCallbacks {
         }
     }
 
+    /** Out loud, for a screen reader only. */
+    fun say(words: String) {
+        val spoken = words.replace(SUIT_MARKS, "").trim()
+        if (spoken.isNotEmpty()) onSay?.invoke(spoken)
+    }
+
     fun showPlayHint(message: String, durationMs: Long = 1_600L) {
+        say(message)
         playHintClear?.let(handler::removeCallbacks)
         playHint = message
         val clear = Runnable {
@@ -296,6 +312,7 @@ class GameController(context: Context) : SessionCallbacks {
         if (current.hand.isNotEmpty()) command("hand " + current.hand.joinToString(" ", transform = ::token))
         current.playedCards.forEach { command("place ${it.playerIndex} ${token(it.card)}") }
         current.activePlayer?.let { command("active $it") }
+        handOrder = current.hand
         sendArrangement()
         sendLegal()
     }
@@ -390,6 +407,7 @@ class GameController(context: Context) : SessionCallbacks {
             else -> "You're in a match. Open the invite again when it's over."
         }
         inviteNote = note
+        say(note)
         handler.postDelayed({ if (inviteNote === note) inviteNote = null }, INVITE_NOTE_MS)
     }
 
@@ -414,6 +432,7 @@ class GameController(context: Context) : SessionCallbacks {
                 refused -> { joinTarget = null; tableNote = unavailableNote(room, TableState.GONE) }
                 else -> joinStatus = null
             }
+            tableNote?.let(::say)
         }
     }
 
@@ -522,10 +541,14 @@ class GameController(context: Context) : SessionCallbacks {
         val preset = arrangement ?: return
         val ids = arrangedCardIds(current.hand, preset, current.trumpSuit, dealOrder)
         val byId = current.hand.associateBy { it.id }
-        command("order " + ids.mapNotNull { byId[it] }.joinToString(" ", transform = ::token))
+        handOrder = ids.mapNotNull { byId[it] }
+        command("order " + handOrder.joinToString(" ", transform = ::token))
     }
 
     private fun click() = command("sound click")
+
+    /** From a screen reader, whose presses don't reach the table itself. */
+    fun playCard(card: CardModel) = session.playCard(card)
 
     private fun playToken(token: String) {
         val card = current.hand.firstOrNull { token(it) == token } ?: return
@@ -535,7 +558,11 @@ class GameController(context: Context) : SessionCallbacks {
     // SessionCallbacks
     override fun getModel(): GameModel = current
     override fun getPacing(): GamePacingProfile = gamePacing.profile()
-    override fun status(text: String) { statusText = text }
+    override fun status(text: String) {
+        val menus = current.phase == GamePhase.IDLE || current.phase == GamePhase.LOBBY
+        if (menus && text != statusText) say(text)
+        statusText = text
+    }
 
     // The dealer's shuffle, cut and packets, before our cards show. Only live deals come here, so a rejoin never
     // replays it. Returns how long the session holds the cards back.
@@ -613,6 +640,7 @@ class GameController(context: Context) : SessionCallbacks {
     private fun sayDoneForUs(what: String) {
         playedForUs = false
         showMoment(TableMoment("Time's up", what), TIMED_OUT_MS)
+        say("Time's up. $what.")
     }
 
     override fun emote(seat: PlayerIndex, emote: String) {
@@ -628,7 +656,10 @@ class GameController(context: Context) : SessionCallbacks {
         val before = current
         current = gameReducer(current, action)
         uiModel = current
+        // A new card goes at the end, as the table deals it.
+        handOrder = handOrder.filter { it in current.hand } + current.hand.filter { it !in handOrder }
         present(action, before)
+        narrator.tell(action, before, current)?.let(::say)
         settleHeldInvite()
     }
 

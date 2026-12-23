@@ -662,8 +662,34 @@ static void test_shuffle(void)
     CHECK(!table_busy(&t, 1.2));
 }
 
+/* A screen reader looks for the cards where they are drawn. */
+static void test_fan_bounds(void)
+{
+    static const float sizes[][2] = {{360, 640}, {411, 914}, {914, 411}, {1280, 800}};
+    float b[TABLE_MAX_HAND][4];
+    for (size_t s = 0; s < sizeof sizes / sizeof *sizes; s++) {
+        static Table t;
+        table_init(&t);
+        table_command(&t, "motion 0");
+        table_resize(&t, sizes[s][0] * 2, sizes[s][1] * 2, 2);
+        table_command(&t, "hand hearts-J clubs-9 spades-A diamonds-7 clubs-K");
+        table_update(&t, 1);
+        CHECK(table_fan_bounds(sizes[s][0], sizes[s][1], 5, b) == 5);
+        static const char *names[] = {"hearts-J", "clubs-9", "spades-A", "diamonds-7", "clubs-K"};
+        for (int i = 0; i < 5; i++) {
+            TablePoint c = centre_of(&t, names[i]);
+            CHECK(fabsf((b[i][0] + b[i][2]) / 2 - c.x / 2) < 1);
+            CHECK(fabsf((b[i][1] + b[i][3]) / 2 - c.y / 2) < 1);
+            CHECK(i == 0 || b[i][0] > b[i - 1][0]);
+        }
+    }
+    CHECK(table_fan_bounds(360, 640, 0, b) == 0);
+    CHECK(table_fan_bounds(360, 640, 9, b) == 0);
+}
+
 int main(void)
 {
+    test_fan_bounds();
     test_shuffle();
     test_busy();
     test_shadow();

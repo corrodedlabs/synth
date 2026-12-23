@@ -37,6 +37,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -277,10 +279,12 @@ internal fun PaperButton(
     fill: Color = Color.Transparent,
     spacing: Float = 0.4f,
     horizontal: Dp = 16.dp,
+    spoken: String? = null,  // for a screen reader, when [text] itself keeps changing
 ) {
     val border = if (color == Ink) Ink.copy(alpha = 0.45f) else color.copy(alpha = 0.45f)
-    Pressable(onClick, modifier.defaultMinSize(minHeight = 44.dp), enabled, fill = fill, border = border) {
-        Txt(text, Modifier.padding(horizontal = horizontal, vertical = 6.dp), size = size, color = color, spacing = spacing)
+    val named = if (spoken != null) modifier.semantics { contentDescription = spoken } else modifier
+    Pressable(onClick, named.defaultMinSize(minHeight = 44.dp), enabled, fill = fill, border = border) {
+        Txt(text, (if (spoken != null) Modifier.wordless() else Modifier).padding(horizontal = horizontal, vertical = 6.dp), size = size, color = color, spacing = spacing)
     }
 }
 
