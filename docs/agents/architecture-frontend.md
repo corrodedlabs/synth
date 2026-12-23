@@ -16,7 +16,8 @@ Server events drive a pure reducer; rendering reacts to dispatched actions
   identity persists in localStorage and a dropped mid-match socket retries
   its rejoin every ~3s — behind the reconnecting holding screen, not the
   start screen — until the snapshot restores or the match is gone),
-  `GameState.ts` (dispatch → Three.js/DOM rendering), `Card.ts`/`Hand.ts`/
+  `GameState.ts` (dispatch → Three.js/DOM rendering), `Card.ts` (unlit, so its
+  colours are the art's own; dimming and the winner's gold are tints)/`Hand.ts`/
   `PlayArea.ts` (scene objects), `MockGameProgram.ts` (`?mock=1` offline mode)
 - `app/src/ui/UiOverlay.ts` — DOM overlay: start screen (Play online and
   Play with friends; the friends step holds the Quick/Classic choice; incl.

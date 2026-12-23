@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import * as TWEEN from '@tweenjs/tween.js';
 
+const SIDE = 0xf5f0e6;
+// Shades laid over a card's own colours.
+const DIMMED = 0x8f8a82;
+const WINNER = 0xffe3a0;
+
 export class Card {
   public mesh: THREE.Group;
   public suit: string;
@@ -8,10 +13,11 @@ export class Card {
   public isSelected: boolean = false;
   public isDraggable: boolean = true;
 
-  private frontMaterial: THREE.MeshStandardMaterial;
-  private backMaterial: THREE.MeshStandardMaterial;
-  private sideMaterial: THREE.MeshStandardMaterial;
+  private frontMaterial: THREE.MeshBasicMaterial;
+  private backMaterial: THREE.MeshBasicMaterial;
+  private sideMaterial: THREE.MeshBasicMaterial;
   private dimmed = false;
+  private winning = false;
   private positionTween: TWEEN.Tween<THREE.Vector3> | TWEEN.Tween<{ progress: number }> | null = null;
   private bounceTween: TWEEN.Tween<{ progress: number }> | null = null;
   private bounceBaseScale = 1;
@@ -27,25 +33,13 @@ export class Card {
     // Thin paper-like geometry for zen aesthetic
     const geometry = new THREE.BoxGeometry(0.6, 0.9, 0.005);
     
-    // Matte paper materials (roughness=1, metalness=0)
-    this.frontMaterial = new THREE.MeshStandardMaterial({ 
-      map: frontTexture,
-      roughness: 1.0,
-      metalness: 0.0
-    });
-    
-    this.backMaterial = new THREE.MeshStandardMaterial({ 
-      map: backTexture,
-      roughness: 1.0,
-      metalness: 0.0
-    });
+    // Unlit, so a card on the table has the colours it was painted in, the same
+    // as on the home and result screens. Its shadow on the table gives the depth.
+    this.frontMaterial = new THREE.MeshBasicMaterial({ map: frontTexture });
+    this.backMaterial = new THREE.MeshBasicMaterial({ map: backTexture });
 
     // Cream colored sides to match zen style
-    this.sideMaterial = new THREE.MeshStandardMaterial({
-      color: 0xf5f0e6,
-      roughness: 1.0,
-      metalness: 0.0
-    });
+    this.sideMaterial = new THREE.MeshBasicMaterial({ color: SIDE });
 
     // Mesh with multi-material
     const mesh = new THREE.Mesh(geometry, [
@@ -175,15 +169,19 @@ export class Card {
     }
   }
 
-  // Unplayable cards fade into the felt while the table waits on us; the
-  // material color multiplies the face texture, so no texture work needed.
+  // Unplayable cards fade into the felt while the table waits on us.
   public setDimmed(dimmed: boolean) {
     if (this.dimmed === dimmed) return;
     this.dimmed = dimmed;
-    const shade = dimmed ? 0x8f8a82 : 0xffffff;
+    this.tint();
+  }
+
+  // The material color multiplies the painted face.
+  private tint() {
+    const shade = this.winning ? WINNER : this.dimmed ? DIMMED : 0xffffff;
     this.frontMaterial.color.setHex(shade);
     this.backMaterial.color.setHex(shade);
-    this.sideMaterial.color.setHex(dimmed ? 0xa8a298 : 0xf5f0e6);
+    this.sideMaterial.color.setHex(SIDE).multiply(this.frontMaterial.color);
   }
 
   public isDimmed(): boolean {
@@ -191,8 +189,8 @@ export class Card {
   }
 
   // The winning card needs a brief, readable identity before its trick is
-  // collected. Emissive material works with every suit and does not cover a
-  // rank or depend on a color-only signal.
+  // collected: gold paper, and a size larger. That works with every suit and
+  // does not cover a rank or depend on a color-only signal.
   public setTrickWinner(active: boolean, duration = 180) {
     this.stopBounce(); // the winner's scale must be measured from the true size
     if (this.winnerTween) {
@@ -200,13 +198,8 @@ export class Card {
       this.winnerTween = null;
     }
 
-    const highlighted = 0xdec77a;
-    this.frontMaterial.emissive.setHex(active ? highlighted : 0x000000);
-    this.backMaterial.emissive.setHex(active ? highlighted : 0x000000);
-    this.sideMaterial.emissive.setHex(active ? highlighted : 0x000000);
-    this.frontMaterial.emissiveIntensity = active ? 0.36 : 0;
-    this.backMaterial.emissiveIntensity = active ? 0.2 : 0;
-    this.sideMaterial.emissiveIntensity = active ? 0.14 : 0;
+    this.winning = active;
+    this.tint();
 
     if (active) {
       this.winnerBaseScale = this.mesh.scale.clone();
