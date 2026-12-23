@@ -88,6 +88,16 @@ If your fly app name differs from `twenty-eight-game`, set
 site environment variable (UI value wins over the toml at build time only if
 you remove it from the toml; prefer keeping one source).
 
+### Error reports (Sentry)
+
+- `app/src/sentry.ts` reports to the `twenty-eight-web` project in Sentry's EU region. `VITE_SENTRY_DSN` at build
+  time sends the reports somewhere else, such as a fake Sentry on this computer. The development server reports
+  nothing unless it's set.
+- Each release is named `twenty-eight-web@<commit>`, from Netlify's `COMMIT_REF` or the checkout
+  (`app/vite.config.ts`). With `SENTRY_AUTH_TOKEN` set, the build also uploads its source maps under that name.
+- Nothing about a player may be sent: `app/src/sentryScrub.ts` takes it out, and the privacy policy
+  (`app/public/privacy/index.html`) says so. Change the two together.
+
 ### Link previews
 
 - **Images:** `app/public/og.jpg` (any link) and `app/public/og-invite.jpg`

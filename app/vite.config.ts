@@ -1,5 +1,17 @@
+import { execSync } from 'node:child_process'
 import { defineConfig } from 'vite'
 import { sentryVitePlugin } from '@sentry/vite-plugin'
+
+// The commit being built, which names the release in error reports. Netlify gives COMMIT_REF.
+function commit(): string {
+  if (process.env.COMMIT_REF) return process.env.COMMIT_REF
+  try {
+    return execSync('git rev-parse HEAD', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim()
+  } catch {
+    return 'unknown' // built outside a git checkout
+  }
+}
+const release = `twenty-eight-web@${commit()}`
 
 const plugins = []
 if (process.env.SENTRY_AUTH_TOKEN) {
@@ -8,6 +20,7 @@ if (process.env.SENTRY_AUTH_TOKEN) {
       org: 'corrodedlabs',
       project: 'twenty-eight-web',
       authToken: process.env.SENTRY_AUTH_TOKEN,
+      release: { name: release },
       sourcemaps: {
         filesToDeleteAfterUpload: ['./dist/**/*.map'],
       },
@@ -16,6 +29,7 @@ if (process.env.SENTRY_AUTH_TOKEN) {
 }
 
 export default defineConfig({
+  define: { 'import.meta.env.VITE_SENTRY_RELEASE': JSON.stringify(release) },
   server: {
     host: true, // Listen on all addresses
     port: 5173

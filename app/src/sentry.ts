@@ -1,11 +1,17 @@
 import * as Sentry from '@sentry/browser';
+import { scrubBreadcrumb, scrubEvent, scrubSpan } from './sentryScrub';
+
+interface EarlyError {
+  readonly at: number; // Date.now()
+  readonly error: unknown;
+}
 
 let initialized = false;
 
 /**
- * Privacy-first, cookieless Sentry setup for Twenty-Eight Web (28.corrodedlabs.com).
- * Uses VITE_SENTRY_DSN when set (falls back to twenty-eight-web project DSN in production),
- * disables default PII collection, and samples 5% of traces in production.
+ * Error reports and, for 1 visit in 20, load timings. No cookies, no saved IDs, and nothing that says
+ * who is playing (see sentryScrub.ts). Keep public/privacy/index.html true when changing what is sent.
+ * Uses VITE_SENTRY_DSN when set, else the twenty-eight-web project in production.
  */
 export function initSentry(): void {
   if (initialized) return;
@@ -20,11 +26,48 @@ export function initSentry(): void {
   Sentry.init({
     dsn,
     environment: import.meta.env.MODE,
-    release: import.meta.env.VITE_SENTRY_RELEASE || 'twenty-eight-web@0.1.0',
-    dataCollection: { userInfo: false },
-    integrations: [Sentry.browserTracingIntegration()],
+    release: import.meta.env.VITE_SENTRY_RELEASE,
+    dataCollection: {
+      userInfo: false,
+      cookies: false,
+      httpHeaders: { request: { allow: ['user-agent'] }, response: false },
+      httpBodies: [],
+      urlQueryParams: false,
+    },
+    // Named one by one, so a new SDK version can't start collecting more. Left out on purpose: the console
+    // and requests as breadcrumbs, a count of every visit, and the browser's language and time zone.
+    defaultIntegrations: false,
+    integrations: [
+      Sentry.eventFiltersIntegration(),
+      Sentry.functionToStringIntegration(),
+      Sentry.browserApiErrorsIntegration(),
+      Sentry.breadcrumbsIntegration({ dom: true, fetch: false, xhr: false, history: false, sentry: false }),
+      Sentry.globalHandlersIntegration(),
+      Sentry.linkedErrorsIntegration(),
+      Sentry.dedupeIntegration(),
+      Sentry.httpContextIntegration(),
+      Sentry.browserTracingIntegration({ enableInp: false, traceFetch: false, traceXHR: false }),
+    ],
     tracesSampleRate: import.meta.env.DEV ? 1.0 : 0.05,
+    beforeSend: (event) => scrubEvent(event),
+    beforeSendSpan: (span) => scrubSpan(span),
+    beforeBreadcrumb: (crumb) => scrubBreadcrumb(crumb),
   });
+  reportEarlyErrors();
+}
+
+// Errors from before this file loaded, kept by the first script in index.html.
+function reportEarlyErrors(): void {
+  const page = window as unknown as { __earlyErrors?: EarlyError[] | null };
+  const early = page.__earlyErrors ?? [];
+  page.__earlyErrors = null; // Sentry's own handlers take it from here
+  for (const { at, error } of early) {
+    Sentry.withScope((scope) => {
+      scope.setTag('early', 'yes');
+      scope.addEventProcessor((event) => ({ ...event, timestamp: at / 1000 }));
+      Sentry.captureException(error, { mechanism: { handled: false, type: 'early' } });
+    });
+  }
 }
 
 initSentry();
