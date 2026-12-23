@@ -1898,6 +1898,32 @@
          (ws-close! late))
        (sleep 3)))
 
+   ;; a player who is back only for a moment gets the whole grace again, also when
+   ;; the match never noticed they were here
+   (test-begin
+     (putenv "RECONNECT-GRACE" "4")
+     (let* ((players (seat-scripted-table 'flap-room '(flap-host flap-j1 flap-j2 flap-j3)
+                                          #:mute (hash 'flap-j3 '(request-bid))))
+            (host (last players)))
+       (send-msg (scripted-connection host) '(start-game flap-room))
+       (await (cadr players) (λ (events) (findf (tagged 'hand) events)) #:label 'flap-dealt)
+       (close-scripted! (cadr players))
+       (await host (λ (events) (findf (tagged 'player-disconnected) events)) #:label 'flap-gone)
+       (sleep 2.5)
+       (let ((moment (connect-to-ws)))
+         (check-equal? (connect-user moment 'flap-j2) 'user-reconnected)
+         (ws-close! moment))
+       ;; more than the grace after the first drop, less than that after the second
+       (sleep 3)
+       (check-false (findf (tagged 'seat-abandoned) (unbox (scripted-events host))))
+       (check-equal? (await host (λ (events) (findf (tagged 'seat-abandoned) events)) #:label 'flap-vote)
+                     `(seat-abandoned 1 ,(public-email 'flap-j2)))
+       (send-msg (scripted-connection host) '(close-game flap-host))
+       (await host (λ (events) (findf (tagged 'game-aborted) events)) #:label 'flap-closed)
+       (for-each close-scripted! players)
+       (sleep 0.5))
+     (putenv "RECONNECT-GRACE" "2"))
+
    ;; --- time limits outside card play ---
 
    ;; nobody answers anything: the server opens at 16, passes for the others,

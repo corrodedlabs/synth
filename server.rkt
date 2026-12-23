@@ -1228,7 +1228,8 @@
                 #:when (findf (λ (p) (email=? (user-email p) email)) players))
       name))
 
-  ;; email → ms timestamp when the socket was first seen dead
+  ;; email → (cons connection ms): which connection of theirs was seen to have
+  ;; ended, and when
   (define *gone-since* (make-hash))
   ;; emails that asked to leave: no grace, the match aborts at once
   (define *leavers* (make-hash))
@@ -1295,20 +1296,22 @@
   ;; when they drop and when they are back.
   (define (seat-presence! players player)
     (let* ((email (user-email player))
-           (since (hash-ref *gone-since* email #f)))
+           (connection (user-connection player))
+           (gone (hash-ref *gone-since* email #f)))
       (cond
         ((hash-ref *leavers* email #f) 'left)
-        ((not (ws-conn-closed? (user-connection player)))
-         (when since
+        ((not (ws-conn-closed? connection))
+         (when gone
            ;; the seat's socket is alive again (connect-user rebound it)
            (hash-remove! *gone-since* email)
            (send-datum-to-all players `(player-reconnected ,email)))
          'here)
-        ((not since)
-         (hash-set! *gone-since* email (now-ms))
+        ;; another connection than last time: they were back for a moment
+        ((not (and gone (eq? (car gone) connection)))
+         (hash-set! *gone-since* email (cons connection (now-ms)))
          (send-datum-to-all players `(player-disconnected ,email ,(grace-seconds)))
          'away)
-        ((> (- (now-ms) since) (* 1000 (grace-seconds))) 'lost)
+        ((> (- (now-ms) (cdr gone)) (* 1000 (grace-seconds))) 'lost)
         (else 'away))))
 
   ;; called from every 1s wait poll. A seat lost for good (its owner left, or
