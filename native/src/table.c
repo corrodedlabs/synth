@@ -41,6 +41,10 @@ void table_card_name(int index, char out[16])
     snprintf(out, 16, "%s-%s", SUITS[index / 8], RANKS[index % 8]);
 }
 
+#define HUD_BAND 64.0f     /* the score along the top, with some air */
+#define SCORE_ENDS 59.0f   /* and where its last line does */
+#define PARTNER_RING 66.0f /* as PlayOverlay.kt draws it upright */
+
 /* bake-atlas.mjs writes the same grid: six across, with a gutter so mips don't pick up a neighbour. */
 void table_atlas_uv(int cell, float uv[4])
 {
@@ -286,6 +290,15 @@ static void fit_trick(Table *t)
     }
 }
 
+/* Upright, the score is centred above the partner, and what is above the score (the camera's cutout) pushes it
+ * down. They move down too when it would reach them. fit_trick makes the rest follow. */
+static void clear_score(TableLayout *l, float width, float height, float top)
+{
+    float lowest = top + SCORE_ENDS + PARTNER_RING / 2;
+    if (width <= height && l->seats[2].y < lowest)
+        l->seats[2].y = lowest;
+}
+
 /* A bare table for asking where things go in a view this size, in CSS pixels. free() it. */
 static Table *measuring_table(float width, float height)
 {
@@ -300,11 +313,12 @@ static Table *measuring_table(float width, float height)
     return t;
 }
 
-TableLayout table_fitted_layout(float width, float height)
+TableLayout table_fitted_layout(float width, float height, float top)
 {
     Table *t = measuring_table(width, height);
     if (!t)
         return table_layout(width, height);
+    clear_score(&t->layout, width, height, top);
     fit_trick(t);
     TableLayout l = t->layout;
     free(t);
@@ -341,6 +355,7 @@ static void relayout(Table *t)
     update_camera(t);
     vec3 hc = screen_on_plane(t, t->layout.hand_center, HAND_Y);
     t->hand_center = hc;
+    clear_score(&t->layout, t->css_w, t->css_h, t->top);
     fit_trick(t);
     for (int i = 0; i < 4; i++)
         t->played[i] = screen_on_plane(t, t->layout.played[i], PLANE_Y);
@@ -486,7 +501,6 @@ static void cmd_play(Table *t, int seat, int card, bool immediate)
 #define HELD 0.07f         /* how far off the table the dealer holds the deck */
 #define HOP 0.13f          /* how high a packet hops */
 #define KEEP_CLEAR 6.0f
-#define HUD_BAND 64.0f     /* the score along the top */
 
 int table_dealer_seat(int first_bidder)
 {
@@ -524,7 +538,7 @@ static vec3 deck_anchor(const Table *t, int seat, int side, float inward)
  * right of theirs, and their call or turn word left of it, so theirs is a band level with the ring. */
 static bool rect_clear(const Table *t, float l, float top, float r, float b)
 {
-    if (l < 0 || top < HUD_BAND || r > t->css_w || b > t->css_h)
+    if (l < 0 || top < t->top + HUD_BAND || r > t->css_w || b > t->css_h)
         return false;
     for (int seat = 1; seat < 4; seat++) {
         TablePoint s = t->layout.seats[seat];
@@ -1002,6 +1016,10 @@ void table_command(Table *t, const char *text)
             t->collect_ms = atoi(c);
             t->stagger_ms = atoi(d);
         }
+    } else if (!strcmp(word, "top")) {
+        char *top = strtok_r(NULL, " ", &save);
+        t->top = top ? fmaxf(0, (float)atof(top)) : 0;
+        relayout(t);
     } else if (!strcmp(word, "motion")) {
         char *on = strtok_r(NULL, " ", &save);
         t->still = on && atoi(on) == 0;

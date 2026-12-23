@@ -65,7 +65,7 @@ static void test_trick_fit(void)
     static const float sizes[][2] = {{360, 640}, {390, 844}, {430, 932}, {844, 390}, {1280, 800}, {673, 841}, {700, 700}};
     for (size_t i = 0; i < sizeof sizes / sizeof *sizes; i++) {
         float w = sizes[i][0], h = sizes[i][1];
-        TableLayout base = table_layout(w, h), l = table_fitted_layout(w, h);
+        TableLayout base = table_layout(w, h), l = table_fitted_layout(w, h, 0);
         float ring = l.seats[2].y, partner = l.played[2].y, ours = l.played[0].y;
         CHECK(partner - ring < ours - partner);
         CHECK(partner > ring + l.marker / 2);
@@ -94,6 +94,37 @@ static void test_trick_fit(void)
         for (int c = 0; c < 4; c++)
             CHECK(q[c].y / 2 > ring + l.marker / 2 + 4);
     }
+}
+
+/* A cutout pushes the score down: the partner stays clear of it, and the trick follows them. */
+static void test_cutout(void)
+{
+    static const float sizes[][2] = {{360, 640}, {360, 720}, {411, 891}, {800, 1280}, {891, 411}};
+    static const float tops[] = {0, 24, 48, 76};
+    for (size_t i = 0; i < sizeof sizes / sizeof *sizes; i++) {
+        float w = sizes[i][0], h = sizes[i][1];
+        TableLayout plain = table_fitted_layout(w, h, 0);
+        for (size_t k = 0; k < sizeof tops / sizeof *tops; k++) {
+            TableLayout l = table_fitted_layout(w, h, tops[k]);
+            if (w > h || plain.seats[2].y - 33 >= tops[k] + 59) {
+                CHECK(!memcmp(&l, &plain, sizeof l));  /* the score has room, or is off to the side */
+            } else {
+                CHECK(l.seats[2].y - 33 >= tops[k] + 59 - 0.01f);
+            }
+            CHECK(l.played[2].y > l.seats[2].y + l.marker / 2);
+            CHECK(l.played[0].y - l.played[2].y > 100);
+            CHECK(fabsf(l.seats[1].y - (l.played[0].y + l.played[2].y) / 2) < 0.01f);
+            Table t;
+            table_init(&t);
+            char line[32];
+            snprintf(line, sizeof line, "top %g", tops[k]);
+            table_command(&t, line);
+            table_resize(&t, w * 2, h * 2, 2);
+            CHECK(!memcmp(&t.layout, &l, sizeof l));
+        }
+    }
+    /* what most phones have now moves nobody */
+    CHECK(table_fitted_layout(411, 891, 50).seats[2].y == table_layout(411, 891).seats[2].y);
 }
 
 static void test_names(void)
@@ -696,6 +727,7 @@ int main(void)
     test_flight();
     test_legal_lift();
     test_layout();
+    test_cutout();
     test_trick_fit();
     test_names();
     test_projection();
