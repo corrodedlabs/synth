@@ -4,6 +4,7 @@ import android.animation.AnimatorSet
 import android.animation.ObjectAnimator
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
@@ -29,8 +30,11 @@ import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import dev.synth.app.ui.BackLayers
 import dev.synth.app.ui.GameScreens
 import dev.synth.app.ui.UnsupportedScreen
+import dev.synth.core.AppLink
+import dev.synth.core.readAppLink
 import org.json.JSONObject
 import org.libsdl.app.SDLActivity
 
@@ -43,11 +47,13 @@ class GameActivity : SDLActivity(), LifecycleOwner, SavedStateRegistryOwner {
     private val registry = LifecycleRegistry(this)
     private val savedState = SavedStateRegistryController.create(this)
     private val backCallback = if (Build.VERSION.SDK_INT >= 33) {
-        OnBackInvokedCallback { moveTaskToBack(true) }
+        OnBackInvokedCallback { onBack() }
     } else null
 
     override val lifecycle: Lifecycle get() = registry
     override val savedStateRegistry: SavedStateRegistry get() = savedState.savedStateRegistry
+
+    private val backLayers = BackLayers()
 
     private val controller: GameController get() = (application as SynthApp).controller
 
@@ -150,7 +156,7 @@ class GameActivity : SDLActivity(), LifecycleOwner, SavedStateRegistryOwner {
         gpuProblem?.let { problem ->
             // Only in logcat: nothing leaves the phone.
             Log.i("synth", "this phone can't run the table: $problem")
-            inviteRoom = roomFrom(intent)
+            handleLink(intent)
             // This replaces SDL's view before the window first draws. SDL starts its native thread, and
             // with it the GPU, only once its surface exists, so neither ever starts.
             setContentView(composeView { UnsupportedScreen(problem) { openWebGame(this@GameActivity, inviteRoom) } })
@@ -167,7 +173,7 @@ class GameActivity : SDLActivity(), LifecycleOwner, SavedStateRegistryOwner {
 
         TableBridge.attach()
         addContentView(
-            composeView { GameScreens(controller, ::shareInvite) },
+            composeView { GameScreens(controller, backLayers, ::shareInvite) },
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
         )
         val remainingHoldMs = if (savedInstanceState == null && !controller.reduceMotion) {
@@ -177,7 +183,7 @@ class GameActivity : SDLActivity(), LifecycleOwner, SavedStateRegistryOwner {
 
         if (BuildConfig.DEBUG) intent.getStringExtra("server")?.let(controller::useServer)
         controller.resync()
-        handleJoin(intent)
+        handleLink(intent)
         controller.start()
         updates.start()
         // By then the table has drawn and measured its frame rate.
@@ -190,10 +196,23 @@ class GameActivity : SDLActivity(), LifecycleOwner, SavedStateRegistryOwner {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (gpuProblem != null) roomFrom(intent)?.let { inviteRoom = it } else handleJoin(intent)
+        handleLink(intent)
     }
 
+    /** Display size, or a fold onto the other screen: the overlay follows by itself, and the table is told. */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        sendDensity()
+    }
+
+    private fun sendDensity() = TableBridge.command("density ${resources.configuration.densityDpi / 160f}")
+
     override fun onStart() {
+        // Before SDL wakes the table, so it never draws the old one.
+        if (gpuProblem == null && TableBridge.away) {
+            controller.tableBack()
+            sendDensity()
+        }
         super.onStart()
         registry.handleLifecycleEvent(Lifecycle.Event.ON_START)
     }
@@ -216,6 +235,7 @@ class GameActivity : SDLActivity(), LifecycleOwner, SavedStateRegistryOwner {
     override fun onStop() {
         registry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
         super.onStop()
+        TableBridge.away = true
     }
 
     override fun onDestroy() {
@@ -239,26 +259,33 @@ class GameActivity : SDLActivity(), LifecycleOwner, SavedStateRegistryOwner {
     }
 
     /**
-     * Back leaves the app running, like Home: closing the activity would tear down the table. Older
-     * Android versions send a key event; Android 13+ uses the callback registered in onCreate.
+     * Back closes the top screen or panel. With none open it leaves the app running, like Home: closing the
+     * activity would tear down the table. Older Android versions send a key event; Android 13+ uses the
+     * callback registered in onCreate.
      */
+    private fun onBack() {
+        if (!backLayers.closeTop()) moveTaskToBack(true)
+    }
+
     @SuppressLint("GestureBackNavigation") // Only the pre-33 fallback; newer versions use backCallback.
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (Build.VERSION.SDK_INT >= 33) return super.dispatchKeyEvent(event)
         if (event.keyCode != KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(event)
-        if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) moveTaskToBack(true)
+        if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) onBack()
         return true
     }
 
-    private fun handleJoin(intent: Intent?) {
-        roomFrom(intent)?.let(controller::offerJoin)
-    }
-
-    /** The table in an invite link: 28.corrodedlabs.com/?join=ROOM (or respawnfi.com, from before) or synth28://join/ROOM. */
-    private fun roomFrom(intent: Intent?): String? {
-        val data = intent?.data ?: return null
-        val room = data.getQueryParameter("join") ?: data.lastPathSegment
-        return room?.takeIf { it.isNotBlank() }
+    /** The link that opened the app: an invite, or a page of the website, which this app claims but can't show. */
+    private fun handleLink(intent: Intent?) {
+        when (val link = readAppLink(intent?.dataString)) {
+            is AppLink.Invite -> if (gpuProblem != null) inviteRoom = link.room else controller.offerJoin(link.room)
+            is AppLink.Page -> {
+                // Coming back from the recent apps brings the old link along.
+                val old = intent!!.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+                if (!old) openWebUrl(this, link.url)
+            }
+            null -> Unit
+        }
     }
 
     private fun composeView(content: @Composable () -> Unit) = ComposeView(this).apply {

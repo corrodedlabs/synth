@@ -7,9 +7,11 @@ import dev.synth.core.unavailableNote
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import android.content.Context
+import android.database.ContentObserver
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -53,6 +55,10 @@ import kotlinx.coroutines.SupervisorJob
 const val TRUMP_REVEAL_MS = 2_300L
 // How long "Time's up" stays on the table after the server plays a card for us.
 const val TIMED_OUT_MS = 2_200L
+// How long the note about an invite opened mid-game stays.
+const val INVITE_NOTE_MS = 6_000L
+// Longer than a connection attempt takes to give up (HANDSHAKE_MS).
+const val STANDINGS_WAIT_MS = 15_000L
 // The last seconds of our turn show beside "Your turn"; before then the clock stays out of the way.
 const val TURN_CLOCK_SECONDS = 10
 
@@ -68,10 +74,11 @@ data class TrickWin(val seat: Int, val key: Long)
  * everything; this only presents it. Lives on the main thread.
  */
 class GameController(context: Context) : SessionCallbacks {
+    private val app = context.applicationContext
     private val store = PrefsStore(context)
     private val handler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val gamePacing = GamePacing()
+    private val gamePacing = GamePacing(reducedMotion = { reduceMotion })
 
     var serverUrl: String = BuildConfig.SERVER_URL
         private set
@@ -92,6 +99,9 @@ class GameController(context: Context) : SessionCallbacks {
     var standingsWindow by mutableStateOf(StandingsWindow.WEEK)
         private set
     var standingsLoading by mutableStateOf(false)
+        private set
+    // The server couldn't be reached for the open Standings: the screen says so and offers to try again.
+    var standingsFailed by mutableStateOf(false)
         private set
     private var standingsOpen = false
     private val standingsCache = mutableMapOf<StandingsWindow, StandingsData>()
@@ -133,6 +143,11 @@ class GameController(context: Context) : SessionCallbacks {
     var tableNote by mutableStateOf<String?>(null)
         private set
     private var joinCheck: Job? = null
+    // An invite opened while a match may be coming back: offered only if it doesn't.
+    private var heldInvite: String? = null
+    // Why an invite opened in the middle of a game goes nowhere, shown over whatever is on screen.
+    var inviteNote by mutableStateOf<String?>(null)
+        private set
     val bidNotes = mutableStateListOf<BidNote>()
     val emotes = mutableStateListOf<EmoteNote>()
     var arrangement by mutableStateOf<ArrangementPreset?>(null)
@@ -143,7 +158,11 @@ class GameController(context: Context) : SessionCallbacks {
     // How many hands the finished match took, as the server counted them.
     var matchHands by mutableStateOf<Int?>(null)
         private set
-    var reduceMotion by mutableStateOf(store.reduceMotion)
+    // The phone's own "Remove animations", which our switch can't override.
+    var phoneRemovesMotion by mutableStateOf(phoneRemovesMotion(context))
+        private set
+    // Ours or the phone's: what the screens, the pacing and the native table all go by.
+    var reduceMotion by mutableStateOf(store.reduceMotion || phoneRemovesMotion)
         private set
     // The dealer is shuffling a match's first hand: the table shows, though the deal hasn't landed yet.
     var shuffling by mutableStateOf(false)
@@ -189,6 +208,13 @@ class GameController(context: Context) : SessionCallbacks {
     val canArrange: Boolean get() = uiModel.hand.size > 1 && uiModel.phase != GamePhase.IDLE
 
     init {
+        val watcher = object : ContentObserver(handler) {
+            override fun onChange(selfChange: Boolean) {
+                phoneRemovesMotion = phoneRemovesMotion(app)
+                updateMotion()
+            }
+        }
+        app.contentResolver.registerContentObserver(Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE), false, watcher)
         TableBridge.onPlay = { token -> playToken(token) }
         TableBridge.onUnplayable = {
             unplayableReason(uiModel)?.let { why ->
@@ -255,14 +281,21 @@ class GameController(context: Context) : SessionCallbacks {
         if (current.hand.isNotEmpty()) command("hand " + current.hand.joinToString(" ", transform = ::token))
         current.playedCards.forEach { command("place ${it.playerIndex} ${token(it.card)}") }
         current.activePlayer?.let { command("active $it") }
+        sendArrangement()
         sendLegal()
+    }
+
+    /** The app is on screen again: whatever happened meanwhile, the table shows how things stand now. */
+    fun tableBack() {
+        TableBridge.away = false
+        resync()
     }
 
     fun foreground() = session.nudge()
 
     // What the screens can ask for.
-    fun createTable(name: String, target: Int) { click(); tableNote = null; syncSavedName(name); session.createTable(name, target) }
-    fun playOnline(name: String) { click(); tableNote = null; syncSavedName(name); session.findMatch(name) }
+    fun createTable(name: String, target: Int) { click(); dismissJoin(); syncSavedName(name); session.createTable(name, target) }
+    fun playOnline(name: String) { click(); dismissJoin(); syncSavedName(name); session.findMatch(name) }
     fun cancelSearch() { click(); session.cancelSearch() }
     fun playBotsNow() { click(); session.playBotsNow() }
     fun joinByLink(name: String, room: String) {
@@ -297,8 +330,24 @@ class GameController(context: Context) : SessionCallbacks {
         }
     }
 
-    /** An invite link opened the app: ask about its table before offering to join it. */
+    /**
+     * An invite link opened the app: ask about its table before offering to join it. In the middle of a game it
+     * only gets a note, since leaving a match for it would cost three others theirs.
+     */
     fun offerJoin(room: String) {
+        val phase = current.phase
+        if (phase == GamePhase.FINISHED) {
+            session.goHome()
+        } else if (phase != GamePhase.IDLE && phase != GamePhase.CONNECTING) {
+            showInviteNote(phase)
+            return
+        } else if (session.storedActiveMatch() != null) {
+            heldInvite = room
+            return
+        } else if (phase == GamePhase.CONNECTING) {
+            showInviteNote(phase)
+            return
+        }
         joinTarget = room
         joinStatus = null
         tableNote = null
@@ -306,7 +355,31 @@ class GameController(context: Context) : SessionCallbacks {
         explainTable(room, refused = false)
     }
 
+    // The match an invite waited for came back, or didn't.
+    private fun settleHeldInvite() {
+        val room = heldInvite ?: return
+        val phase = current.phase
+        if (phase == GamePhase.IDLE && session.storedActiveMatch() == null) {
+            heldInvite = null
+            handler.post { offerJoin(room) }
+        } else if (phase != GamePhase.IDLE && phase != GamePhase.CONNECTING) {
+            heldInvite = null
+            showInviteNote(phase)
+        }
+    }
+
+    private fun showInviteNote(phase: GamePhase) {
+        val note = when (phase) {
+            GamePhase.LOBBY, GamePhase.CONNECTING -> "You're already at a table. Leave it, then open the invite again."
+            GamePhase.SEARCHING -> "You're already finding players. Cancel, then open the invite again."
+            else -> "You're in a match. Open the invite again when it's over."
+        }
+        inviteNote = note
+        handler.postDelayed({ if (inviteNote === note) inviteNote = null }, INVITE_NOTE_MS)
+    }
+
     fun dismissJoin() {
+        heldInvite = null
         joinCheck?.cancel()
         joinChecking = false
         joinTarget = null
@@ -341,6 +414,7 @@ class GameController(context: Context) : SessionCallbacks {
         standingsOpen = true
         standingsWindow = window
         syncSavedName(name)
+        standingsFailed = false
         val cached = standingsCache[window]
         if (cached != null) {
             standings = cached
@@ -348,13 +422,22 @@ class GameController(context: Context) : SessionCallbacks {
         } else {
             standingsLoading = true
         }
+        handler.removeCallbacks(standingsTimeout)
+        handler.postDelayed(standingsTimeout, STANDINGS_WAIT_MS)
         session.showStandings(name, window)
+    }
+    private val standingsTimeout = Runnable { failStandings() }
+    private fun failStandings() {
+        if (!standingsOpen || !standingsLoading) return
+        standingsLoading = false
+        standingsFailed = true
     }
     fun closeStandings() {
         click()
         standingsOpen = false
         standings = null
         standingsLoading = false
+        standingsFailed = false
         standingsWindow = StandingsWindow.WEEK
         // Keep the warmed socket and standingsCache alive so reopening Standings or starting a match is instant.
     }
@@ -384,13 +467,19 @@ class GameController(context: Context) : SessionCallbacks {
     fun thump() { thumps++ }
 
     fun toggleReduceMotion() {
-        reduceMotion = !reduceMotion
-        store.reduceMotion = reduceMotion
+        store.reduceMotion = !store.reduceMotion
+        updateMotion()
+    }
+
+    private fun updateMotion() {
+        reduceMotion = store.reduceMotion || phoneRemovesMotion
+        sendPacing()
     }
 
     fun toggleDiagnostics() {
         diagnostics = !diagnostics
         store.diagnostics = diagnostics
+        CrashReports.follow(app, diagnostics)
     }
 
     /** How fast cards move, which a report notes beside the frame rate. */
@@ -405,6 +494,11 @@ class GameController(context: Context) : SessionCallbacks {
     fun arrange(preset: ArrangementPreset) {
         click()
         arrangement = preset
+        sendArrangement()
+    }
+
+    private fun sendArrangement() {
+        val preset = arrangement ?: return
         val ids = arrangedCardIds(current.hand, preset, current.trumpSuit, dealOrder)
         val byId = current.hand.associateBy { it.id }
         command("order " + ids.mapNotNull { byId[it] }.joinToString(" ", transform = ::token))
@@ -460,6 +554,7 @@ class GameController(context: Context) : SessionCallbacks {
         if (data.window == standingsWindow) {
             standings = data
             standingsLoading = false
+            standingsFailed = false
         }
     }
     override fun leaderboard(rows: List<LeaderboardRow>) {
@@ -498,6 +593,7 @@ class GameController(context: Context) : SessionCallbacks {
         current = gameReducer(current, action)
         uiModel = current
         present(action, before)
+        settleHeldInvite()
     }
 
     private fun clearMoments() {
@@ -510,6 +606,7 @@ class GameController(context: Context) : SessionCallbacks {
         when (action) {
             is GameAction.PhaseChanged -> {
                 if (action.phase == GamePhase.IDLE) {
+                    failStandings()  // the connection it waited on is gone
                     command("reset")
                     abandonedName = null
                     bidNotes.clear()
@@ -659,6 +756,7 @@ class GameController(context: Context) : SessionCallbacks {
     private fun sendPacing() {
         val p = getPacing()
         command("pacing ${p.cardTravelMs} ${p.winnerRevealMs} ${p.cardCollectMs} ${p.dealCardStaggerMs}")
+        command("motion ${if (p.reducedMotion) 0 else 1}")
     }
 
     private fun sendLegal() {
@@ -682,3 +780,7 @@ class GameController(context: Context) : SessionCallbacks {
             "reconnecting=$isReconnecting status='$statusText'")
     }
 }
+
+/** Accessibility's "Remove animations" sets every animation scale to 0. */
+private fun phoneRemovesMotion(context: Context): Boolean =
+    Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f

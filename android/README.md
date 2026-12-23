@@ -30,7 +30,9 @@ cmake --build build/native && ctest --test-dir build/native
 build/native/synth_table --demo
 ```
 
-The native table takes the commands listed in `native/src/table.h`. Rerun `app/scripts/bake-atlas.mjs`
+The native table takes the commands listed in `native/src/table.h`. While the app is off screen the table stands
+still and gets none: on the way back `GameController.tableBack` sends it everything as it is now. With Reduced
+motion on, or the phone's own "Remove animations", cards go straight to their places (`motion 0`). Rerun `app/scripts/bake-atlas.mjs`
 when the card art changes. The atlas's card back gets a printed frame the web's back doesn't have (an ink
 line, a red one and a suit in each corner), because the table draws backs small and flat. Each back is drawn
 over a darker copy a little larger and nearer the player, so a pile shows its edges. The dealer's deck is
@@ -100,6 +102,27 @@ fly ssh console -a twenty-eight-game -C "racket /app/reports.rkt 20"
 real server, run any WebSocket listener and start a debug build with
 `adb shell am start -n com.respawnfi.twentyeight/dev.synth.app.GameActivity --es server ws://10.0.2.2:<port>`.
 
+## Crash reports
+
+Crashes, freezes and errors go to Sentry (`CrashReports.kt`), in release builds only and only while Diagnostics
+is on. The manifest turns off Sentry's own start; `SynthApp.onCreate` starts it, and the Diagnostics switch stops
+it at once and deletes what was waiting to go. No player ID or name goes in: `scrubPlayers` in `android/core`
+cuts them out of every text. Sentry's install ID is deleted at each launch and stripped from errors and traces,
+so nothing ties one run of the app to another.
+
+When the graphics driver fails, Apsis's `nm_fatal` logs why and calls `abort()`, so it counts as a crash, and
+Play shows the message with it. Release bundles carry the native libraries' function names for Play
+(`debugSymbolLevel`, checked by the workflow). To see how a phone records one, in a debug build:
+`adb shell am broadcast -n com.respawnfi.twentyeight/dev.synth.app.DebugBridge --es cmd fatal`, then
+`adb logcat -b crash -d`.
+
+## Links into the app
+
+The app claims every link on the two web hosts, since Android can't tell an invite (`/?join=ROOM`) from a page
+by its query. `readAppLink` in `android/core` sorts them: an invite, `synth28://join/ROOM` included, is offered
+on the start screen, and any other page goes to the browser by name, so it can't come back here. In the middle
+of a game an invite only shows a note.
+
 ## The protocol version
 
 The app sends `(client-hello "android" <version>)` when it connects, using `PROTOCOL_VERSION` in
@@ -145,7 +168,8 @@ backup and credentials are kept outside this repository. Keep that backup: futur
 the same upload key unless it is reset in Play Console. Never put the key in a build sandbox.
 
 The app is `com.respawnfi.twentyeight` (its Kotlin package stays `dev.synth.app`), targets Android 16 (API 36), and builds for arm64 phones by default.
-The version name is `0.2` (`0.1` ran from version code 1 to 6). Version codes keep counting: every upload needs a higher one than the last, so 0.2 starts at 7.
+The version name is `versionName` in `android/app/build.gradle.kts`: raise it there for each release. The version
+code is given to the workflow by hand, and every upload needs a higher one than the last, whatever the name.
 
 To release through GitHub Actions:
 

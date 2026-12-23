@@ -231,6 +231,18 @@ static void run_command(App *app, const char *line)
             nm_log("table: no sound %s", line + 6);
     } else if (!strncmp(line, "mute ", 5)) {
         audio_set_muted(&app->audio, line[5] == '1');
+    } else if (!strncmp(line, "density ", 8)) {
+        /* Display size, or a fold onto the other screen. SDL reports it only along with a new surface. */
+        float density = (float)atof(line + 8);
+        if (density > 0 && density != app->density) {
+            app->density = app->platform->density = density;
+            table_resize(&app->table, app->table.view_w, app->table.view_h, density);
+            nm_log("table: density %.2f", density);
+        }
+#ifndef NDEBUG
+    } else if (!strcmp(line, "fatal")) {
+        nm_fatal("forced for testing");  /* to see how a phone records one (DebugBridge) */
+#endif
     } else {
         table_command(&app->table, line);
     }
