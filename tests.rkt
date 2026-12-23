@@ -986,7 +986,7 @@
                   #:label 'final-order))
          (check-equal? (last (caddr final)) 'seat-host)
          (check-equal? (list-ref (caddr final) 2) bot)
-         (send-msg connection '(leave-match seat-room)))))
+         (send-msg connection '(leave-game seat-host)))))
 
 
    ;; with hand-strength bidding, a table of bots (plus one bot-brained
