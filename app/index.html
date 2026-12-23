@@ -247,6 +247,10 @@
         gap: 7px;
         min-width: 0;
       }
+      .player-display-name,
+      .leaderboard-name {
+        unicode-bidi: isolate; /* a name from right to left must not move the words beside it */
+      }
       .player-display-name {
         overflow: hidden;
         text-overflow: ellipsis;
@@ -1089,7 +1093,7 @@
         <div id="result-standings" class="hidden"></div>
         <div id="result-hands" class="hidden"></div>
         <form id="result-claim" class="name-claim hidden">
-          <input id="result-claim-input" type="text" placeholder="Your name for Standings" aria-label="Your name for Standings" maxlength="20" autocomplete="off" />
+          <input id="result-claim-input" type="text" placeholder="Your name for Standings" aria-label="Your name for Standings" autocomplete="off" />
           <button type="submit">Save</button>
         </form>
         <div id="result-claim-saved" class="name-claim-saved hidden"></div>
@@ -1154,7 +1158,7 @@
             <div class="home-seat home-seat-you"><span id="home-avatar"></span></div>
           </div>
           <label id="home-name">
-            <input id="player-name" type="text" placeholder="Enter your name" aria-label="Your name" maxlength="20" autocomplete="off" required />
+            <input id="player-name" type="text" placeholder="Enter your name" aria-label="Your name" autocomplete="off" required />
             <svg class="name-pencil" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M11.8 1.9a1.5 1.5 0 0 1 2.1 2.1L5.4 12.5 2 13.5l1-3.4 8.8-8.2Zm1.1 1a.2.2 0 0 0-.3 0L4.2 11.3l-.4 1.3 1.3-.4 8.4-8.4a.2.2 0 0 0 0-.3l-.6-.6Z"/></svg>
           </label>
           <div id="name-error" class="hidden" role="alert">Please enter your name to play</div>

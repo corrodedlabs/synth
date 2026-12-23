@@ -156,6 +156,10 @@ export type ServerEvent =
   | { readonly _tag: "SessionReplaced" }
   // leave-game was read: we are on our way out, or weren't in a match
   | { readonly _tag: "LeaveAnswered" }
+  // our name as others see it; "" when what we typed can't be shown
+  | { readonly _tag: "NameSet"; readonly name: string }
+  // what players call themselves, by the email that messages have for them; "" for no name
+  | { readonly _tag: "PlayerNames"; readonly names: ReadonlyArray<readonly [email: string, name: string]> }
   // comes before RoomCreated when the name we asked for was taken: the table's name, for its invite link too
   | { readonly _tag: "TableName"; readonly name: string }
   | { readonly _tag: "RoomCreated" }
@@ -348,6 +352,14 @@ export function decodeServerExpr(expr: SExpr, trimmed = writeSExpr(expr)): Serve
     case "removed-from-room":
       return { _tag: "RemovedFromRoom" };
 
+    case "name-set":
+      return typeof rest[0] === "string" ? { _tag: "NameSet", name: rest[0] } : { _tag: "Ignored", raw: trimmed };
+    case "player-names": {
+      const names = (Array.isArray(rest[0]) ? rest[0] : []).flatMap((entry) =>
+        Array.isArray(entry) && typeof entry[1] === "string" ? [[memberName(entry[0]), entry[1]] as const] : []
+      );
+      return { _tag: "PlayerNames", names };
+    }
     case "table-name":
       return typeof rest[0] === "string" ? { _tag: "TableName", name: rest[0] } : { _tag: "Ignored", raw: trimmed };
     case "start-game-failed": {
@@ -826,6 +838,7 @@ function decodeStandings(body: SExpr | undefined): StandingsData | null {
 
 export type ClientCommand =
   | { readonly _tag: "ClientHello"; readonly platform: "web"; readonly version: number }
+  | { readonly _tag: "SetName"; readonly name: string }
   | { readonly _tag: "ConnectUser"; readonly email: string; readonly picUrl: string; readonly key: string }
   | {
       readonly _tag: "MakeRoom";
@@ -869,6 +882,8 @@ export function encodeCommand(command: ClientCommand): string {
   switch (command._tag) {
     case "ClientHello":
       return writeSExpr([sym("client-hello"), command.platform, command.version]);
+    case "SetName":
+      return writeSExpr([sym("set-name"), command.name]);
     case "ConnectUser":
       return writeSExpr([sym("connect-user"), command.email, command.picUrl, command.key]);
     case "MakeRoom":

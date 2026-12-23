@@ -104,8 +104,8 @@ await host.waitForTimeout(500);
 check("starting early leaves the table in the lobby",
   (await host.evaluate(() => window.__game.state().phase)) === "lobby");
 
-const guest = await newPlayer("guest", "Guest");
-await joinByInvite(guest, roomLink, "Guest");
+const guest = await newPlayer("guest", "Gita");
+await joinByInvite(guest, roomLink, "Gita");
 await guest.waitForSelector("#lobby-panel:not(.hidden)", { timeout: 15000 });
 await waitMembers(host, 3);
 await waitMembers(guest, 3);
@@ -135,7 +135,7 @@ await waitMembers(guest, 2);
 check("bot kicked — both lobbies show 2", true);
 
 // --- host kicks the guest ---
-await host.locator("#seat-list li", { hasText: "guest" }).locator(".kick-button").click();
+await host.locator("#seat-list li", { hasText: "Gita" }).locator(".kick-button").click();
 await waitMembers(host, 1);
 await guest.waitForFunction(
   () => !document.getElementById("start-screen").classList.contains("hidden"),
@@ -149,7 +149,7 @@ check(`kicked guest sees a message ("${guestStatus}")`, guestStatus.includes("re
 await guest.screenshot({ path: `${SHOTS}/02-guest-kicked.png` });
 
 // --- guest rejoins, then leaves voluntarily ---
-await joinByInvite(guest, roomLink, "Guest");
+await joinByInvite(guest, roomLink, "Gita");
 await waitMembers(host, 2);
 await guest.click("#leave-table");
 await waitMembers(host, 1);
@@ -160,7 +160,7 @@ await guest.waitForFunction(
 check("guest left — host sees 1, guest at start screen", await atStartScreen(guest));
 
 // --- second guest joins; host closes the table ---
-await joinByInvite(guest, roomLink, "Guest");
+await joinByInvite(guest, roomLink, "Gita");
 await waitMembers(guest, 2);
 await host.click("#leave-table"); // host's button reads "Close table"
 await guest.waitForFunction(
