@@ -151,6 +151,7 @@ fun GameScreens(controller: GameController, backLayers: BackLayers, shareInvite:
                 data = standings,
                 window = controller.standingsWindow,
                 loading = controller.standingsLoading,
+                failed = controller.standingsFailed,
                 onWindow = { next -> controller.showStandings(name, next) },
                 onClaimName = { claimed ->
                     name = claimed.take(NAME_LIMIT)
@@ -715,6 +716,7 @@ private fun StandingsScreen(
     data: StandingsData?,
     window: StandingsWindow,
     loading: Boolean,
+    failed: Boolean,
     onWindow: (StandingsWindow) -> Unit,
     onClaimName: (String) -> Unit,
     onClose: () -> Unit,
@@ -743,6 +745,14 @@ private fun StandingsScreen(
                     .verticalScroll(rememberScrollState()),
             ) {
                 when {
+                    failed -> Column(
+                        Modifier.fillMaxWidth().padding(vertical = 16.dp).testTag("standings-error"),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Txt("Couldn't reach the server. Check your connection, then try again.", size = 19, opacity = 0.8f)
+                        PaperButton("Retry", { onWindow(window) }, Modifier.testTag("standings-retry"), fill = PressTint)
+                    }
                     data == null -> Txt(
                         "fetching…",
                         Modifier.fillMaxWidth().padding(vertical = 22.dp),

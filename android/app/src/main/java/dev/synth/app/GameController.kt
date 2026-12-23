@@ -55,6 +55,8 @@ import kotlinx.coroutines.SupervisorJob
 const val TRUMP_REVEAL_MS = 2_300L
 // How long "Time's up" stays on the table after the server plays a card for us.
 const val TIMED_OUT_MS = 2_200L
+// Longer than a connection attempt takes to give up (HANDSHAKE_MS).
+const val STANDINGS_WAIT_MS = 15_000L
 // The last seconds of our turn show beside "Your turn"; before then the clock stays out of the way.
 const val TURN_CLOCK_SECONDS = 10
 
@@ -95,6 +97,9 @@ class GameController(context: Context) : SessionCallbacks {
     var standingsWindow by mutableStateOf(StandingsWindow.WEEK)
         private set
     var standingsLoading by mutableStateOf(false)
+        private set
+    // The server couldn't be reached for the open Standings: the screen says so and offers to try again.
+    var standingsFailed by mutableStateOf(false)
         private set
     private var standingsOpen = false
     private val standingsCache = mutableMapOf<StandingsWindow, StandingsData>()
@@ -362,6 +367,7 @@ class GameController(context: Context) : SessionCallbacks {
         standingsOpen = true
         standingsWindow = window
         syncSavedName(name)
+        standingsFailed = false
         val cached = standingsCache[window]
         if (cached != null) {
             standings = cached
@@ -369,13 +375,22 @@ class GameController(context: Context) : SessionCallbacks {
         } else {
             standingsLoading = true
         }
+        handler.removeCallbacks(standingsTimeout)
+        handler.postDelayed(standingsTimeout, STANDINGS_WAIT_MS)
         session.showStandings(name, window)
+    }
+    private val standingsTimeout = Runnable { failStandings() }
+    private fun failStandings() {
+        if (!standingsOpen || !standingsLoading) return
+        standingsLoading = false
+        standingsFailed = true
     }
     fun closeStandings() {
         click()
         standingsOpen = false
         standings = null
         standingsLoading = false
+        standingsFailed = false
         standingsWindow = StandingsWindow.WEEK
         // Keep the warmed socket and standingsCache alive so reopening Standings or starting a match is instant.
     }
@@ -491,6 +506,7 @@ class GameController(context: Context) : SessionCallbacks {
         if (data.window == standingsWindow) {
             standings = data
             standingsLoading = false
+            standingsFailed = false
         }
     }
     override fun leaderboard(rows: List<LeaderboardRow>) {
@@ -541,6 +557,7 @@ class GameController(context: Context) : SessionCallbacks {
         when (action) {
             is GameAction.PhaseChanged -> {
                 if (action.phase == GamePhase.IDLE) {
+                    failStandings()  // the connection it waited on is gone
                     command("reset")
                     abandonedName = null
                     bidNotes.clear()
