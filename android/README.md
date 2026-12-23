@@ -18,6 +18,7 @@ You need Android SDK platform 36, NDK 27.1.12297006 and CMake 3.22.1, Java 21, a
 git submodule update --init apsis
 cd android
 ./gradlew :core:test              # the game core, no device needed
+./gradlew :app:testDebugUnitTest  # the connection, what the phone remembers, and Back; no device either
 ./gradlew installDebug            # arm64 phones
 ./gradlew installDebug -Psynth.abis=x86_64   # an x86_64 emulator
 ```

@@ -96,6 +96,11 @@ suites, headless — on each push.
      no vote; a lone phone-sized page cancels, searches again and presses
      Play with bots now. Start the server with `SEARCH-WAIT-ALONE=20` so the
      two pages meet.
+   - `test-arrange.mjs` — LOCAL ONLY: sorting and placing the hand's cards.
+   - `test-android-match.mjs` — LOCAL ONLY: a match between the Android app on
+     an emulator and a page. Its header says how to start it.
+   - `test-responsive-layout.mjs` — LOCAL ONLY: one frozen table at wide,
+     short, compact and phone sizes.
    - `test-mobile.mjs` — phone viewport (390×844, touch emulation): panels and
      hand must fit the screen, full hand played with real taps.
    - `test-prompt-clearance.mjs` — holds a real match on the bid and trump
