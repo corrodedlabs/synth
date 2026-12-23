@@ -194,6 +194,10 @@ class GameActivity : SDLActivity(), LifecycleOwner, SavedStateRegistryOwner {
     }
 
     override fun onStart() {
+        // Before SDL wakes the table, so it never draws the old one.
+        if (gpuProblem == null && TableBridge.away) {
+            controller.tableBack()
+        }
         super.onStart()
         registry.handleLifecycleEvent(Lifecycle.Event.ON_START)
     }
@@ -216,6 +220,7 @@ class GameActivity : SDLActivity(), LifecycleOwner, SavedStateRegistryOwner {
     override fun onStop() {
         registry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
         super.onStop()
+        TableBridge.away = true
     }
 
     override fun onDestroy() {

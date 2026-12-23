@@ -384,18 +384,36 @@ static void add_to_hand(Table *t, int card, double show_at)
     t->hand[t->hand_count++] = card;
 }
 
-/* Cards still on the table when a new one lands or a snapshot arrives. */
-static void finish_collect(Table *t)
+/* The winner gathers the trick onto their own card, and it sinks there. Swept off toward their seat,
+   it ran over the names and the outcome on its way. */
+static void start_collect(Table *t, int winner)
 {
-    if (t->pending_winner >= 0)
-        t->pending_winner = -1;
+    vec3 target = t->played[winner];
+    target.y += 0.02f;
+    for (int i = 0; i < t->trick_count; i++) {
+        TableCard *c = &t->cards[t->trick[i]];
+        c->state = CARD_COLLECT;
+        c->gone_at = t->now + t->collect_ms / 1000.0;
+        anim_to(&c->glow, 0, t->now, 0, 0.12f, ANIM_QUAD_OUT);
+        float seconds = t->collect_ms / 1000.0f;
+        anim_to(&c->x, target.x, t->now, 0, seconds * 0.6f, ANIM_QUAD_OUT);
+        anim_to(&c->y, target.y, t->now, 0, seconds * 0.6f, ANIM_QUAD_OUT);
+        anim_to(&c->z, target.z, t->now, 0, seconds * 0.6f, ANIM_QUAD_OUT);
+        anim_to(&c->scale, t->layout.table_card_scale * 0.1f, t->now, 0, seconds, ANIM_QUAD_OUT);
+    }
+    t->trick_count = 0;
 }
 
 static void cmd_play(Table *t, int seat, int card, bool immediate)
 {
+    if (t->pending_winner >= 0) {
+        /* The last trick is still on show, as when plays queued up while the app was away. It goes now, so
+         * this card has somewhere to land. */
+        start_collect(t, t->pending_winner);
+        t->pending_winner = -1;
+    }
     if (t->trick_count == TABLE_MAX_TRICK)
         return;  /* the last trick's cards were never cleared: a snapshot will put this right */
-    finish_collect(t);
     TableCard *c = &t->cards[card];
     bool from_hand = c->state == CARD_HAND || c->state == CARD_DEALING;
     if (from_hand) {
@@ -424,26 +442,6 @@ static void cmd_play(Table *t, int seat, int card, bool immediate)
     place_trick_card(t, card, t->trick_count - 1, immediate);
     if (from_hand)
         arrange_hand(t, 0.4f);
-}
-
-/* The winner gathers the trick onto their own card, and it sinks there. Swept off toward their seat,
-   it ran over the names and the outcome on its way. */
-static void start_collect(Table *t, int winner)
-{
-    vec3 target = t->played[winner];
-    target.y += 0.02f;
-    for (int i = 0; i < t->trick_count; i++) {
-        TableCard *c = &t->cards[t->trick[i]];
-        c->state = CARD_COLLECT;
-        c->gone_at = t->now + t->collect_ms / 1000.0;
-        anim_to(&c->glow, 0, t->now, 0, 0.12f, ANIM_QUAD_OUT);
-        float seconds = t->collect_ms / 1000.0f;
-        anim_to(&c->x, target.x, t->now, 0, seconds * 0.6f, ANIM_QUAD_OUT);
-        anim_to(&c->y, target.y, t->now, 0, seconds * 0.6f, ANIM_QUAD_OUT);
-        anim_to(&c->z, target.z, t->now, 0, seconds * 0.6f, ANIM_QUAD_OUT);
-        anim_to(&c->scale, t->layout.table_card_scale * 0.1f, t->now, 0, seconds, ANIM_QUAD_OUT);
-    }
-    t->trick_count = 0;
 }
 
 /* ---- The dealer's shuffle and deal, as the web's DealerDeck.ts shows them ---- */

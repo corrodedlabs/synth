@@ -19,6 +19,12 @@ object TableBridge {
 
     private var loaded = false
 
+    /**
+     * The app is off screen, where the native table stands still: commands would pile up, play out in a rush on
+     * the way back, and overflow its queue. They're dropped, and GameController.tableBack sends the table afresh.
+     */
+    var away = false
+
     /** The activity loads the native libraries before this is called. */
     fun attach() {
         nativeAttach()
@@ -41,7 +47,7 @@ object TableBridge {
     }
 
     fun command(line: String) {
-        if (loaded) nativeCommand(line)
+        if (loaded && !away) nativeCommand(line)
     }
 
     /**

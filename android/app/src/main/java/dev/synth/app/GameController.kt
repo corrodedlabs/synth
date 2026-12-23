@@ -255,7 +255,14 @@ class GameController(context: Context) : SessionCallbacks {
         if (current.hand.isNotEmpty()) command("hand " + current.hand.joinToString(" ", transform = ::token))
         current.playedCards.forEach { command("place ${it.playerIndex} ${token(it.card)}") }
         current.activePlayer?.let { command("active $it") }
+        sendArrangement()
         sendLegal()
+    }
+
+    /** The app is on screen again: whatever happened meanwhile, the table shows how things stand now. */
+    fun tableBack() {
+        TableBridge.away = false
+        resync()
     }
 
     fun foreground() = session.nudge()
@@ -405,6 +412,11 @@ class GameController(context: Context) : SessionCallbacks {
     fun arrange(preset: ArrangementPreset) {
         click()
         arrangement = preset
+        sendArrangement()
+    }
+
+    private fun sendArrangement() {
+        val preset = arrangement ?: return
         val ids = arrangedCardIds(current.hand, preset, current.trumpSuit, dealOrder)
         val byId = current.hand.associateBy { it.id }
         command("order " + ids.mapNotNull { byId[it] }.joinToString(" ", transform = ::token))
