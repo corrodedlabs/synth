@@ -12,7 +12,6 @@
          +casual-shuffles+
          distribute-cards
          deal-packets
-         check-for-redeal
          start-bidding
          valid-card?
          legal-plays
@@ -187,17 +186,7 @@
         (let-values (((packet rest) (split-at deck num-cards)))
           (loop rest (sub1 n) (cons packet hands))))))
 
-;; The player to dealer's right speaks first, and must bid at least 16. The
-;; only exception: if that player has no point cards at all (only K, Q, 8, 7)
-;; they may demand a redeal instead.
-
-(define no-points-card? (λ (c) (zero? (card-point c))))
-
-;; a redeal may be demanded only when the first bidder's hand is pointless
-;; dealt-cards: list of +num-players+ hands, first bidder's hand first
-(define check-for-redeal
-  (λ (dealt-cards)
-    (andmap no-points-card? (car dealt-cards))))
+;; The player to dealer's right speaks first, and must bid at least 16.
 
 ;; After the first player has bid, subsequent players, in counter-clockwise
 ;; order, may either bid *higher* or *pass*. The auction ends when three
@@ -552,18 +541,6 @@
     (check-equal? empty-rest '())
     (check-equal? (sort-deck (apply append (append first-hands second-hands)))
                   (sort-deck initial-deck)))
-
-  ;; --- redeal ---
-
-  (test-case "redeal only when the first bidder holds no point cards"
-    (define pointless (map (λ (suit) (find-card 'king suit)) suits))
-    (define pointy (list (find-card 'jack 'heart)))
-    (check-true (check-for-redeal (list pointless pointy pointy pointy)))
-    (check-false (check-for-redeal
-                  (list (cons (find-card 'ten 'club) (cdr pointless))
-                        pointy pointy pointy)))
-    ;; other players' weak hands give no right to a redeal
-    (check-false (check-for-redeal (list pointy pointless pointless pointless))))
 
   ;; --- bidding ---
 

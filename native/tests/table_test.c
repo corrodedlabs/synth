@@ -387,6 +387,63 @@ static void test_order_and_snapshot(void)
     CHECK(t.trick_count == 0);
 }
 
+/* The app was away, so the clock stood still while the plays queued up: they all land at the same moment. No
+ * finished trick may stay on the table, and no card may go missing. */
+static void test_queued_plays(void)
+{
+    static Table t;
+    table_init(&t);
+    table_update(&t, 10);
+    table_command(&t, "hand hearts-J spades-9");
+    static const char *queued[] = {
+        "play 1 hearts-9", "play 2 hearts-A", "play 3 hearts-10", "play 0 hearts-J", "trick 0",
+        "play 0 spades-9", "play 1 spades-A", "play 2 spades-10", "play 3 spades-K", "trick 0",
+        "play 0 clubs-9", "play 1 clubs-A",
+    };
+    for (size_t i = 0; i < sizeof queued / sizeof *queued; i++)
+        table_command(&t, queued[i]);
+    CHECK(t.hand_count == 0);
+    CHECK(t.trick_count == 2);
+    CHECK(t.cards[table_card_index("clubs-9")].state == CARD_TRICK);
+    CHECK(t.cards[table_card_index("clubs-A")].state == CARD_TRICK);
+    table_update(&t, 20);
+    int left = 0;
+    for (int i = 0; i < TABLE_DECK; i++)
+        left += t.cards[i].state != CARD_NONE;
+    CHECK(left == 2);
+}
+
+/* Reduced motion: every step puts its cards where they belong at once, and nothing is left moving. */
+static void test_reduced_motion(void)
+{
+    static Table t;
+    table_init(&t);
+    table_resize(&t, 1080, 2340, 2.81f);
+    table_command(&t, "pacing 0 900 0 0");
+    table_command(&t, "motion 0");
+    table_update(&t, 10);
+    static const char *steps[] = {
+        "deal hearts-J spades-9 clubs-A diamonds-10", "legal hearts-J", "order clubs-A hearts-J spades-9 diamonds-10",
+        "play 1 hearts-9", "play 0 hearts-J",
+    };
+    for (size_t i = 0; i < sizeof steps / sizeof *steps; i++) {
+        table_command(&t, steps[i]);
+        CHECK(!table_busy(&t, t.now));
+    }
+    table_command(&t, "trick 0");
+    TablePose pose;
+    CHECK(table_pose(&t, table_card_index("hearts-J"), &pose) && pose.glow > 0.99f);
+    table_update(&t, 10.9);
+    CHECK(!table_pose(&t, table_card_index("hearts-J"), &pose));
+    CHECK(!table_busy(&t, t.now));
+
+    /* And back: with motion on, a play travels again. */
+    table_command(&t, "motion 1");
+    table_command(&t, "pacing 400 700 600 100");
+    table_command(&t, "play 2 hearts-A");
+    CHECK(table_busy(&t, t.now));
+}
+
 /* A played card arcs and bounces, and busy lasts until it has settled. */
 static void test_flight(void)
 {
@@ -621,6 +678,8 @@ int main(void)
     test_drag_to_play();
     test_touch_log();
     test_order_and_snapshot();
+    test_queued_plays();
+    test_reduced_motion();
     printf(failures ? "%d failed\n" : "all passed\n", failures);
     return failures ? 1 : 0;
 }

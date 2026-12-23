@@ -1,0 +1,513 @@
+#lang racket
+
+;; How the server holds up as a server: starting again with matches in its
+;; database, limits on what a connection may send, its health check and its
+;; logs. Run it like tests.rkt: raco test -t server-tests.rkt
+
+(require rackunit
+         rackunit/text-ui
+         net/rfc6455
+         net/url
+         net/http-client
+         db
+         (only-in web-server/http header)
+         "./server.rkt"
+         (only-in (submod "./server.rkt" user) public-email get-connected-users-email)
+         "./client.rkt"
+         "./listener.rkt"
+         "./storage.rkt")
+
+(define test-port (or (string->number (or (getenv "TEST-PORT") "")) 18081))
+(define test-db (make-temporary-file "game28-stest-~a.db"))
+
+;; everything the server prints goes here too, for the test on logs
+(define log (open-output-string))
+
+;; what is in it so far, which it then forgets
+(define (get-output-string* port)
+  (bytes->string/utf-8 (get-output-bytes port #t)))
+
+(define (send connection message)
+  (ws-send! connection (format "~s" message)))
+
+;; a connection that breaks off is closed too
+(define (receive connection)
+  (define text (with-handlers ((exn:fail? (λ (_) eof))) (ws-recv connection)))
+  (if (eof-object? text) 'closed (read (open-input-string text))))
+
+;; the first message that pred accepts, or 'nothing after so many seconds
+(define (until connection pred #:seconds (seconds 10))
+  (define found (make-channel))
+  (define reader
+    (thread (λ ()
+              (let loop ()
+                (define message (receive connection))
+                (if (or (eq? message 'closed) (pred message))
+                    (channel-put found message)
+                    (loop))))))
+  (begin0 (or (sync/timeout seconds found) 'nothing)
+          (kill-thread reader)))
+
+(define ((tagged . tags) message)
+  (and (pair? message) (memq (car message) tags) #t))
+
+(define (answer? message) (or (symbol? message) ((tagged 'error) message)))
+
+(define (ask connection message (pred answer?))
+  (send connection message)
+  (until connection pred))
+
+;; a player on a connection of their own
+(define (join email #:key (key #f))
+  (define connection (connect-to-ws))
+  (connect-user connection email #:key key)
+  connection)
+
+(define (health)
+  (define-values (status headers in)
+    (http-sendrecv "localhost" "/health" #:port test-port))
+  (list (string->number (cadr (string-split (bytes->string/latin-1 status))))
+        (port->string in)))
+
+;; an event with what thunk returns
+(define (thread-result thunk)
+  (define result (make-channel))
+  (thread (λ () (channel-put result (with-handlers ((exn:fail? values)) (thunk)))))
+  result)
+
+;; (tag ((name . value) …)) -> the value, or #f
+(define (field message name)
+  (define fields (and (pair? message) (pair? (cdr message)) (cadr message)))
+  (define entry (and (list? fields) (assq name fields)))
+  (and entry (cdr entry)))
+
+;; a match as the server saves it while it runs; hand 3 opens at seat 2, and a
+;; paused one is at hand 5, where seat 0 opens
+(define (save-row! room members #:paused? (paused? #f))
+  (save-live-match! room
+                    `((room . ,room) (online . #f) (started . ,(- (current-seconds) 60))
+                      (hand . ,(if paused? 5 3)) (hands-won . ,(if paused? '(1 . 3) '(0 . 2))) (evens . -2) (odds . 1) (target . 6)
+                      (members . ,members) (deck . #f)
+                      ,@(if paused?
+                            `((paused . #t) (paused-at . ,(current-seconds)) (platform . "web")
+                              (stage . bidding) (paused-hand . 5) (humans-at-start . 1))
+                            '()))))
+
+;; runs proc while the server's own bots can't connect to it; proc may let them
+;; in early by calling its argument
+(define (with-no-way-in proc)
+  (define (way-in!) (putenv "GAME-PORT" (number->string test-port)))
+  (dynamic-wind
+   (λ () (putenv "GAME-PORT" "1")) ; nothing listens there
+   (λ () (proc way-in!))
+   way-in!))
+
+(define-test-suite server-tests
+  (around
+   (begin
+     (putenv "GAME-PORT" (number->string test-port))
+     (putenv "RECONNECT-GRACE" "30")
+     (putenv "LOBBY-HOLD-SECONDS" "0.2")
+     (storage-start! test-db)
+     (current-output-port (combine-output (current-output-port) log)))
+
+   (let ((stop (start-service test-port)))
+
+     (test-case "a connection is one player's, under whatever name"
+       (define key (make-string 32 #\k))
+       (define connection (connect-to-ws))
+       (check-equal? (connect-user connection "asha-one1@game.local" #:key key) 'user-connected)
+       (check-equal? (connect-user connection "birju-two2@game.local" #:key key)
+                     '(error not-your-player))
+       (check-equal? (ask connection '(make-room "asha-one1@game.local" "Asha's table"))
+                     'room-created)
+       ;; the same player, renamed: the table opened under the old name closes
+       (check-equal? (connect-user connection "asha-new-one1@game.local" #:key key)
+                     'user-connected)
+       (check-equal? (ask connection '(room-status "Asha's table") (tagged 'room-status))
+                     '(room-status "Asha's table" closed 0 0))
+       (check-false (member "asha-one1@game.local" (get-connected-users-email)))
+       (check-equal? (ask connection '(make-room "asha-new-one1@game.local" "Asha's table"))
+                     'room-created)
+       ;; and as the standings screen renames: a name of its own, on any connection
+       (check-equal? (cdr (assq 'name (cdr (assq 'you (cadr (ask connection
+                                                                 '(get-standings "meera-one1@game.local" week)
+                                                                 (tagged 'standings)))))))
+                     "Meera")
+       (ws-close! connection))
+
+     (test-case "names have a length"
+       (define connection (connect-to-ws))
+       (check-equal? (connect-user connection (make-string 201 #\a)) '(error invalid-message))
+       (check-equal? (connect-user connection 'short) 'user-connected)
+       (check-equal? (ask connection `(make-room short ,(make-string 201 #\a)))
+                     '(error invalid-message))
+       (check-equal? (ask connection `(make-room short (a list))) '(error invalid-message))
+       (ws-close! connection))
+
+     (test-case "a message is plain data, and only that"
+       (define connection (connect-to-ws))
+       (for ((text '("(ping #e1)" "(ping #0=(1))" "(ping #3(1))" "(ping |a|)" "(ping" "ping"
+                                  "(\"ping\")" "()" ")")))
+         (ws-send! connection text)
+         (check-pred (tagged 'error) (until connection answer?) text))
+       (for ((text '("(ping)" "(ping 1 \"a \\\" #e1 | b\" #t #f #s(card jack 7 heart 3))")))
+         (ws-send! connection text)
+         (check-equal? (until connection answer?) 'pong text))
+       (ws-close! connection))
+
+     (test-case "the longest diagnostics report fits, and a longer message ends the connection"
+       (define connection (connect-to-ws))
+       ;; every character escaped: twice as long to send
+       (check-equal? (ask connection `(diagnostics ,(make-string 16384 #\")) (tagged 'done 'error))
+                     '(done))
+       (check-equal? (ask connection `(diagnostics ,(make-string 16384 #\ക)) (tagged 'done 'error))
+                     '(done))
+       (define sending (thread (λ () (with-handlers ((exn:fail? void))
+                                       (send connection `(ping ,(make-string 5000000 #\x)))))))
+       (check-equal? (until connection (λ (m) (eq? m 'pong))) 'closed)
+       (sync/timeout 5 sending))
+
+     (test-case "a flood of messages is slowed down, and holds nobody else up"
+       (define flooder (connect-to-ws))
+       (define count (+ +burst+ (* 3 +per-second+)))
+       (define start (current-inexact-milliseconds))
+       (for ((_ count)) (send flooder '(ping)))
+       (define other (connect-to-ws))
+       (check-equal? (ask other '(ping)) 'pong)
+       (check-true (< (- (current-inexact-milliseconds) start) 2000))
+       (for ((_ count)) (check-equal? (receive flooder) 'pong))
+       ;; three seconds' worth too many came: the next waits that out
+       (check-equal? (ask flooder '(ping)) 'pong)
+       (check-true (> (- (current-inexact-milliseconds) start) 2000))
+       (ws-close! flooder)
+       (ws-close! other))
+
+     (stop))
+
+   ;; --- table names ---
+
+   (test-case "two tables with the same name are kept apart"
+     (define stop (start-service test-port))
+     (define name "Asha's table")
+     (define (open! connection email)
+       (send connection `(make-room ,email ,name))
+       (define first-answer (until connection (λ (m) (or (answer? m) ((tagged 'table-name) m)))))
+       (if (pair? first-answer)
+           (list first-answer (until connection answer?))
+           first-answer))
+     (define (add-bot! connection)
+       (check-equal? (ask connection `(add-bot-to-room ,name)) 'bot-added))
+     (define (members connection count)
+       (cadr (until connection (λ (m) (and ((tagged 'room-members) m) (= count (length (caddr m))))))))
+     (define a (join 'asha-a))
+     (define b (join 'asha-b))
+     (check-equal? (open! a 'asha-a) 'room-created)
+     (check-equal? (open! b 'asha-b) '((table-name "Asha's table (2)") room-created))
+     (check-equal? (open! a 'asha-a) 'room-created "opening one's own table again keeps its name")
+
+     ;; and so does opening the second one again, which says its name again
+     (check-equal? (open! b 'asha-b) '((table-name "Asha's table (2)") room-created))
+
+     ;; the second host's app only knows the name it asked for
+     (send b `(add-bot-to-room ,name))
+     (check-equal? (members b 2) "Asha's table (2)")
+     (check-equal? (until b answer?) 'bot-added)
+     (define guest (join 'guest))
+     (check-equal? (ask guest `(join-room ,name guest)) 'room-joined)
+     (check-equal? (members a 2) name)
+     (define other (join 'other-guest))
+     (check-equal? (ask other '(join-room "Asha's table (2)" other-guest)) 'room-joined)
+     (check-equal? (ask b `(kick-from-room ,name asha-b ,(public-email 'other-guest))) 'user-kicked)
+     (check-equal? (ask b `(leave-room ,name asha-a)) '(error not-your-player))
+     (check-equal? (ask guest `(add-bot-to-room ,name)) '(error not-host))
+     (check-equal? (ask guest `(room-status ,name) (tagged 'room-status))
+                   `(room-status ,name open 2 6))
+
+     ;; and both can play at the same time
+     (for ((_ 2)) (add-bot! a))
+     (for ((_ 2)) (add-bot! b))
+     (send a `(start-game ,name))
+     (until a (tagged 'hand))
+     ;; with the first one playing, the name leads to the table that is open
+     (check-equal? (ask other `(room-status ,name) (tagged 'room-status))
+                   `(room-status ,name full 4 6))
+     (send b `(start-game ,name))
+     (check-pred (tagged 'hand) (until b (tagged 'hand 'start-game-failed)))
+     (check-equal? (ask other `(room-status ,name) (tagged 'room-status))
+                   `(room-status ,name playing 4 0))
+
+     ;; a third table, while both play
+     (check-equal? (open! other 'other-guest) '((table-name "Asha's table (3)") room-created))
+     (define late (join 'late-guest))
+     (check-equal? (ask late `(join-room ,name late-guest)) 'room-joined)
+     (check-equal? (ask late `(leave-room ,name late-guest)) 'room-left)
+     (for ((c (list a b)) (who '(asha-a asha-b))) (send c `(leave-game ,who)) (until c (tagged 'game-aborted)))
+     (for-each ws-close! (list a b guest other late))
+     (sleep 0.5)
+     (stop))
+
+   ;; --- health ---
+
+   (test-case "the health check makes a table, and nobody notices"
+     (define stop (start-service test-port))
+     (define onlooker (join 'onlooker))
+     (define before (get-connected-users-email))
+     (get-output-string* log)
+     (check-equal? (health) '(200 "ok"))
+     ;; a table was made for it, with a bot or two signing in, once for both
+     (check-equal? (health) '(200 "ok"))
+     (check-equal? (length (regexp-match* #rx"connect-user from" (get-output-string* log))) 2)
+     (check-equal? (get-connected-users-email) before)
+     (check-equal? (ask onlooker '(get-active-rooms) (tagged 'active-rooms)) '(active-rooms ()))
+     (check-equal? (ask onlooker '(ping)) 'pong)
+     (stop)
+     ;; it says so when tables can't be made, and when they can again
+     (health-seconds 0)
+     (define stop-again (start-service test-port))
+     (check-equal? (car (with-no-way-in (λ (_) (health)))) 503)
+     (check-equal? (health) '(200 "ok"))
+     (storage-stop!)
+     (check-equal? (health) '(503 "the database doesn't answer"))
+     (storage-start! test-db)
+     (check-equal? (health) '(200 "ok"))
+     (ws-close! onlooker)
+     (stop-again))
+
+   (test-case "a server that is putting matches back isn't healthy yet"
+     (save-row! 'busy-room '((busy-host . #f) (b . #t) (b . #t) (b . #t)))
+     (define-values (starting answer)
+       (with-no-way-in
+        (λ (way-in!)
+          (define starting (thread-result (λ () (start-and-restore! test-port))))
+          (sleep 0.5)
+          (define answer (health))
+          (way-in!)
+          (values starting answer))))
+     (check-equal? (car answer) 503)
+     (define stop (sync starting))
+     (check-equal? (health) '(200 "ok"))
+     (define connection (join 'busy-host))
+     (send connection '(leave-game busy-host))
+     (until connection (tagged 'game-aborted))
+     (ws-close! connection)
+     (stop))
+
+   ;; --- logs ---
+
+   (test-case "the logs say who sent what, and nothing that is anyone's own"
+     (get-output-string* log)
+     (putenv "TURN-SECONDS" "1")
+     (define stop (start-service test-port))
+     (define key (make-string 32 #\k))
+     (define email "asha-secret1@game.local")
+     (define connection (join email #:key key))
+     (ask connection `(ops-metrics ,(make-string 40 #\t)) (tagged 'ops-metrics 'error))
+     (ask connection `(make-room ,email log-room))
+     (for ((_ 3)) (ask connection '(add-bot-to-room log-room) (λ (m) (eq? m 'bot-added))))
+     (send connection '(start-game log-room))
+     (send connection `(rejoin ,email))
+     (send connection `(rejoin (,email . 7)))
+     (send connection `(put-bid ,email not-a-number))
+     (ws-send! connection (format "(ping |~a|)" email))
+     (let play ((timeouts 0))
+       (match (until connection (tagged 'request-bid 'choose-trump 'timed-out))
+         ((cons 'request-bid _) (send connection `(put-bid ,email 28)) (play timeouts))
+         ((cons 'choose-trump _) (send connection `(selected-trump ,email heart)) (play timeouts))
+         (_ (when (< timeouts 2) (play (add1 timeouts))))))
+     (send connection `(leave-game ,email))
+     (until connection (tagged 'game-aborted))
+     (ws-close! connection)
+     (putenv "TURN-SECONDS" "")
+     (sleep 1)
+     (stop)
+     (define lines (string-split (get-output-string* log) "\n"))
+     (check-true (> (length lines) 50))
+     (for ((secret (list "secret1" key "tttt" "heart" "club" "diamond" "spade" "jack" "#s(" "Sec-WebSocket")))
+       (check-equal? (filter (λ (line) (string-contains? line secret)) lines) '() secret))
+     (for ((wanted '("connect-user from nobody yet" "make-room from player" "selected-trump from player"
+                     "sending request-bid to player" "ran out of time")))
+       (check-true (ormap (λ (line) (string-contains? line wanted)) lines) wanted)))
+
+   ;; --- starting again ---
+   ;; the rows below are what a stopped server leaves in its database
+
+   (test-case "a player who comes back at once finds their match"
+     ;; several matches, so that putting them back takes a while; theirs is last
+     (save-row! 'back-room '((back-j1 . #f) (b . #t) (b . #t) (back-host . #f)))
+     (for ((i 5))
+       (save-row! (format "other-~a" i) `((,(format "other-~a" i) . #f) (b . #t) (b . #t) (b . #t))))
+     (define coming
+       (thread-result
+        (λ ()
+          (define connection (let dial ()
+                               (with-handlers ((exn:fail? (λ (_) (sleep 0.005) (dial))))
+                                 (connect-to-ws))))
+          (send connection '(connect-user back-host "x"))
+          (send connection '(rejoin back-host))
+          (send connection '(room-status back-room))
+          (define snapshot (until connection (tagged 'game-snapshot 'no-running-game 'error)))
+          (list snapshot connection))))
+     (define stop (start-and-restore! test-port))
+     (match-define (list snapshot connection) (sync coming))
+     (check-equal? (field snapshot 'room) 'back-room)
+     (check-equal? (field snapshot 'hand-number) 3)
+     (check-equal? (field snapshot 'evens) -2)
+     (check-equal? (field snapshot 'hands-won) '((evens . 0) (odds . 2)))
+     (check-equal? (until connection (tagged 'room-status)) '(room-status back-room playing 4 0))
+     ;; and the table reaches them: the other player leaves, and a vote is on
+     (define other (join 'back-j1))
+     (send other '(leave-game back-j1))
+     (check-pred (tagged 'seat-abandoned) (until connection (tagged 'seat-abandoned)))
+     (send connection '(close-game back-host))
+     (until connection (tagged 'game-aborted))
+     (check-equal? (length (load-live-matches)) 5)
+     (for ((i 5))
+       (define email (format "other-~a" i))
+       (define connection (join email))
+       (check-equal? (field (ask connection `(rejoin ,email) (tagged 'game-snapshot 'no-running-game))
+                            'room)
+                     email)
+       (send connection `(leave-game ,email))
+       (until connection (tagged 'game-aborted))
+       (ws-close! connection))
+     (check-equal? (load-live-matches) '())
+     (ws-close! connection)
+     (ws-close! other)
+     (stop))
+
+   (test-case "a bot that is refused at first is tried again"
+     (save-row! 'late-room '((late-host . #f) (b . #t) (b . #t) (b . #t)))
+     (define stop
+       (with-no-way-in
+        (λ (way-in!)
+          (thread (λ () (sleep 0.5) (way-in!)))
+          (start-and-restore! test-port))))
+     (define connection (join 'late-host))
+     (check-equal? (field (ask connection '(rejoin late-host) (tagged 'game-snapshot 'no-running-game))
+                          'room)
+                   'late-room)
+     (send connection '(leave-game late-host))
+     (until connection (tagged 'game-aborted))
+     (ws-close! connection)
+     (stop))
+
+   (test-case "a match that can't be restored is closed, and leaves nothing behind"
+     (save-row! 'lost-room '((lost-j1 . #f) (b . #t) (b . #t) (lost-host . #f)))
+     (save-live-match! 'odd-room '((room . odd-room) (hand . 1) (members . (1 2 3))))
+     (define before (length (get-connected-users-email)))
+     (define stop
+       (with-no-way-in (λ (_) (start-and-restore! test-port))))
+     (check-equal? (load-live-matches) '())
+     (check-equal? (length (get-connected-users-email)) before)
+     (define connection (join 'lost-host))
+     (check-equal? (ask connection '(rejoin lost-host) (tagged 'game-snapshot 'no-running-game))
+                   '(no-running-game))
+     (check-equal? (ask connection '(room-status lost-room) (tagged 'room-status))
+                   '(room-status lost-room finished 0 0))
+     (check-equal? (ask connection '(make-room lost-host next-room)) 'room-created)
+     (ws-close! connection)
+     (stop))
+
+   (test-case "players aren't kept waiting for ever"
+     ;; a port that takes the bots' connections and never answers them
+     (define mute (tcp-listen 0 5 #f "localhost"))
+     (define-values (_a mute-port _b _c) (tcp-addresses mute #t))
+     (save-row! 'mute-room '((mute-host . #f) (b . #t) (b . #t) (b . #t)))
+     (putenv "GAME-PORT" (number->string mute-port))
+     (define starting (thread-result (λ () (start-and-restore! test-port #:hold-seconds 1))))
+     (sleep 0.5)
+     (putenv "GAME-PORT" (number->string test-port))
+     (define start (current-inexact-milliseconds))
+     (define connection (join 'mute-host))
+     (check-true (< 200 (- (current-inexact-milliseconds) start) 2000))
+     (define stop (sync starting))
+     (check-equal? (load-live-matches) '())
+     (ws-close! connection)
+     (tcp-close mute)
+     (stop))
+
+   (let ((stop (start-service test-port)))
+
+     (test-case "someone already here is taken into the match as they are"
+       (save-row! 'here-room '((here-host . #f) (b . #t) (b . #t) (b . #t)))
+       (define connection (join 'here-host))
+       (restore-live-matches!)
+       (check-pred (tagged 'request-bid) (until connection (tagged 'request-bid)))
+       (send connection '(leave-game here-host))
+       (until connection (tagged 'game-aborted))
+       (ws-close! connection))
+
+     (test-case "of two matches of one player the newer one is restored"
+       (save-row! 'old-room '((two-host . #f) (b . #t) (b . #t) (b . #t)))
+       (sleep 1.1)
+       (save-row! 'new-room '((two-host . #f) (b . #t) (b . #t) (b . #t)))
+       (restore-live-matches!)
+       (define connection (join 'two-host))
+       (check-equal? (field (ask connection '(rejoin two-host) (tagged 'game-snapshot 'no-running-game))
+                            'room)
+                     'new-room)
+       (check-equal? (length (load-live-matches)) 1)
+       (send connection '(leave-game two-host))
+       (until connection (tagged 'game-aborted))
+       (ws-close! connection))
+
+     (test-case "a match lost long ago stays lost"
+       (save-row! 'ancient-room '((ancient-host . #f) (b . #t) (b . #t) (b . #t)))
+       (load-live-matches) ; the row is written
+       (define db (sqlite3-connect #:database test-db))
+       (query-exec db "UPDATE live_matches SET updated_at = updated_at - 7 * 3600")
+       (disconnect db)
+       (restore-live-matches!)
+       (check-equal? (load-live-matches) '())
+       (define connection (join 'ancient-host))
+       (check-equal? (ask connection '(rejoin ancient-host) (tagged 'game-snapshot 'no-running-game))
+                     '(no-running-game))
+       (ws-close! connection))
+
+     ;; --- waking a paused match ---
+
+     (test-case "a paused match whose bots can't come is still there for the next try"
+       (save-row! 'wake-room '((wake-host . #f) (b . #t) (b . #t) (b . #t)) #:paused? #t)
+       (restore-live-matches!)
+       (define connection (join 'wake-host))
+       (with-no-way-in
+        (λ (_)
+          ;; the connection ends, so the app comes back and asks again
+          (send connection '(rejoin wake-host))
+          (check-equal? (until connection (tagged 'no-running-game 'game-snapshot)) 'closed)))
+       (define again (join 'wake-host))
+       (check-equal? (ask again '(find-match wake-host)) '(error already-in-match))
+       (define snapshot (ask again '(rejoin wake-host) (tagged 'game-snapshot 'no-running-game)))
+       (check-equal? (field snapshot 'room) 'wake-room)
+       (check-equal? (field snapshot 'hands-won) '((evens . 1) (odds . 3)))
+       ;; and it isn't silent: the match can be heard
+       (send again '(put-bid wake-host 16))
+       (check-pred (tagged 'bid-placed) (until again (tagged 'bid-placed)))
+       (send again '(leave-game wake-host))
+       (until again (tagged 'game-aborted))
+       (ws-close! again))
+
+     (test-case "a page that reloads while its match wakes up gets it too"
+       (save-row! 'reload-room '((reload-host . #f) (b . #t) (b . #t) (b . #t)) #:paused? #t)
+       (restore-live-matches!)
+       (define first-page (join 'reload-host))
+       (send first-page '(rejoin reload-host))
+       (ws-close! first-page)
+       (define second-page (join 'reload-host))
+       (check-equal? (field (ask second-page '(rejoin reload-host)
+                                 (tagged 'game-snapshot 'no-running-game))
+                            'room)
+                     'reload-room)
+       (send second-page '(put-bid reload-host 16))
+       (check-pred (tagged 'bid-placed) (until second-page (tagged 'bid-placed)))
+       (send second-page '(leave-game reload-host))
+       (until second-page (tagged 'game-aborted))
+       (ws-close! second-page))
+
+     (stop))
+
+   (begin (storage-stop!)
+          (delete-file test-db))))
+
+(exit (run-tests server-tests))

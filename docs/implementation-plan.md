@@ -20,8 +20,6 @@ Status: draft · Branch: `feat/game-implementation` · Last updated: 2026-06-09
 | Tests | ⚠️ Room management only (~5 assertions); no game-logic coverage |
 
 **Known bugs:**
-- `game.rkt:113` — `no-points-card?` logic inverted: `(> 0 (card-point card))` should test for zero points
-- `game.rkt:129` — `check-for-redeal` uses `andmap` where `ormap` is intended
 - `game.rkt:346` — invalid-card recovery in `play-game` recurses with unbound loop variables → crash
 
 ### Frontend (`app/` — Three.js + Effect, **not** BabylonJS anymore)
@@ -51,8 +49,6 @@ All s-expressions over WebSocket text frames (port 8081).
 
 The server is the source of truth; fix it before building a client against it.
 
-- [ ] Fix `no-points-card?` inverted comparison (`game.rkt:113`)
-- [ ] Fix `check-for-redeal` `andmap` → `ormap` (`game.rkt:129`)
 - [ ] Fix invalid-card recovery crash in `play-game` (`game.rkt:346`)
 - [ ] Implement `score-game`: bidder's team points vs bid → win/loss result
 - [ ] Broadcast a `game-result` message after `points-won` (extend protocol)
@@ -96,7 +92,6 @@ The server is the source of truth; fix it before building a client against it.
 - [ ] Trump exposure flow: request-expose action, concealed vs exposed phase enforced server-side, reveal animation client-side
 - [ ] Hand result screen (bid made / set) from M1's `game-result`
 - [ ] Multi-round games: cumulative team score across hands, rotating dealer, play to a target
-- [ ] Redeal handling (no point cards) surfaced in UI
 
 **Done when:** rules match a standard game of 28 across multiple hands.
 

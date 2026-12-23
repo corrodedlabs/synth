@@ -7,6 +7,10 @@ on:
   push:
   pull_request:
 
+# the WebSocket package at the version the Dockerfile installs; see listener.rkt
+env:
+  RFC6455: e3a87e914e25841a6e1bb996aa001aeb178284bf
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -33,22 +37,31 @@ jobs:
             grep -qx "!$f" .dockerignore || { echo "::error::.dockerignore leaves out $f, which the Dockerfile copies"; missing=1; }
           done
           exit $missing
+      - name: The Dockerfile installs the same rfc6455
+        run: grep -q "rfc6455=$RFC6455" Dockerfile || { echo "::error::ci.yml and the Dockerfile pin different versions of rfc6455"; exit 1; }
       - name: Install server dependencies
-        run: raco pkg install --auto --batch --no-docs rfc6455
+        run: raco pkg install --auto --batch --no-docs --checksum $RFC6455 rfc6455
       - name: Game logic unit tests
         run: raco test game.rkt
       - name: Bot heuristic unit tests
         run: raco test client.rkt
       - name: Storage unit tests
         run: raco test storage.rkt
+      # rows.sh runs on it, here as on fly.io
+      - name: Install sqlite3
+        run: command -v sqlite3 || { sudo apt-get update && sudo apt-get install -y sqlite3; }
       - name: Diagnostics reports reader
-        run: raco test reports.rkt
+        run: raco test rows-tests.rkt
       - name: Search log reader
         run: raco test searches.rkt
       - name: Abandonment log reader
         run: raco test abandonments.rkt
+      - name: Connection limits unit tests
+        run: raco test listener.rkt
       - name: Server integration tests
         run: raco test -t tests.rkt
+      - name: Server restart, limits and health tests
+        run: raco test -t server-tests.rkt
 
   frontend:
     name: Frontend unit + build
@@ -82,7 +95,7 @@ jobs:
           variant: CS
           version: "8.11"
       - name: Install server dependencies
-        run: raco pkg install --auto --batch --no-docs rfc6455
+        run: raco pkg install --auto --batch --no-docs --checksum $RFC6455 rfc6455
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -127,6 +140,16 @@ jobs:
         env:
           HOLD: 10 # the server's LOBBY-HOLD-SECONDS
         run: node scripts/test-lobby-controls.mjs "http://localhost:5179/?port=8082"
+      # these two have a game server of their own: one is killed halfway, and one has a short turn timer
+      - name: test-restart
+        working-directory: app
+        run: node scripts/test-restart.mjs "http://localhost:5179/?port=8083"
+      - name: test-turn-timer
+        working-directory: app
+        run: |
+          (cd .. && exec env GAME-DB=/tmp/turn-timer.db TURN-SECONDS=15 racket server.rkt --port 8084 > /tmp/turn-timer-server.log 2>&1) &
+          for i in $(seq 1 60); do nc -z localhost 8084 && break; sleep 1; done
+          node scripts/test-turn-timer.mjs "http://localhost:5179/?port=8084"
       - name: test-multi-tables
         working-directory: app
         run: node scripts/test-multi-tables.mjs "http://localhost:5179/?port=8082"
@@ -146,4 +169,5 @@ jobs:
           path: |
             /tmp/game-shots*
             /tmp/game-server.log
+            /tmp/turn-timer-server.log
             /tmp/vite.log

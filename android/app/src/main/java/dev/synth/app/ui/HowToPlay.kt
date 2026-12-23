@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -31,6 +32,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -130,6 +132,7 @@ internal fun HowToPlayOverlay(onClose: () -> Unit) {
     val dismissSource = remember { MutableInteractionSource() }
     var step by rememberSaveable { mutableStateOf(0) }
     val stepTitles = listOf("Cards", "Bid", "Play")
+    ClosesOnBack(onClose)
 
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         // Scrim sits as a sibling behind the panel so taps inside the panel never dismiss it.
@@ -189,9 +192,12 @@ internal fun HowToPlayOverlay(onClose: () -> Unit) {
                     }
                 }
                 Spacer(Modifier.size(14.dp))
+                // On a phone on its side the step scrolls, so the buttons below always show.
                 Box(
                     Modifier
+                        .weight(1f, fill = false)
                         .fillMaxWidth()
+                        .verticalScroll(remember(step) { ScrollState(0) })
                         .heightIn(min = 264.dp),
                     contentAlignment = Alignment.Center,
                 ) {

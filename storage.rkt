@@ -12,9 +12,11 @@
 (provide storage-start!
          storage-stop!
          storage-running?
+         storage-answers?
          save-live-match!
          clear-live-match!
          load-live-matches
+         load-live-rows
          record-hand!
          record-match!
          leaderboard
@@ -146,6 +148,7 @@
         (query-exec connection "PRAGMA journal_mode=WAL")
         (query-exec connection "PRAGMA busy_timeout=2000")
         (for-each (λ (ddl) (query-exec connection ddl)) +schema+)
+        (add-standings-totals! connection)
         (backfill-standings-events! connection)
         (set-box! *jobs* jobs)
         (thread (λ ()
@@ -156,6 +159,10 @@
                         (else (run-job connection job)
                               (loop)))))))
         (displayln (format "storage ready at ~a" db-path))))))
+
+;; does the database answer? #f when storage is off
+(define (storage-answers?)
+  (ask #f (λ (c) (= 1 (query-value c "SELECT 1")))))
 
 ;; mainly for tests: flush pending writes and release the file
 (define (storage-stop!)
@@ -256,6 +263,85 @@
                  ON CONFLICT(player_id) DO UPDATE
                  SET name = $2, updated_at = $3"
                 id name now)))
+
+;; Running totals of standings_events, so that nobody has to add up the whole
+;; history to show the standings: a row per player for all time (day -1) and one
+;; per player and UTC day (days since 1970). A trigger keeps them, inside the
+;; database, so an event written by an older version of this server counts too.
+(define +all-time+ -1)
+(define +day-seconds+ 86400)
+
+(define (add-standings-totals! c)
+  (unless (table-exists? c "standings_totals")
+    (call-with-transaction
+     c
+     (λ ()
+       (query-exec c "CREATE TABLE standings_totals (
+                        day INTEGER NOT NULL,
+                        player_id TEXT NOT NULL,
+                        name TEXT NOT NULL,
+                        points INTEGER NOT NULL,
+                        played INTEGER NOT NULL,
+                        won INTEGER NOT NULL,
+                        hands_played INTEGER NOT NULL,
+                        hands_won INTEGER NOT NULL,
+                        PRIMARY KEY (day, player_id)) WITHOUT ROWID")
+       ;; what is already there
+       (for ((day (list (number->string +all-time+) (format "at / ~a" +day-seconds+))))
+         (query-exec c (format "INSERT INTO standings_totals
+                                SELECT ~a, player_id, MAX(name), SUM(points),
+                                       SUM(kind = 'match'), SUM(kind = 'match' AND won = 1),
+                                       SUM(kind = 'hand'), SUM(kind = 'hand' AND won = 1)
+                                FROM standings_events GROUP BY 1, 2"
+                               day)))
+       ;; and whatever comes
+       (define (count-event day)
+         (format "INSERT INTO standings_totals
+                  VALUES (~a, NEW.player_id, NEW.name, NEW.points,
+                          NEW.kind = 'match', NEW.kind = 'match' AND NEW.won = 1,
+                          NEW.kind = 'hand', NEW.kind = 'hand' AND NEW.won = 1)
+                  ON CONFLICT(day, player_id) DO UPDATE
+                  SET name = MAX(name, excluded.name),
+                      points = points + excluded.points,
+                      played = played + excluded.played,
+                      won = won + excluded.won,
+                      hands_played = hands_played + excluded.hands_played,
+                      hands_won = hands_won + excluded.hands_won;"
+                 day))
+       (query-exec c (format "CREATE TRIGGER count_standings_event
+                              AFTER INSERT ON standings_events BEGIN ~a ~a END"
+                             (count-event +all-time+)
+                             (count-event (format "NEW.at / ~a" +day-seconds+))))))))
+
+;; every player's totals since a moment (#f: ever), as vectors of id, name,
+;; points, matches played, matches won, hands played and hands won. Whole days
+;; come from the totals, and only the day the moment falls in is added up.
+(define (totals-since c since)
+  (define totals "player_id, name, points, played, won, hands_played, hands_won")
+  (define-values (rows arguments)
+    (cond
+      (since
+       (define first-whole-day (add1 (quotient since +day-seconds+)))
+       (values (format "SELECT player_id, MAX(name) AS name, SUM(points) AS points,
+                               SUM(played) AS played, SUM(won) AS won,
+                               SUM(hands_played) AS hands_played, SUM(hands_won) AS hands_won
+                        FROM (SELECT ~a FROM standings_totals WHERE day >= $1
+                              UNION ALL
+                              SELECT player_id, name, points,
+                                     kind = 'match', kind = 'match' AND won = 1,
+                                     kind = 'hand', kind = 'hand' AND won = 1
+                              FROM standings_events WHERE at >= $2 AND at < $3)
+                        GROUP BY player_id"
+                       totals)
+               (list first-whole-day since (* first-whole-day +day-seconds+))))
+      (else (values (format "SELECT ~a FROM standings_totals WHERE day = $1" totals)
+                    (list +all-time+)))))
+  (apply query-rows c
+         (format "SELECT t.player_id, COALESCE(pn.name, t.name), points, played, won,
+                         hands_played, hands_won
+                  FROM (~a) t LEFT JOIN player_names pn ON pn.player_id = t.player_id"
+                 rows)
+         arguments))
 
 ;; One-time idempotent backfill so existing completed matches carry into
 ;; standings_events and player_names on upgrade.
@@ -371,12 +457,30 @@
              (query-exec c "DELETE FROM live_matches WHERE room = $1" room-s)))))
 
 ;; list of snapshot s-expressions, oldest first
-(define (load-live-matches)
+(define (load-live-matches) (map cdr (load-live-rows)))
+
+;; the same as ((saved-at . snapshot) …). A row that can't be read must not keep
+;; the others from being restored, now or at any later start, so it goes.
+(define (load-live-rows)
   (ask '()
        (λ (c)
-         (map (λ (row) (read (open-input-string (vector-ref row 0))))
-              (query-rows c "SELECT snapshot FROM live_matches
-                             ORDER BY updated_at ASC")))))
+         (for*/list ((row (query-rows c "SELECT room, snapshot, updated_at FROM live_matches
+                                         ORDER BY updated_at ASC, rowid ASC"))
+                     (snapshot (in-value (read-snapshot (vector-ref row 1))))
+                     #:when (or snapshot
+                                (begin
+                                  (displayln "a saved match can't be read: dropped")
+                                  (query-exec c "DELETE FROM live_matches WHERE room = $1"
+                                              (vector-ref row 0))
+                                  #f)))
+           (cons (vector-ref row 2) snapshot)))))
+
+;; the alist, or #f for anything else
+(define (read-snapshot text)
+  (define snapshot
+    (with-handlers ((exn:fail? (λ (_) #f)))
+      (read (open-input-string text))))
+  (and (list? snapshot) (andmap pair? snapshot) (assq 'room snapshot) snapshot))
 
 ;; ---------------------------------------------------------------------
 ;; history: every finished hand and match credits every human seated at the
@@ -500,7 +604,7 @@
                    #:now [now (current-seconds)]
                    #:rename? [rename? #t])
   (let* ((window-sym (if (or (eq? window 'all) (equal? window "all")) 'all 'week))
-         (since (if (eq? window-sym 'all) 0 (- now +standings-week-seconds+)))
+         (since (and (eq? window-sym 'week) (- now +standings-week-seconds+)))
          (email-s (if (or (string? email) (symbol? email)) (string-trim (format "~a" email)) ""))
          (has-viewer? (and (not (string=? email-s "")) (not (bot-email? email-s))))
          (my-id (and has-viewer? (email->player-id email-s)))
@@ -513,29 +617,8 @@
            (when (and rename? my-id (not (unnamed-player? my-raw)))
              (upsert-player-name! c my-id my-raw now))
            (define agg (make-hash))
-           (for ([row (query-rows
-                       c
-                       "SELECT e.player_id,
-                               COALESCE(pn.name, MAX(e.name)),
-                               SUM(e.points),
-                               SUM(CASE WHEN e.kind = 'match' THEN 1 ELSE 0 END),
-                               SUM(CASE WHEN e.kind = 'match' AND e.won = 1 THEN 1 ELSE 0 END),
-                               SUM(CASE WHEN e.kind = 'hand' THEN 1 ELSE 0 END),
-                               SUM(CASE WHEN e.kind = 'hand' AND e.won = 1 THEN 1 ELSE 0 END)
-                        FROM standings_events e
-                        LEFT JOIN player_names pn ON pn.player_id = e.player_id
-                        WHERE e.at >= $1
-                        GROUP BY e.player_id"
-                       since)])
-             (hash-set! agg
-                        (vector-ref row 0)
-                        (list (vector-ref row 0)
-                              (vector-ref row 1)
-                              (vector-ref row 2)
-                              (vector-ref row 3)
-                              (vector-ref row 4)
-                              (vector-ref row 5)
-                              (vector-ref row 6))))
+           (for ([row (totals-since c since)])
+             (hash-set! agg (vector-ref row 0) (vector->list row)))
            (define public-eligible
              (filter (λ (e)
                        (and (> (third e) 0)
@@ -804,6 +887,17 @@
                 'null
                 (/ (round (* 1000.0 (/ legacy gpu-total))) 10.0)))))
 
+;; the server's memory now, in whole MB: all of the process as Linux counts it
+;; (what the machine's limit applies to; null elsewhere), and Racket's own part
+(define (megabytes bytes) (quotient bytes 1048576))
+(define (process-memory-mb)
+  (define status "/proc/self/status")
+  (define found
+    (and (file-exists? status)
+         (regexp-match #px"VmRSS:\\s+(\\d+) kB" (file->string status))))
+  (if found (megabytes (* 1024 (string->number (cadr found)))) 'null))
+(define (racket-memory-mb) (megabytes (current-memory-use)))
+
 (define (ops-metrics-json live-web live-android live-games uptime-sec)
   (let* ((now (current-seconds))
          (day-today (utc-day now))
@@ -846,7 +940,9 @@
                               'liveSessions live-games)
               'byPlatform (hasheq)
               'issues '()
-              'custom (hasheq 'liveWeb live-web 'liveAndroid live-android)))
+              'custom (hasheq 'liveWeb live-web 'liveAndroid live-android
+                              'memoryMb (process-memory-mb)
+                              'racketMemoryMb (racket-memory-mb))))
      (λ (c)
        (define-values (w-dau w-wau w-mau w-comp w-aban) (platform-stats c "web"))
        (define-values (a-dau a-wau a-mau a-comp a-aban) (platform-stats c "android"))
@@ -888,6 +984,8 @@
          'custom (hasheq 'liveWeb live-web
                          'liveAndroid live-android
                          'liveMatches live-games
+                         'memoryMb (process-memory-mb)
+                         'racketMemoryMb (racket-memory-mb)
                          'reports24h reports-24h
                          'unsupportedGpu24h unsupported-24h
                          'vulkanLegacyPct legacy-pct
@@ -970,6 +1068,16 @@
     (clear-live-match! 'room-a)
     (clear-live-match! 'room-b)
     (check-equal? (load-live-matches) '()))
+
+  (test-case "a saved match that can't be read is dropped, and the others stay"
+    (save-live-match! 'good '((room . good) (hand . 1)))
+    (ask #f (λ (c)
+              (for (((room text) '#hash(("cut-short" . "((room . cut") ("no-room" . "((hand . 1))")
+                                        ("no-list" . "42"))))
+                (query-exec c "INSERT INTO live_matches VALUES ($1, $2, 1)" room text))))
+    (check-equal? (load-live-matches) '(((room . good) (hand . 1))))
+    (check-equal? (ask #f (λ (c) (query-value c "SELECT COUNT(*) FROM live_matches"))) 1)
+    (clear-live-match! 'good))
 
   (test-case "finished matches build the leaderboard, bots invisible"
     ;; asha (evens, seats 0/2 side) wins twice, badri once; bots never appear
@@ -1054,6 +1162,56 @@
         (check-equal? (cdr (assq 'points kabir)) 12)
         (check-true (cdr (assq 'is-you kabir))))))
 
+  ;; the standings as they would be with all the history added up
+  (define (added-up c since)
+    (query-rows c "SELECT e.player_id, COALESCE(pn.name, MAX(e.name)), SUM(points),
+                          SUM(kind = 'match'), SUM(kind = 'match' AND won = 1),
+                          SUM(kind = 'hand'), SUM(kind = 'hand' AND won = 1)
+                   FROM standings_events e
+                   LEFT JOIN player_names pn ON pn.player_id = e.player_id
+                   WHERE at >= $1 GROUP BY e.player_id ORDER BY 1"
+                since))
+  (define (check-totals now)
+    (define (by-id rows) (sort rows string<? #:key (λ (row) (vector-ref row 0))))
+    (ask #f (λ (c)
+              (check-equal? (by-id (totals-since c #f)) (added-up c 0))
+              ;; a week can start at any second of a day
+              (for ((since (list (- now +standings-week-seconds+)
+                                 (* +day-seconds+ (quotient now +day-seconds+))
+                                 (sub1 (* +day-seconds+ (quotient now +day-seconds+)))
+                                 (- now 12345) now)))
+                (check-equal? (by-id (totals-since c since)) (added-up c since)))
+              #t)))
+
+  (test-case "the running totals are what adding up the history gives"
+    (define now (current-seconds))
+    (for ((_ 300))
+      (define at (- now (random (* 12 86400))))
+      (define members (for/list ((seat 4))
+                        (if (zero? (random 3))
+                            "bot-1"
+                            (format "~a-tot~a@game.local" (if (zero? (random 4)) "player" "asha")
+                                    (random 9)))))
+      (record-hand! (random 4) (zero? (random 2)) members #:at at)
+      (when (zero? (random 3))
+        (record-match! 't at 3 (if (zero? (random 2)) 'evens 'odds) 6 1 members #:at at)))
+    (check-true (check-totals now)))
+
+  (test-case "a database from before the totals gets them, whichever version writes to it"
+    (define now (current-seconds))
+    (ask #f (λ (c)
+              (query-exec c "DROP TRIGGER count_standings_event")
+              (query-exec c "DROP TABLE standings_totals")))
+    (record-hand! 0 #t '("asha-old1@game.local" "bot-1" "bot-2" "bot-3") #:at now)
+    (storage-stop!)
+    (storage-start! test-db)
+    (check-true (check-totals now))
+    ;; an older server that comes back for a while only knows the events
+    (ask #f (λ (c) (query-exec c "INSERT INTO standings_events
+                                  (player_id, name, at, kind, won, points, humans)
+                                  VALUES ('old1', 'asha', $1, 'hand', 1, 2, 1)" now)))
+    (check-true (check-totals now)))
+
   (test-case "diagnostics reports: stored newest first, size-checked"
     (check-true (save-report! "{\"report\":1,\"n\":1}"))
     (check-true (save-report! "{\"report\":1,\"n\":2}"))
@@ -1097,7 +1255,10 @@
       (check-equal? (hash-ref android 'coreActions) 1)
       (check-equal? (hash-ref android 'avgFps) 58.5)
       (check-equal? (hash-ref custom 'unsupportedGpu24h) 1)
-      (check-equal? (hash-ref custom 'abandonedMatchesWeb) 1)))
+      (check-equal? (hash-ref custom 'abandonedMatchesWeb) 1)
+      (check-true (< 0 (hash-ref custom 'racketMemoryMb) 10000))
+      (when (file-exists? "/proc/self/status")
+        (check-true (<= (hash-ref custom 'racketMemoryMb) (hash-ref custom 'memoryMb))))))
 
   (test-case "abandonment log: anonymous rows, newest first, 30 days kept"
     (let ((now (current-seconds)))

@@ -7,14 +7,17 @@ WORKDIR /app
 
 # dependencies first so source edits don't bust this layer
 # --no-docs: scribble doc indexing fails in the slim image and isn't needed
-RUN raco pkg install --auto --batch --no-docs rfc6455
-# sqlite backs match persistence and the leaderboard
+# rfc6455 is pinned: listener.rkt uses modules inside it. Change it here and in ci.yml together.
+ARG rfc6455=e3a87e914e25841a6e1bb996aa001aeb178284bf
+RUN raco pkg install --auto --batch --no-docs --checksum $rfc6455 rfc6455
+# sqlite backs match persistence and the leaderboard; its command line reads
+# the reports (rows.sh)
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends libsqlite3-0 \
+    && apt-get install -y --no-install-recommends libsqlite3-0 sqlite3 \
     && rm -rf /var/lib/apt/lists/*
 
-COPY game.rkt client.rkt server.rkt storage.rkt reports.rkt searches.rkt abandonments.rkt ./
-RUN raco make server.rkt reports.rkt searches.rkt abandonments.rkt
+COPY game.rkt client.rkt server.rkt listener.rkt storage.rkt rows.sh ./
+RUN raco make server.rkt
 
 EXPOSE 8080
 

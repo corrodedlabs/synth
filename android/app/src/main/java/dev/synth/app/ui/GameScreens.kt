@@ -127,7 +127,7 @@ private val LOBBY_REST = 216.dp        // the lobby's title, button and links, b
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-fun GameScreens(controller: GameController, shareInvite: (String) -> Unit) {
+fun GameScreens(controller: GameController, backLayers: BackLayers, shareInvite: (String) -> Unit) {
     var name by rememberSaveable { mutableStateOf(controller.playerName) }
     LaunchedEffect(controller.savedPlayerName) {
         if (controller.savedPlayerName.isNotBlank() && name != controller.savedPlayerName) {
@@ -142,7 +142,7 @@ fun GameScreens(controller: GameController, shareInvite: (String) -> Unit) {
     // The seats, notes and panels are laid out around a size of type, and past this they run into each other.
     val density = LocalDensity.current
     val capped = if (density.fontScale > MAX_FONT_SCALE) Density(density.density, MAX_FONT_SCALE) else density
-    CompositionLocalProvider(LocalReduceMotion provides controller.reduceMotion, LocalDensity provides capped) {
+    CompositionLocalProvider(LocalReduceMotion provides controller.reduceMotion, LocalDensity provides capped, LocalBackLayers provides backLayers) {
     Box(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }) {
         when {
             controller.updateRequiredVersion != null -> UpdateRequiredScreen()
@@ -151,6 +151,7 @@ fun GameScreens(controller: GameController, shareInvite: (String) -> Unit) {
                 data = standings,
                 window = controller.standingsWindow,
                 loading = controller.standingsLoading,
+                failed = controller.standingsFailed,
                 onWindow = { next -> controller.showStandings(name, next) },
                 onClaimName = { claimed ->
                     name = claimed.take(NAME_LIMIT)
@@ -186,6 +187,15 @@ fun GameScreens(controller: GameController, shareInvite: (String) -> Unit) {
         }
         if (showingHelp && controller.updateRequiredVersion == null && !controller.isReconnecting) {
             HowToPlayOverlay(onClose = { showingHelp = false })
+        }
+        controller.inviteNote?.let { note ->
+            Panel(
+                Modifier.align(Alignment.TopCenter).windowInsetsPadding(MenuInsets).padding(top = 64.dp, start = 20.dp, end = 20.dp)
+                    .widthIn(max = 360.dp).testTag("invite-note"),
+                fill = PaperLight,
+                padding = 12.dp,
+                entering = true,
+            ) { Txt(note, size = 17) }
         }
     }
     }
@@ -237,6 +247,7 @@ private fun StartScreen(
     // The Play with friends step, where the match length is picked.
     var friends by rememberSaveable { mutableStateOf(false) }
     var nameError by remember { mutableStateOf(false) }
+    if (friends) ClosesOnBack { friends = false }
     val nameFocus = remember { FocusRequester() }
     val focus = LocalFocusManager.current
     val invite = controller.joinTarget
@@ -362,6 +373,7 @@ private fun StartScreen(
 
     PaperScreen {
         BoxWithConstraints(Modifier.fillMaxSize()) {
+            val (maxWidth, maxHeight) = sizeNow()
             val height = maxHeight
             val inset = if (maxWidth < 340.dp) 20.dp else 44.dp
             // Two columns only on a phone that's really on its side. A keyboard also makes a portrait phone wider
@@ -607,6 +619,7 @@ private fun SearchScreen(controller: GameController, typedName: String, found: B
 
     PaperScreen(Modifier.testTag("search-screen")) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
+            val (maxWidth, maxHeight) = sizeNow()
             val wide = maxWidth > maxHeight
             val tight = wide && maxHeight < LOBBY_TIGHT
             val ringHeight = (maxHeight - SEARCH_REST).coerceIn(240.dp, 360.dp)
@@ -712,10 +725,12 @@ private fun StandingsScreen(
     data: StandingsData?,
     window: StandingsWindow,
     loading: Boolean,
+    failed: Boolean,
     onWindow: (StandingsWindow) -> Unit,
     onClaimName: (String) -> Unit,
     onClose: () -> Unit,
 ) {
+    ClosesOnBack(onClose)
     PaperScreen {
         Panel(Modifier.fillMaxWidth(0.92f).widthIn(max = 460.dp).heightIn(max = 660.dp), padding = 18.dp) {
             Row(
@@ -739,6 +754,14 @@ private fun StandingsScreen(
                     .verticalScroll(rememberScrollState()),
             ) {
                 when {
+                    failed -> Column(
+                        Modifier.fillMaxWidth().padding(vertical = 16.dp).testTag("standings-error"),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Txt("Couldn't reach the server. Check your connection, then try again.", size = 19, opacity = 0.8f)
+                        PaperButton("Retry", { onWindow(window) }, Modifier.testTag("standings-retry"), fill = PressTint)
+                    }
                     data == null -> Txt(
                         "fetching…",
                         Modifier.fillMaxWidth().padding(vertical = 22.dp),
@@ -1155,6 +1178,7 @@ private fun LobbyScreen(controller: GameController, shareInvite: (String) -> Uni
 
     PaperScreen {
         BoxWithConstraints(Modifier.fillMaxSize()) {
+            val (maxWidth, maxHeight) = sizeNow()
             val wide = maxWidth > maxHeight
             // A phone on its side has to fit it all, down to the links, without scrolling.
             val tight = wide && maxHeight < LOBBY_TIGHT
