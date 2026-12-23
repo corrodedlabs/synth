@@ -215,8 +215,7 @@
       (cond
         ((eof-object? data) 'connection-closed)
         ((equal? "#<void>" data) #f)
-        (else (displayln (format "received data is ~a" data))
-              (read (open-input-string data)))))))
+        (else (read (open-input-string data)))))))
 
 (define send-data
   (lambda (user data)
@@ -320,9 +319,8 @@
                                                 (and server-trump #t)))
                                   (must-trump? (eq? choice 'expose-trump)))
                      (receive-data connection))))
-            (else
-             (begin (displayln (format "unhandled message ~a" server-msg))
-                    (loop client-state (receive-data connection))))))
+            ;; everything else is for people to see
+            (else (loop client-state (receive-data connection)))))
         (else (loop client-state (receive-data connection)))))))
 
 ;; runs the bot AI loop on its own thread for an already-connected user

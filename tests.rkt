@@ -144,17 +144,18 @@
 
 ;; connects four scripted users and seats them at a new table; returns them
 ;; in *seat order* — the server seats the newest joiner first and the host
-;; last, so (list seat0 seat1 seat2 host). mute maps email -> muted tags.
+;; last, so (list seat0 seat1 seat2 host). mute maps email -> muted tags, and
+;; hellos email -> (platform version).
 (define (seat-scripted-table table-name emails
                              #:mute (mute (hash))
                              #:target (target 6)
-                             #:protocols (protocols (hash)))
+                             #:hellos (hellos (hash)))
   (match-let (((list host-email join1 join2 join3) emails))
     (define (fresh email)
       (let ((connection (connect-to-ws)))
-        ;; an installed app's version, said before connecting, as the app does
-        (when (hash-ref protocols email #f)
-          (send-msg connection `(client-hello "android" ,(hash-ref protocols email)))
+        ;; said before connecting, as the apps do
+        (when (hash-ref hellos email #f)
+          (send-msg connection `(client-hello ,@(hash-ref hellos email)))
           (recv-msg connection))
         (connect-user connection email)
         (cons email connection)))
@@ -925,13 +926,16 @@
      (putenv "MATCH-TARGET" ""))
 
    ;; an app from before the timer (protocol 1, Android 0.2) can't show a card
-   ;; played for it, so its player isn't timed; a newer app's player is
+   ;; played for it, so its player isn't timed; a newer app's player is, and so
+   ;; is the website's, which says protocol 1 too
    (test-begin
      (putenv "MATCH-TARGET" "0")
      (putenv "TURN-SECONDS" "1")
      (let* ((players (seat-scripted-table 'old-app-room
                                           '(old-host old-j1 old-j2 old-j3)
-                                          #:protocols (hash 'old-j3 1 'old-j2 2)))
+                                          #:hellos (hash 'old-j3 '("android" 1)
+                                                         'old-j2 '("android" 2)
+                                                         'old-j1 '("web" 1))))
             (host (last players)))
        (send-msg (scripted-connection host) '(start-game old-app-room))
        (await host (λ (events) (findf (tagged 'match-over) events))
@@ -943,7 +947,9 @@
                        '()
                        "no clock for the 0.2 app's seat")
          (check-equal? (length (filter (λ (m) (equal? (cadr m) 1)) timers)) 8
-                       "a clock for the newer app's seat, every turn"))
+                       "a clock for the newer app's seat, every turn")
+         (check-equal? (length (filter (λ (m) (equal? (cadr m) 2)) timers)) 8
+                       "and one for the website's"))
        (for-each close-scripted! players))
      (putenv "TURN-SECONDS" "")
      (putenv "MATCH-TARGET" ""))
@@ -987,7 +993,7 @@
                   #:label 'final-order))
          (check-equal? (last (caddr final)) 'seat-host)
          (check-equal? (list-ref (caddr final) 2) bot)
-         (send-msg connection '(leave-match seat-room)))))
+         (send-msg connection '(leave-game seat-host)))))
 
 
    ;; with hand-strength bidding, a table of bots (plus one bot-brained
@@ -1496,20 +1502,21 @@
 
    ;; the same through a socket, with the address as Fly's proxy passes it on
    (test-begin
-     (let* ((connection
-             (ws-connect (string->url (format "ws://localhost:~a/test" test-port))
-                         #:headers (list (header #"Fly-Client-IP" #"198.51.100.7"))))
-            (key (make-string 32 #\q)))
-       (check-equal? (connect-user connection "known-known1@game.local" #:key key)
-                     'user-connected)
+     (let ((key (make-string 32 #\q)))
+       ;; each on a connection of its own; who they said they are, and the answer
+       (define (try email #:key (key #f))
+         (define connection
+           (ws-connect (string->url (format "ws://localhost:~a/test" test-port))
+                       #:headers (list (header #"Fly-Client-IP" #"198.51.100.7"))))
+         (begin0 (connect-user connection email #:key key)
+                 (ws-close! connection)))
+       (check-equal? (try "known-known1@game.local" #:key key) 'user-connected)
        (for ((i (sub1 +unproven-ids+)))
-         (connect-user connection (format "guess-g~a@game.local" i)))
-       (check-equal? (connect-user connection "guess-toomany@game.local")
-                     '(error too-many-players))
-       (check-equal? (connect-user connection "known-known1@game.local" #:key key)
-                     'user-reconnected
-                     "a player with their key is never held up")
-       (ws-close! connection)
+         (try (format "guess-g~a@game.local" i)))
+       (check-equal? (try "guess-toomany@game.local") '(error too-many-players))
+       (check-not-false (memq (try "known-known1@game.local" #:key key)
+                              '(user-connected user-reconnected))
+                        "a player with their key is never held up")
        (sleep 0.5)))
 
    ;; a game message with its value missing, or a trump that is no suit, is
@@ -1902,7 +1909,7 @@
             (players (seat-scripted-table 'idle-room '(idle-host idle-j1 idle-j2 idle-j3)
                                           #:mute (for/hash ((id '(idle-host idle-j1 idle-j2 idle-j3)))
                                                    (values id asked))
-                                          #:protocols (hash 'idle-j3 3)))
+                                          #:hellos (hash 'idle-j3 '("android" 3))))
             (host (last players))
             (bidder (first players)))
        (send-msg (scripted-connection host) '(start-game idle-room))

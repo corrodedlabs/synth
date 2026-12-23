@@ -7,8 +7,8 @@ package dev.synth.core
 
 import kotlin.math.floor
 
-// What this client speaks; announced by client-hello. Android only for now:
-// the web client deploys with the server and never sends client-hello.
+// What this client speaks; announced by client-hello. The web client sends one
+// too, with a version of its own.
 const val PROTOCOL_VERSION = 2
 const val CLIENT_PLATFORM = "android"
 
@@ -238,7 +238,7 @@ sealed interface ServerEvent {
     data object SearchCancelled : ServerEvent
     data class ServerError(val message: String) : ServerEvent
 
-    // Answers to client-hello. Not in the web client, which never says hello.
+    // Answers to client-hello.
     data class ProtocolOk(val version: Int) : ServerEvent
     data class UpdateRequired(val minVersion: Int) : ServerEvent
 

@@ -1,19 +1,66 @@
-// LOCAL ONLY — not part of CI: kills and restarts the dev game server in
-// the middle of a match to prove persistence end to end. The page must
+// Kills and restarts a game server in the middle of a match to prove
+// persistence end to end. It starts that server itself, on the port in the
+// URL and a database of its own, and stops no other. The page must
 // notice the dead socket, auto-retry its rejoin, land in the restored
 // match (same room, same hand number, same match score; the interrupted
 // hand re-deals), and play it out.
-// Usage: node scripts/test-restart.mjs [url]   (servers on 8082/5179 up)
+// Usage: node scripts/test-restart.mjs [url]   (vite up; nothing on the game port)
 import { chromium } from "playwright";
-import { execSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { connect } from "node:net";
+import { tmpdir } from "node:os";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
-const URL = process.argv[2] ?? "http://localhost:5179/?port=8082";
+const URL = process.argv[2] ?? "http://localhost:5179/?port=8083";
+const PORT = Number(new globalThis.URL(URL).searchParams.get("port"));
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
+const portOpen = () =>
+  new Promise((done) => {
+    const socket = connect(PORT, "localhost");
+    socket.on("error", () => done(false));
+    socket.on("connect", () => {
+      socket.destroy();
+      done(true);
+    });
+  });
+
+const data = mkdtempSync(join(tmpdir(), "game28-restart-"));
+let server = null;
+const startServer = async () => {
+  server = spawn("racket", ["server.rkt", "--port", String(PORT)], {
+    cwd: REPO,
+    env: { ...process.env, "GAME-DB": join(data, "game.db") },
+    stdio: "ignore",
+  });
+  for (let i = 0; i < 120 && server.exitCode === null; i++) {
+    if (await portOpen()) return;
+    await sleep(500);
+  }
+  throw new Error("the game server didn't start");
+};
+// the way a crash does it: no goodbye, nothing written on the way out
+const killServer = () =>
+  new Promise((gone) => {
+    server.once("exit", gone);
+    server.kill("SIGKILL");
+  });
+process.on("exit", () => {
+  server?.kill("SIGKILL");
+  rmSync(data, { recursive: true, force: true });
+});
+
+if (!PORT || (await portOpen())) {
+  console.error(`the URL needs ?port= with a port nothing is using (got ${PORT})`);
+  process.exit(1);
+}
+await startServer();
+
 const browser = await chromium.launch({
-  channel: "chrome",
+  ...(existsSync("/usr/bin/chromium") ? { executablePath: "/usr/bin/chromium" } : { channel: "chrome" }),
   headless: !process.env.HEADED,
   // software GL for Linux CI; Chrome on macOS refuses it and has a real GPU
   args: process.platform === "darwin" ? [] : ["--enable-unsafe-swiftshader", "--use-angle=swiftshader"],
@@ -89,14 +136,9 @@ console.log(
 );
 
 // the deploy: kill the server, bring it back
-// ([r]acket: so the pattern doesn't match the shell that runs it)
-execSync("pkill -f '[r]acket server.rkt --port 8082' || true", { shell: "/bin/bash" });
+await killServer();
 await page.waitForTimeout(1500);
-spawn("racket", ["server.rkt", "--port", "8082"], {
-  cwd: REPO,
-  detached: true,
-  stdio: "ignore",
-}).unref();
+await startServer();
 console.log("server restarted; waiting for the page to find its way back…");
 
 // the page notices, retries, and lands back in the restored match

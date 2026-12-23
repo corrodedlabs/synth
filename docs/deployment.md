@@ -10,7 +10,7 @@ region sin).
 ## Auto-deploy
 
 Every push to `master` that passes CI deploys itself
-(`.github/workflows/deploy.yml`): backend first, then a WebSocket check, then
+(`.github/workflows/deploy.yml`): backend first, then a WebSocket check and a health check, then
 the frontend. If the backend or its check fails, the frontend is not deployed.
 Re-run a deploy of `master` from the Actions tab ("Deploy" → "Run workflow"),
 which skips the CI gate.
@@ -59,7 +59,8 @@ Notes:
   the server restores every interrupted match: human seats wait inside the
   reconnect grace (their browsers auto-rejoin; the interrupted hand is
   re-dealt with the match score carried) and bot seats get fresh bots, so
-  deploys and crashes no longer kill games. A restored match nobody
+  deploys and crashes no longer kill games. Players who connect while this
+  goes on wait for it, 15 seconds at most. A restored match nobody
   reclaims aborts itself when the grace runs out. The same database feeds
   the start screen's standings panel (humans only, keyed on the stable
   browser id so renames keep history).
@@ -67,6 +68,9 @@ Notes:
   fly — change it if taken, and update `VITE_SERVER_URL` to match.
 - Verify after deploy: `fly logs` should show `port is 8080`, and
   `wss://<app>.fly.dev/test` should accept a WebSocket connection.
+  `https://<app>.fly.dev/health` answers `ok` once a table can be made, and
+  503 with the reason when it can't. fly.io asks it every minute (`[checks]` in
+  `fly.toml`): `fly checks list -a <app>`.
 - The in-process bots dial back into the server via `GAME-PORT`, which the
   `--port` flag sets automatically — nothing to configure.
 - Clients ping every 25 s, so fly's proxy will not cull quiet lobby sockets.
@@ -211,7 +215,9 @@ cd app && VITE_SERVER_URL=ws://localhost:8080/test npm run build && npm run prev
   working start screen either way.
 - The Android app's diagnostics reports are kept for 30 days in the `reports`
   table of `/data/game.db`. Read the newest with
-  `fly ssh console -a twenty-eight-game -C "racket /app/reports.rkt 20"`.
+  `fly ssh console -a twenty-eight-game -C "sh /app/rows.sh reports 20"`.
+  Don't start Racket on the machine to look at the database: `rows.sh` uses
+  `sqlite3`, which takes 5 MB where a second Racket takes 130.
 - The "open tables" list is live: every room change is pushed
   (`active-rooms`) to all connected players who are not seated anywhere, so
   browsers never show stale tables.

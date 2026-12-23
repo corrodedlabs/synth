@@ -25,6 +25,19 @@ primary_region = "sin"
   auto_start_machines = true
   min_machines_running = 1
 
+# Asks the server to make a table and take it down again (server.rkt,
+# "health check"). Top-level on purpose: a failing check is reported, and
+# doesn't cut off the players this one machine is serving.
+[checks]
+  [checks.table]
+    type = "http"
+    port = 8080
+    path = "/health"
+    method = "GET"
+    interval = "60s"
+    timeout = "10s"
+    grace_period = "30s"
+
 [[vm]]
   size = "shared-cpu-1x"
   memory = "512mb"
