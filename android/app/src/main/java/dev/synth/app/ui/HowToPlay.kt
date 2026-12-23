@@ -54,6 +54,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.synth.app.openFullRules
@@ -114,6 +118,7 @@ private fun PauseHint(paused: Boolean) {
     if (LocalReduceMotion.current) return
     Txt(
         if (paused) "Paused" else "Hold to pause",
+        Modifier.unread(),
         size = 12,
         weight = if (paused) FontWeight.W600 else FontWeight.W400,
         color = if (paused) Red else Ink,
@@ -140,6 +145,7 @@ internal fun HowToPlayOverlay(onClose: () -> Unit) {
             Modifier
                 .fillMaxSize()
                 .background(Ink.copy(alpha = 0.34f))
+                .semantics { contentDescription = "Close"; traversalIndex = 1f }
                 .clickable(dismissSource, indication = null, onClick = onClose),
         )
         Box(
@@ -158,7 +164,7 @@ internal fun HowToPlayOverlay(onClose: () -> Unit) {
                 padding = 18.dp,
                 entering = true,
             ) {
-                Txt("How to play", size = 24, weight = FontWeight.W500)
+                Txt("How to play", Modifier.readFirst(), size = 24, weight = FontWeight.W500)
                 Spacer(Modifier.size(10.dp))
                 Row(
                     Modifier
@@ -172,6 +178,7 @@ internal fun HowToPlayOverlay(onClose: () -> Unit) {
                         Box(
                             Modifier
                                 .testTag("help-step-$idx")
+                                .semantics { selected = active }
                                 .background(if (active) PaperLight else Color.Transparent, RoundedCornerShape(999.dp))
                                 .then(
                                     if (active) Modifier.border(1.dp, Ink.copy(alpha = 0.16f), RoundedCornerShape(999.dp))
@@ -226,7 +233,8 @@ internal fun HowToPlayOverlay(onClose: () -> Unit) {
                     } else {
                         LinkButton("Close", onClose, Modifier.testTag("help-close"), size = 16)
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    // The steps at the top do the same, with names.
+                    Row(Modifier.wordless(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         repeat(3) { idx ->
                             Box(
                                 Modifier
@@ -282,7 +290,7 @@ private fun HelpCardsStep() {
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(
-            Modifier.fillMaxWidth().padding(top = 6.dp),
+            Modifier.fillMaxWidth().readAs("A jack is worth 3 points, a nine 2, an ace 1 and a ten 1.").padding(top = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.Bottom,
         ) {
@@ -326,6 +334,7 @@ private fun HelpCardsStep() {
         Box(
             Modifier
                 .fillMaxWidth()
+                .readAs("Your partner sits opposite you. The players on your left and right are the other team.")
                 .height(82.dp)
                 .background(PaperDark.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
                 .border(1.dp, Ink.copy(alpha = 0.12f), RoundedCornerShape(8.dp)),
@@ -409,6 +418,7 @@ private fun HelpBidStep() {
         Column(
             Modifier
                 .fillMaxWidth()
+                .readAs("Everyone gets 4 cards, then bids points, from 16 to 28. The winner hides the trump suit.")
                 .height(212.dp)
                 .background(PaperDark.copy(alpha = 0.50f), RoundedCornerShape(10.dp))
                 .border(1.dp, Ink.copy(alpha = 0.13f), RoundedCornerShape(10.dp))
@@ -549,6 +559,7 @@ private fun HelpPlayStep(onFullRules: () -> Unit) {
         Column(
             Modifier
                 .fillMaxWidth()
+                .readAs("An opponent leads the jack of spades and you have no spade: tap Reveal trump. Any trump beats the jack.")
                 .height(196.dp)
                 .background(PaperDark.copy(alpha = 0.50f), RoundedCornerShape(10.dp))
                 .border(1.dp, Ink.copy(alpha = 0.13f), RoundedCornerShape(10.dp))

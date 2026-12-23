@@ -57,6 +57,9 @@ object TableBridge {
      */
     fun layout(width: Float, height: Float): FloatArray = nativeLayout(width, height)
 
+    /** Left, top, right and bottom, in dp, of each card in a hand of [count] in such a view (table_fan_bounds). */
+    fun fan(width: Float, height: Float, count: Int): FloatArray = nativeFan(width, height, count)
+
     /** The table's diagnostics snapshot as JSON (native/src/diagnostics.h), "{}" before it starts. */
     fun diagnostics(): String = if (loaded) nativeDiagnostics() else "{}"
 
@@ -87,6 +90,9 @@ object TableBridge {
 
     @JvmStatic
     private external fun nativeLayout(width: Float, height: Float): FloatArray
+
+    @JvmStatic
+    private external fun nativeFan(width: Float, height: Float, count: Int): FloatArray
 
     /** Null when supported, else the reason. [debug] lets debug.synth.force_unsupported force a failure. */
     @JvmStatic

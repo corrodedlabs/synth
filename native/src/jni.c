@@ -62,6 +62,17 @@ JNIEXPORT jfloatArray JNICALL Java_dev_synth_app_TableBridge_nativeLayout(JNIEnv
     return array;
 }
 
+/* Left, top, right and bottom of each card of a hand of `count`, in dp (table_fan_bounds). Pure too. */
+JNIEXPORT jfloatArray JNICALL Java_dev_synth_app_TableBridge_nativeFan(JNIEnv *env, jclass cls, jfloat width, jfloat height, jint count)
+{
+    float bounds[TABLE_MAX_HAND][4];
+    int found = table_fan_bounds(width, height, count, bounds);
+    jfloatArray array = (*env)->NewFloatArray(env, found * 4);
+    if (array)
+        (*env)->SetFloatArrayRegion(env, array, 0, found * 4, bounds[0]);
+    return array;
+}
+
 JNIEXPORT void JNICALL Java_dev_synth_app_TableBridge_nativeCommand(JNIEnv *env, jclass cls, jstring line)
 {
     const char *text = (*env)->GetStringUTFChars(env, line, NULL);

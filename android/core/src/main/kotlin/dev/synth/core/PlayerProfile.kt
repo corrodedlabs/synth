@@ -41,8 +41,9 @@ private val ID_SUFFIX = Regex("-[a-z0-9]{6}\\z")
 private fun botNumber(member: String): Double? =
     BOT_ID.matchEntire(member)?.groupValues?.get(1)?.toDouble()
 
-private fun humanName(member: String): String =
-    member.substringBefore('@').replace(ID_SUFFIX, "").ifEmpty { "Player" }
+// What the server says they go by, or else the letters in front of their email.
+private fun humanName(member: String, names: Map<String, String>): String =
+    (names[member] ?: member.substringBefore('@').replace(ID_SUFFIX, "")).ifEmpty { NO_NAME }
 
 private fun humanAccent(member: String): String {
     var hash = 0L
@@ -61,14 +62,14 @@ private fun humanAccent(member: String): String {
  * free one. Sorting by the
  * stable numeric id makes the result independent of each client's seat view.
  */
-fun playerProfiles(members: List<String>): Map<String, PlayerProfile> {
+fun playerProfiles(members: List<String>, names: Map<String, String> = emptyMap()): Map<String, PlayerProfile> {
     val profiles = LinkedHashMap<String, PlayerProfile>()
     val bots = members.distinct()
         .mapNotNull { member -> botNumber(member)?.let { member to it } }
         .sortedWith(compareBy({ it.second }, { it.first }))
     // A bot never borrows a name a person at the table goes by: "Asha" the bot
     // next to Asha the player reads as one person in two seats.
-    val humanNames = members.filter { botNumber(it) == null }.map { humanName(it).lowercase() }.toSet()
+    val humanNames = members.filter { botNumber(it) == null }.map { humanName(it, names).lowercase() }.toSet()
     val usedPersonas = BOT_PERSONAS.indices.filter { BOT_PERSONAS[it].name.lowercase() in humanNames }.toMutableSet()
 
     for ((member, number) in bots) {
@@ -95,11 +96,11 @@ fun playerProfiles(members: List<String>): Map<String, PlayerProfile> {
 
     for (member in members) {
         if (member in profiles) continue
-        val displayName = humanName(member)
+        val displayName = humanName(member, names)
         profiles[member] = PlayerProfile(
             memberId = member,
             displayName = displayName,
-            avatar = displayName.take(1).uppercase().ifEmpty { "•" },
+            avatar = initial(displayName).ifEmpty { "•" },
             accent = humanAccent(member),
             isBot = false,
             gender = null,
@@ -109,10 +110,10 @@ fun playerProfiles(members: List<String>): Map<String, PlayerProfile> {
     return profiles
 }
 
-fun playerProfile(member: String, members: List<String> = listOf(member)): PlayerProfile {
+fun playerProfile(member: String, members: List<String> = listOf(member), names: Map<String, String> = emptyMap()): PlayerProfile {
     val scope = if (member in members) members else members + member
-    return playerProfiles(scope).getValue(member)
+    return playerProfiles(scope, names).getValue(member)
 }
 
-fun memberDisplayName(member: String, members: List<String> = listOf(member)): String =
-    playerProfile(member, members).displayName
+fun memberDisplayName(member: String, members: List<String> = listOf(member), names: Map<String, String> = emptyMap()): String =
+    playerProfile(member, members, names).displayName

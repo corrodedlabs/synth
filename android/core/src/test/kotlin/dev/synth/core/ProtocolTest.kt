@@ -90,7 +90,7 @@ class ProtocolTest {
         assertEquals(ServerEvent.BidPlaced(2, BidValue.Pass), decodeServerEvent("(bid-placed 2 pass)"))
         assertEquals(ServerEvent.BidResult(19, 1), decodeServerEvent("(bid-result (19 . 1))"))
         assertEquals(ServerEvent.ChooseTrumpRequested, decodeServerEvent("(choose-trump)"))
-        assertEquals(ServerEvent.TrumpSelected, decodeServerEvent("(trump-selected)"))
+        assertEquals(ServerEvent.TrumpSelected(), decodeServerEvent("(trump-selected)"))
     }
 
     @Test
@@ -214,7 +214,7 @@ class ProtocolTest {
     fun `decodes the reconnection flow`() {
         assertEquals(ServerEvent.PlayerDisconnected("a@x", 45), decodeServerEvent("(player-disconnected \"a@x\" 45)"))
         assertEquals(ServerEvent.PlayerReconnected("a@x"), decodeServerEvent("(player-reconnected \"a@x\")"))
-        assertEquals(ServerEvent.NoRunningGame, decodeServerEvent("(no-running-game)"))
+        assertEquals(ServerEvent.NoRunningGame(), decodeServerEvent("(no-running-game)"))
     }
 
     @Test
@@ -397,10 +397,33 @@ class ProtocolTest {
 
     @Test
     fun `encodes the client hello`() {
-        assertEquals(2, PROTOCOL_VERSION)
+        assertEquals(3, PROTOCOL_VERSION)
         assertEquals(
-            "(client-hello \"android\" 2)",
+            "(client-hello \"android\" 3)",
             encodeCommand(ClientCommand.ClientHello(CLIENT_PLATFORM, PROTOCOL_VERSION)),
+        )
+    }
+
+    @Test
+    fun `decodes what the server says since protocol 3`() {
+        fun decode(wire: String) = decodeServerEvent(wire)
+        assertEquals(ServerEvent.SessionReplaced, decode("(session-replaced)"))
+        assertEquals(ServerEvent.TableName("A's table #x1y (2)"), decode("(table-name \"A's table #x1y (2)\")"))
+        assertEquals(ServerEvent.TrumpSelected(Suit.CLUBS), decode("(trump-selected club)"))
+        assertEquals(ServerEvent.NoRunningGame(replaced = true), decode("(no-running-game replaced)"))
+        assertEquals(
+            ServerEvent.StartGameFailed("room-not-ready", listOf("a@x", "b@x")),
+            decode("(start-game-failed room-not-ready (\"a@x\" \"b@x\"))"),
+        )
+        assertEquals(
+            ServerEvent.RoomMembers(listOf("a@x", "b@x"), 6, listOf("a@x", null, null, "b@x"), listOf("a@x")),
+            decode("(room-members \"r\" (\"a@x\" \"b@x\") 6 (\"a@x\" \"\" \"\" \"b@x\") (\"a@x\"))"),
+        )
+        val over = "(match-over ((winner . evens) (evens . 6) (odds . 1) (hands . 4) (hands-won . ((evens . 3) (odds . 1)))))"
+        assertEquals(ServerEvent.MatchOver(Team.EVENS, 6, 1, 4, HandsWon(3, 1)), decode(over))
+        assertEquals(
+            ServerEvent.MatchOver(Team.EVENS, 6, 1, 4),
+            decode(over.replace("(hands-won . ((evens . 3) (odds . 1)))", "(hands-won . #f)")),
         )
     }
 
@@ -430,5 +453,15 @@ class ProtocolTest {
             ServerEvent.RoomMembers(listOf("a", "host"), 6, listOf("host", null, null, "a")),
             decodeServerEvent("(room-members \"r1\" (\"a\" \"host\") 6 (\"host\" \"\" \"\" \"a\"))"),
         )
+    }
+
+    @Test
+    fun `names travel in any script`() {
+        assertEquals(ServerEvent.NameSet(""), decodeServerEvent("(name-set \"\")"))
+        assertEquals(
+            ServerEvent.PlayerNames(mapOf("player-a1b2c3@game.local" to "ന്‍ \"x\\", "b@x" to "")),
+            decodeServerEvent("(player-names ((\"player-a1b2c3@game.local\" \"ന്‍ \\\"x\\\\\") (\"b@x\" \"\") (bot-1 \"no\")))"),
+        )
+        assertEquals("(set-name \"👨‍👩‍👧‍👦 \\\"A\\\\\")", encodeCommand(ClientCommand.SetName("👨‍👩‍👧‍👦 \"A\\")))
     }
 }

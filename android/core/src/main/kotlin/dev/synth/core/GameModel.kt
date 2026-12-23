@@ -56,6 +56,8 @@ data class SearchState(
 
 data class GameModel(
     val phase: GamePhase = GamePhase.IDLE,
+    // What players go by, by member id, as the server told this connection. Bots aren't in it.
+    val names: Map<String, String> = emptyMap(),
     val search: SearchState? = null,
     // An online match: the server seated us, so there is no lobby to show.
     val online: Boolean = false,
@@ -64,6 +66,8 @@ data class GameModel(
     val members: List<String> = emptyList(),
     // Lobby seats in the match's seat order, null for an empty one. Null until the server says.
     val lobbySeats: List<String?>? = null,
+    // Members whose connection dropped: the server keeps their seats for a while.
+    val lobbyAway: List<String> = emptyList(),
     val isHost: Boolean = false,
     // Public identities by view index (0 = us), fixed once the hand is dealt.
     // The raw member ids stay available so the renderer can resolve avatars
@@ -95,6 +99,7 @@ data class GameModel(
     // theirs did — the match-over panel renders these as chips
     val handResults: List<Int> = emptyList(),
     val handNumber: Int = 1,
+    val handsWon: Int? = null, // by our side in this match, as the server counts; null when it can't say
     val matchWinner: MatchSide? = null,
 )
 
@@ -107,7 +112,12 @@ sealed interface GameAction {
         val target: Int? = null, // what this table plays to, when known
         val online: Boolean = false, // seated by Play online, not at a table we chose
     ) : GameAction
-    data class MembersChanged(val members: List<String>, val target: Int? = null, val seats: List<String?>? = null) : GameAction
+    data class MembersChanged(
+        val members: List<String>,
+        val target: Int? = null,
+        val seats: List<String?>? = null,
+        val away: List<String> = emptyList(),
+    ) : GameAction
     data object RoomLeft : GameAction
     data object SearchStarted : GameAction
     data class SearchUpdated(
@@ -118,6 +128,7 @@ sealed interface GameAction {
     ) : GameAction
     data object SearchEnded : GameAction
     data class SeatNamesSet(val members: List<String>, val names: List<String>) : GameAction
+    data class NamesChanged(val names: Map<String, String>) : GameAction
     data class HandDealt(val cards: List<CardModel>) : GameAction
     data class CardPlayed(val card: CardModel, val playerIndex: PlayerIndex) : GameAction
     data class ActivePlayerChanged(val playerIndex: PlayerIndex?) : GameAction
@@ -140,10 +151,17 @@ sealed interface GameAction {
         val us: Int,
         val them: Int,
         val target: Int,
+        val handsWon: Int? = null,
     ) : GameAction
 
     data object HandReset : GameAction // next hand is being dealt
-    data class MatchOver(val winner: MatchSide, val us: Int, val them: Int, val hands: Int) : GameAction
+    data class MatchOver(
+        val winner: MatchSide,
+        val us: Int,
+        val them: Int,
+        val hands: Int,
+        val handsWon: Int? = null,
+    ) : GameAction
 
     // a reconnect: the session rebuilds the entire model from the server's
     // mid-match snapshot and swaps it in wholesale
@@ -152,12 +170,15 @@ sealed interface GameAction {
 
 val initialGameModel: GameModel = GameModel()
 
+// A game ends, but the names belong to the connection, which can go on.
+private fun cleared(state: GameModel): GameModel = initialGameModel.copy(names = state.names)
+
 fun gameReducer(state: GameModel, action: GameAction): GameModel = when (action) {
     // idle means the session died (socket drop, connect failure, server
     // gone): wipe everything so a stale hand can never leak into a game
     // started later on a fresh session
     is GameAction.PhaseChanged ->
-        if (action.phase == GamePhase.IDLE) initialGameModel else state.copy(phase = action.phase)
+        if (action.phase == GamePhase.IDLE) cleared(state) else state.copy(phase = action.phase)
 
     is GameAction.RoomEntered -> state.copy(
         phase = GamePhase.LOBBY,
@@ -169,6 +190,7 @@ fun gameReducer(state: GameModel, action: GameAction): GameModel = when (action)
         playedCards = emptyList(),
         matchTarget = action.target ?: state.matchTarget,
         handResults = emptyList(),
+        handsWon = null,
         search = null,
         online = action.online,
     )
@@ -177,20 +199,26 @@ fun gameReducer(state: GameModel, action: GameAction): GameModel = when (action)
         members = action.members,
         matchTarget = action.target ?: state.matchTarget,
         lobbySeats = action.seats ?: state.lobbySeats,
+        lobbyAway = action.away,
     )
 
     // back to the start screen — also wipes any in-progress game state
     // (hand, trick, scores) so an aborted game leaves nothing behind
-    GameAction.RoomLeft -> initialGameModel
+    GameAction.RoomLeft -> cleared(state)
 
-    GameAction.SearchStarted -> initialGameModel.copy(phase = GamePhase.SEARCHING, search = SearchState())
+    GameAction.SearchStarted -> cleared(state).copy(phase = GamePhase.SEARCHING, search = SearchState())
 
     // a status that arrives after we stopped searching changes nothing
     is GameAction.SearchUpdated ->
         if (state.phase != GamePhase.SEARCHING) state
         else state.copy(search = SearchState(action.found, action.names, action.secondsLeft, action.members))
 
-    GameAction.SearchEnded -> if (state.phase == GamePhase.SEARCHING) initialGameModel else state
+    GameAction.SearchEnded -> if (state.phase == GamePhase.SEARCHING) cleared(state) else state
+
+    is GameAction.NamesChanged -> state.copy(
+        names = action.names,
+        seatNames = state.seatMembers?.let { seated -> seated.map { memberDisplayName(it, seated, action.names) } } ?: state.seatNames,
+    )
 
     is GameAction.SeatNamesSet -> state.copy(seatMembers = action.members, seatNames = action.names)
 
@@ -276,6 +304,7 @@ fun gameReducer(state: GameModel, action: GameAction): GameModel = when (action)
             matchUs = action.us,
             matchThem = action.them,
             matchTarget = action.target,
+            handsWon = action.handsWon,
             handResults = if (swing == 0) state.handResults else state.handResults + swing,
         )
     }
@@ -306,6 +335,7 @@ fun gameReducer(state: GameModel, action: GameAction): GameModel = when (action)
     is GameAction.MatchOver -> state.copy(
         phase = GamePhase.FINISHED,
         matchWinner = action.winner,
+        handsWon = action.handsWon,
         matchUs = action.us,
         matchThem = action.them,
         activePlayer = null,
@@ -334,12 +364,14 @@ fun isLegalPlay(model: GameModel, card: CardModel): Boolean {
 
 private val BOT_MEMBER = Regex("bot-[0-9]+")
 
+fun isBotMember(member: String): Boolean = BOT_MEMBER.matches(member)
+
 // Host duties mid-match (the between-hands deal button) belong to the
 // original host — the last member in seat order — while their seat is
 // still human; a botted host seat passes the duty to the first human.
 // Mirrors the server's acting-host.
 fun actingHostEmail(members: List<String>): String? {
-    fun isHuman(member: String) = !BOT_MEMBER.matches(member)
+    fun isHuman(member: String) = !isBotMember(member)
     val last = members.lastOrNull()
     if (last != null && isHuman(last)) return last
     return members.firstOrNull { isHuman(it) }
@@ -386,7 +418,7 @@ fun isMatchDecided(us: Int, them: Int, target: Int): Boolean {
     return target > 0 && (us <= -target || them <= -target)
 }
 
-fun countHumanMembers(members: List<String>): Int = members.count { !BOT_MEMBER.matches(it) }
+fun countHumanMembers(members: List<String>): Int = members.count { !isBotMember(it) }
 
 // Mirrors storage.rkt standings bonus constants (Quick +10, Classic +15, 2+ humans +5).
 fun matchWinBonus(target: Int, humans: Int): Int =

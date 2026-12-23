@@ -5,6 +5,7 @@ import dev.synth.core.GameSocket
 import dev.synth.core.GameSocketFactory
 import dev.synth.core.SessionStore
 import dev.synth.core.SocketError
+import dev.synth.core.StoredLobby
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -37,6 +38,17 @@ class PrefsStore(context: Context) : SessionStore {
     override var activeMatch: String?
         get() = prefs.getString("active-match", null)
         set(value) = prefs.edit().putString("active-match", value).apply()
+    override var lobby: StoredLobby?
+        get() {
+            val email = prefs.getString("lobby-player", null) ?: return null
+            val room = prefs.getString("lobby-room", null) ?: return null
+            return StoredLobby(email, room, prefs.getLong("lobby-at", 0L))
+        }
+        set(value) = prefs.edit()
+            .putString("lobby-player", value?.email)
+            .putString("lobby-room", value?.room)
+            .putLong("lobby-at", value?.at ?: 0L)
+            .apply()
 
     var reduceMotion: Boolean
         get() = prefs.getBoolean("reduce_motion", false)

@@ -123,6 +123,36 @@ by its query. `readAppLink` in `android/core` sorts them: an invite, `synth28://
 on the start screen, and any other page goes to the browser by name, so it can't come back here. In the middle
 of a game an invite only shows a note.
 
+## Coming back, and playing elsewhere
+
+`GameSession` stores the match or the lobby the player is in, and goes back to it after a drop or a fresh start of
+the app: `rejoin` for a match, `join-room` for a table that hasn't started, for 15 minutes (the server keeps the
+seat for less). When the server says `session-replaced`, another device has taken the seat: everything stops behind
+"Playing on another device" until the player presses "Play here". Nothing may take the seat back by itself, or two
+devices would take it from each other for ever.
+
+## Screen readers
+
+A whole match can be played with TalkBack. The table is SDL's, which a screen reader can't see into, so
+`TableReader` (`ui/Reader.kt`) lays a node over each card of the hand, where `table_fan_bounds` says it's drawn, and
+one over the trick. They draw nothing and take no touches: without a reader, fingers still reach the table. `Narrator`
+(`android/core`) says what happens. The others' bids and cards wait and are said together at our turn or at the end
+of the trick. In the screens:
+
+- `readAs` gives a drawing its words, `unread` hides what the Narrator or a neighbour already says
+- `readFirst` is where the reader starts in a panel, and `readAfter` on a panel's button is where it comes back to
+- buttons smaller than 48 dp get a touch area of 48 dp from Compose by themselves. Cards and bids side by side
+  can't: there is no room beside them.
+
+## Names
+
+Players' names come apart from their emails, in any script (`player-names`, `docs/agents/architecture-backend.md`).
+`GameModel.names` holds them for as long as the connection lasts, and `playerProfile` and `memberDisplayName` turn a
+member into a name everywhere, so pass them the names. The app sends its own with `set-name` ahead of
+`connect-user`, and again when it changes, without a new connection. The email keeps its random ID whatever the name:
+that is the player. A table is opened under the name the server answers with. `characters` (`Names.kt`) counts length
+as the server does. `scrubPlayers` takes names out of whatever goes to Sentry, so give it any new source of them.
+
 ## The protocol version
 
 The app sends `(client-hello "android" <version>)` when it connects, using `PROTOCOL_VERSION` in

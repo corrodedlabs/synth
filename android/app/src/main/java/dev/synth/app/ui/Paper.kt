@@ -37,6 +37,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -45,6 +47,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
@@ -105,6 +108,18 @@ internal fun sans(
     textAlign = align,
 )
 
+// Arabic, Hindi, Malayalam and their neighbours join their letters, and letter spacing would pull them apart.
+private val JOINED = Regex("[\u0590-\u109F\u1780-\u1CFF\uA8E0-\uA8FF\uFB50-\uFEFF]")
+private fun spaced(text: String, spacing: Float): Float = if (JOINED.containsMatchIn(text)) 0f else spacing
+
+/** A player's initial, made smaller when it is a wide one, such as ക്ഷ, so it stays inside its [ring]. */
+@Composable
+internal fun Initial(text: String, ring: Dp, size: Int, color: Color, modifier: Modifier = Modifier) {
+    val width = rememberTextMeasurer().measure(text, serif(size, FontWeight.W600, spacing = 0f)).size.width
+    val room = with(LocalDensity.current) { ring.toPx() * 0.62f }
+    Txt(text, modifier, size = if (width > room) (size * room / width).toInt() else size, weight = FontWeight.W600, color = color, spacing = 0f)
+}
+
 @Composable
 internal fun SansTxt(
     text: String,
@@ -120,7 +135,7 @@ internal fun SansTxt(
     BasicText(
         text = text,
         modifier = modifier,
-        style = sans(size, weight, color.copy(alpha = color.alpha * opacity), spacing, align),
+        style = sans(size, weight, color.copy(alpha = color.alpha * opacity), spaced(text, spacing), align),
         maxLines = maxLines,
         overflow = if (maxLines == Int.MAX_VALUE) TextOverflow.Clip else TextOverflow.Ellipsis,
     )
@@ -142,7 +157,7 @@ internal fun Txt(
     BasicText(
         text = text,
         modifier = modifier,
-        style = serif(size, weight, color.copy(alpha = color.alpha * opacity), spacing, italic, align),
+        style = serif(size, weight, color.copy(alpha = color.alpha * opacity), spaced(text, spacing), italic, align),
         maxLines = maxLines,
         overflow = if (maxLines == Int.MAX_VALUE) TextOverflow.Clip else TextOverflow.Ellipsis,
     )
@@ -277,10 +292,12 @@ internal fun PaperButton(
     fill: Color = Color.Transparent,
     spacing: Float = 0.4f,
     horizontal: Dp = 16.dp,
+    spoken: String? = null,  // for a screen reader, when [text] itself keeps changing
 ) {
     val border = if (color == Ink) Ink.copy(alpha = 0.45f) else color.copy(alpha = 0.45f)
-    Pressable(onClick, modifier.defaultMinSize(minHeight = 44.dp), enabled, fill = fill, border = border) {
-        Txt(text, Modifier.padding(horizontal = horizontal, vertical = 6.dp), size = size, color = color, spacing = spacing)
+    val named = if (spoken != null) modifier.semantics { contentDescription = spoken } else modifier
+    Pressable(onClick, named.defaultMinSize(minHeight = 44.dp), enabled, fill = fill, border = border) {
+        Txt(text, (if (spoken != null) Modifier.wordless() else Modifier).padding(horizontal = horizontal, vertical = 6.dp), size = size, color = color, spacing = spacing)
     }
 }
 

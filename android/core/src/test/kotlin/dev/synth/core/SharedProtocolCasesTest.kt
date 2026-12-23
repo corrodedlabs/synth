@@ -55,12 +55,19 @@ class SharedProtocolCasesTest {
     private fun bidPair(pair: BidPair?): JsonElement =
         if (pair == null) JsonNull else JsonObject(mapOf("value" to num(pair.value), "seat" to num(pair.seat)))
 
-    private fun tagged(tag: String, vararg fields: Pair<String, JsonElement>) = buildJsonObject {
+    private fun handsWon(value: HandsWon?): JsonElement? =
+        value?.let { JsonObject(mapOf("evens" to num(it.evens), "odds" to num(it.odds))) }
+
+    private fun tagged(tag: String, vararg fields: Pair<String, JsonElement?>) = buildJsonObject {
         put("_tag", str(tag))
-        for ((key, value) in fields) put(key, value)
+        for ((key, value) in fields) if (value != null) put(key, value) // an optional field, left out
     }
 
     private fun jsonForm(event: ServerEvent): JsonElement = when (event) {
+        ServerEvent.SessionReplaced -> tagged("SessionReplaced")
+        is ServerEvent.TableName -> tagged("TableName", "name" to str(event.name))
+        is ServerEvent.NameSet -> tagged("NameSet", "name" to str(event.name))
+        is ServerEvent.PlayerNames -> tagged("PlayerNames", "names" to JsonArray(event.names.map { strings(it.toPair().toList()) }))
         ServerEvent.RoomCreated -> tagged("RoomCreated")
         ServerEvent.RoomJoined -> tagged("RoomJoined")
         ServerEvent.RoomLeft -> tagged("RoomLeft")
@@ -88,12 +95,14 @@ class SharedProtocolCasesTest {
                 }
             ),
         )
-        is ServerEvent.StartGameFailed -> tagged("StartGameFailed", "reason" to str(event.reason))
-        is ServerEvent.RoomMembers -> {
-            val members = "members" to strings(event.members)
-            if (event.target == null) tagged("RoomMembers", members)
-            else tagged("RoomMembers", members, "target" to num(event.target))
-        }
+        is ServerEvent.StartGameFailed -> tagged("StartGameFailed", "reason" to str(event.reason), "away" to event.away?.let(::strings))
+        is ServerEvent.RoomMembers -> tagged(
+            "RoomMembers",
+            "members" to strings(event.members),
+            "target" to event.target?.let(::num),
+            "seats" to event.seats?.let { seats -> JsonArray(seats.map(::str)) },
+            "away" to event.away?.let(::strings),
+        )
         ServerEvent.GameStarted -> tagged("GameStarted")
         ServerEvent.GameAborted -> tagged("GameAborted")
         is ServerEvent.HandDealt -> tagged("HandDealt", "cards" to cards(event.cards))
@@ -109,7 +118,7 @@ class SharedProtocolCasesTest {
         )
         is ServerEvent.BidResult -> tagged("BidResult", "bid" to num(event.bid), "playerIndex" to num(event.playerIndex))
         ServerEvent.ChooseTrumpRequested -> tagged("ChooseTrumpRequested")
-        ServerEvent.TrumpSelected -> tagged("TrumpSelected")
+        is ServerEvent.TrumpSelected -> tagged("TrumpSelected", "suit" to event.suit?.let { str(it.id) })
         is ServerEvent.CardPlayed -> tagged("CardPlayed", "playerIndex" to num(event.playerIndex), "card" to cardForm(event.card))
         is ServerEvent.TrumpExposed -> tagged("TrumpExposed", "playerIndex" to num(event.playerIndex), "suit" to str(event.suit.id))
         is ServerEvent.PlayRequested -> tagged(
@@ -129,6 +138,7 @@ class SharedProtocolCasesTest {
             "evens" to num(event.evens),
             "odds" to num(event.odds),
             "target" to num(event.target),
+            "handsWon" to handsWon(event.handsWon),
         )
         is ServerEvent.MatchOver -> tagged(
             "MatchOver",
@@ -136,6 +146,7 @@ class SharedProtocolCasesTest {
             "evens" to num(event.evens),
             "odds" to num(event.odds),
             "hands" to num(event.hands),
+            "handsWon" to handsWon(event.handsWon),
         )
         is ServerEvent.PlayerDisconnected -> tagged(
             "PlayerDisconnected",
@@ -154,7 +165,7 @@ class SharedProtocolCasesTest {
             "members" to strings(event.members),
         )
         is ServerEvent.GameSnapshot -> tagged("GameSnapshot", "snapshot" to snapshotForm(event.snapshot))
-        ServerEvent.NoRunningGame -> tagged("NoRunningGame")
+        is ServerEvent.NoRunningGame -> tagged("NoRunningGame", "replaced" to JsonPrimitive(true).takeIf { event.replaced })
         is ServerEvent.Leaderboard -> tagged(
             "Leaderboard",
             "rows" to JsonArray(
@@ -214,7 +225,7 @@ class SharedProtocolCasesTest {
     }
 
     private fun snapshotForm(s: MatchSnapshot) = JsonObject(
-        mapOf(
+        listOfNotNull(
             "room" to str(s.room),
             "members" to strings(s.members),
             "yourSeat" to num(s.yourSeat),
@@ -238,6 +249,9 @@ class SharedProtocolCasesTest {
             "awaiting" to num(s.awaiting),
             "turnEndsIn" to num(s.turnEndsIn),
             "request" to (s.request?.let(::jsonForm) ?: JsonNull),
-        )
+            s.nextHandIn?.let { "nextHandIn" to num(it) },
+            handsWon(s.handsWon)?.let { "handsWon" to it },
+            s.vote?.let { "vote" to JsonObject(mapOf("seat" to num(it.seat), "email" to str(it.email))) },
+        ).toMap()
     )
 }

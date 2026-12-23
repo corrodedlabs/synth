@@ -149,6 +149,10 @@ TableLayout table_layout(float width, float height);
 /* What the table really uses: table_layout with the trick laid out between the partner's ring and the top of
  * a full fan (GameState.ts's layTrick), which moves the side seats too. Kotlin draws the seats from this. */
 TableLayout table_fitted_layout(float width, float height);
+/* Where a resting fan of `count` cards lies in a view this size: left, top, right and bottom of each, in the same
+ * units as the view, in the fan's order. A later card covers the right of the one before it. Returns how many. A
+ * screen reader finds the cards here. */
+int table_fan_bounds(float width, float height, int count, float out[][4]);
 /* Sets the view, in pixels; density is pixels per CSS pixel. Cards go to their new places at once. */
 void table_resize(Table *t, float view_w, float view_h, float density);
 void table_command(Table *t, const char *line);
