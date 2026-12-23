@@ -49,6 +49,20 @@ export class SceneManager {
     this.domElement.addEventListener("webglcontextrestored", drawAgain);
   }
 
+  // Whether the browser can draw the table right now. Asked again, it tries again.
+  public canDraw(): boolean {
+    this.webglFailed = false;
+    const renderer = this.ensureRenderer();
+    return renderer !== null && !renderer.getContext().isContextLost();
+  }
+
+  // Tells when the browser takes the drawing away (a graphics driver restart, a phone short of memory), and
+  // when it gives it back, which it usually does by itself.
+  public onPictureLost(changed: (lost: boolean) => void) {
+    this.domElement.addEventListener("webglcontextlost", () => changed(true));
+    this.domElement.addEventListener("webglcontextrestored", () => changed(false));
+  }
+
   private ensureRenderer(): THREE.WebGLRenderer | null {
     if (this.renderer || this.webglFailed) return this.renderer;
     try {

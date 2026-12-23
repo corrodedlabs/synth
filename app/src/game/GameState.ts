@@ -19,9 +19,9 @@ import {
   scoreText,
 } from "../ui/HudModel";
 import { playerProfile } from "../ui/PlayerProfile";
-import { ScoreHud } from "../ui/ScoreHud";
+import { ScoreHud, suitGlyph } from "../ui/ScoreHud";
 import type { HudTrump } from "../ui/ScoreHud";
-import { createPlayerIdentity, SEAT_NAMES, trumpRevealCaption, UiOverlay } from "../ui/UiOverlay";
+import { CHOOSE_TRUMP, createPlayerIdentity, SEAT_NAMES, trumpRevealCaption, UiOverlay, YOUR_BID } from "../ui/UiOverlay";
 import { Card } from "./Card";
 import { DealerDeck } from "./DealerDeck";
 import { arrangedCardIds } from "./CardArrangement";
@@ -39,8 +39,9 @@ import {
   isLegalPlay,
   unplayableReason,
 } from "./GameModel";
-import { checkTable, forgetActiveMatch, GameSession, storedActiveMatch } from "./GameSession";
-import type { SessionIntent } from "./GameSession";
+import { abandonStoredMatch, checkTable, GameSession, storedActiveMatch, storedPlayerName } from "./GameSession";
+import type { SessionPlace } from "./GameSession";
+import { playingInAnotherTab, rememberLobby, storedLobby } from "./seatMemory";
 import type { StandingsWindow } from "../net/protocol";
 import { Hand } from "./Hand";
 import { mockGameProgram } from "./MockGameProgram";
@@ -53,13 +54,29 @@ import type { OpponentSeat, ResponsiveTableLayout, ScreenPoint } from "./TableLa
 // The last seconds of our turn show beside "Your turn"; before then the clock stays out of the way.
 const TURN_CLOCK_SECONDS = 10;
 
+// How soon to try again after losing the connection: a drop is often over in a moment, and then it isn't.
+const FIRST_RETURN_MS = 1_000;
+const RETURN_MS = 3_000;
+
+// An error that keeps coming back must not have us starting over for ever.
+const MAX_REPAIRS = 3;
+const REPAIR_WINDOW_MS = 5 * 60_000;
+
+// The browser usually gives a lost picture back within a second or two.
+const PICTURE_WAIT_MS = 4_000;
+
 export class GameState {
   private sceneManager: SceneManager;
-  // when our card is due (Date.now() milliseconds), and the tick that shows the last seconds of it
+  // when our bid, trump or card is due (Date.now() milliseconds), and the tick that shows the last seconds of it
   private turnDeadline: number | null = null;
   private turnClockTick: number | null = null;
-  // our time ran out, and the card the server plays for us is on its way
+  // our time ran out, and the bid, trump or card the server picks for us is on its way
   private playedForUs = false;
+  // the next try at getting back to a match or a waiting table, and how many there have been
+  private returnTimer: number | null = null;
+  private returnTries = 0;
+  private repairs: number[] = []; // when we last started over after an error
+  private pictureTimer: number | null = null;
   // the player opened Standings and hasn't closed them: replies go on screen
   private standingsOpen = false;
   private lighting: Lighting;
@@ -106,7 +123,6 @@ export class GameState {
   private hudValues = { score: 0, theirScore: 0, tricks: 0, theirTricks: 0, matchUs: 0, matchThem: 0 };
   private scoreTween: TWEEN.Tween<typeof this.hudValues> | null = null;
   private raiseHintShown = false;
-  private handsWonInMatch = 0;
   private lastMatchEarnedPts = 0;
   private decidedFallbackTimer: number | null = null;
 
@@ -207,8 +223,9 @@ export class GameState {
       onArrangePreset: (preset) => this.applyArrangementPreset(preset),
       onArrangeCustom: () => this.startCustomArrangement(),
       onArrangeDone: () => this.finishCustomArrangement(),
-      onAbandonReconnect: () => this.abandonInterruptedMatch(),
+      onStopWaiting: () => this.stopWaiting(),
     });
+    this.sceneManager.onPictureLost((lost) => this.pictureLost(lost));
 
     this.scoreElement = document.getElementById("score-value");
     this.tricksElement = document.getElementById("tricks-value");
@@ -611,31 +628,88 @@ export class GameState {
   }
 
   public createTable(playerName: string, target = 6) {
-    this.startSession(playerName, "create-room", undefined, undefined, target);
+    if (!this.tableCanShow(() => this.createTable(playerName, target))) return;
+    const session = this.sessionFor(playerName);
+    if (!session.canRename()) return;
+    session.tableTarget = target;
+    this.ui.showWaiting("create");
+    session.createRoom();
   }
 
   // Play online: the server looks for people searching right now, and fills
   // the seats it can't with bots. Everything after the search is a match like
   // any other.
   public playOnline(playerName: string) {
-    this.startSession(playerName, "find-match");
+    if (!this.tableCanShow(() => this.playOnline(playerName))) return;
+    this.sessionFor(playerName).findMatch();
   }
 
   // Page load found an interrupted match in localStorage: reconnect under
   // the exact email that holds the seat and ask for the snapshot.
   public rejoinMatch(playerName: string, email: string) {
-    this.startSession(playerName, "rejoin", undefined, email);
+    if (!this.tableCanShow(() => this.rejoinMatch(playerName, email))) return;
+    this.ui.showWaiting("rejoin");
+    this.sessionFor(playerName, email).rejoin();
+  }
+
+  // The same for a friends' table we were waiting at.
+  public returnToTable(playerName: string, email: string, roomName: string) {
+    if (!this.tableCanShow(() => this.returnToTable(playerName, email, roomName))) return;
+    this.ui.showWaiting("return");
+    this.sessionFor(playerName, email).returnToTable(roomName);
   }
 
   // An invite link: connect and sit straight down at the named table.
   public joinTable(playerName: string, roomName: string) {
-    this.startSession(playerName, "join", roomName);
+    if (!this.tableCanShow(() => this.joinTable(playerName, roomName))) return;
+    const session = this.sessionFor(playerName);
+    if (!session.canRename()) return;
+    this.ui.showWaiting("join");
+    session.join(roomName);
+  }
+
+  // Nobody should be seated at a table they can't see: the others would be left waiting for them.
+  private tableCanShow(retry: () => void): boolean {
+    if (this.sceneManager.canDraw()) return true;
+    const inMatch = storedActiveMatch() !== null;
+    this.ui.showNotice({
+      title: "This browser can't show the table",
+      text:
+        "The cards need 3D graphics (WebGL), which is off or missing here. Update your browser, or try another " +
+        "one. If you turned off graphics acceleration in its settings, turn it back on.",
+      main: { label: "Try again", run: retry },
+      other: inMatch
+        ? { label: "Abandon the match", run: () => this.stopWaiting() }
+        : { label: "Back", run: () => this.stopWaiting() },
+      offerApp: true,
+    });
+    return false;
+  }
+
+  // The browser stopped drawing the table in the middle of a match and hasn't started again.
+  private pictureLost(lost: boolean) {
+    if (this.pictureTimer !== null) window.clearTimeout(this.pictureTimer);
+    this.pictureTimer = null;
+    if (!lost) return this.ui.hideNotice("picture");
+    this.pictureTimer = window.setTimeout(() => {
+      // a page in the background gets its picture back once it's looked at
+      if (document.hidden) return this.pictureLost(true);
+      this.pictureTimer = null;
+      if (this.model.seatNames === null || this.model.phase === "finished") return;
+      this.ui.showNotice({
+        id: "picture",
+        title: "The table can't be drawn",
+        text: "Your browser stopped drawing it. Your match is still running: load the page again to go back to it.",
+        main: { label: "Load again", run: () => window.location.reload() },
+        other: { label: "Abandon the match", run: () => this.leaveMatch() },
+      });
+    }, PICTURE_WAIT_MS);
   }
 
   // The standings panel: ask over the live session, or connect for it.
   public showStandings(playerName: string, window: StandingsWindow = "week") {
     this.standingsOpen = true;
-    this.startSession(playerName, "standings", undefined, undefined, undefined, window);
+    this.sessionFor(playerName).requestStandings(window);
   }
 
   private claimPlayerName(playerName: string, openStandings: boolean) {
@@ -650,34 +724,16 @@ export class GameState {
     }
   }
 
-  private startSession(
-    playerName: string,
-    intent: SessionIntent,
-    joinRoom?: string,
-    rejoinEmail?: string,
-    tableTarget?: number,
-    standingsWindow: StandingsWindow = "week"
-  ) {
+  // The connection we have, or a new one on its way. What to do with it is asked at once: the session keeps the
+  // request until it is connected.
+  private sessionFor(playerName: string, email?: string): GameSession {
     // The name was fixed when this connection was made: one edited since then
     // (after the standings, or after leaving a table) needs a connection of its own.
-    if (
-      this.session?.canRename() &&
-      (intent === "create-room" || intent === "join" || intent === "find-match" || intent === "standings") &&
-      (playerName.trim() || "Player") !== this.session.displayName
-    ) {
+    if (this.session?.canRename() && (playerName.trim() || "Player") !== this.session.displayName) {
       this.session.destroy();
       this.session = null;
     }
-    if (this.session) {
-      // already connected (e.g. after the standings) — just issue the new intent
-      if (intent === "create-room") {
-        if (tableTarget !== undefined) this.session.tableTarget = tableTarget;
-        this.session.createRoom();
-      } else if (intent === "join" && joinRoom) this.session.join(joinRoom);
-      else if (intent === "find-match") this.session.findMatch();
-      else if (intent === "standings") this.session.requestStandings(standingsWindow);
-      return;
-    }
+    if (this.session) return this.session;
     this.mockMode = false;
     this.session = new GameSession(
       {
@@ -688,7 +744,12 @@ export class GameState {
         presentDeal: (firstBidder, firstPacket) => this.presentDeal(firstBidder, firstPacket),
         emote: (seat, emote) => this.showEmote(seat, emote),
         turnTimer: (seat, deadline) => this.setTurnDeadline(seat === 0 ? deadline : null),
-        // said once the server's card for us is down: a card being played clears the table's notes
+        dealTimer: (deadline) => this.ui.setDealDeadline(deadline),
+        dealtForUs: () => this.ui.status("Time's up — the next hand is dealt", true),
+        cardReturned: (reason) => this.ui.showPlayHint(reason, 2600),
+        replaced: (place) => this.playingElsewhere(place),
+        broken: () => this.startOver(),
+        // said once the server's pick for us shows: a card being played clears the table's notes
         timedOut: (seat) => {
           if (seat === 0) this.playedForUs = true;
         },
@@ -704,7 +765,10 @@ export class GameState {
           this.ui.clearStatus("Connecting…");
           this.ui.showLeaderboard(rows);
         },
-        seatAbandoned: (name) => this.ui.showAbandonPanel(name),
+        seatAbandoned: (name) => {
+          this.setTurnDeadline(null); // the turn's clock stands still for the vote, and starts again after it
+          this.ui.showAbandonPanel(name);
+        },
         joinRefused: (roomName) => void this.explainTable(roomName, true),
         seatResolved: () => {
           this.ui.hideAbandonPanel();
@@ -717,18 +781,16 @@ export class GameState {
         },
       },
       playerName,
-      rejoinEmail
+      email
     );
-    if (tableTarget !== undefined) this.session.tableTarget = tableTarget;
-    this.session.standingsWindow = standingsWindow;
-
     const session = this.session;
     Effect.runFork(
       Effect.gen(this, function* () {
         yield* this.loadTextures();
-        session.start(intent, joinRoom);
+        session.start();
       })
     );
+    return session;
   }
 
   // Float an emote bubble by its sender's seat: opponents at their enso
@@ -942,19 +1004,95 @@ export class GameState {
     }
   }
 
-  // The connection died while a match of ours is still stored (a deploy,
-  // a server blip, flaky wifi): keep trying to rejoin every few seconds.
-  // The loop ends by itself — a successful snapshot restores the table,
-  // and a dead match answers no-running-game, which clears the stored key.
-  private scheduleRejoinRetry() {
-    const interrupted = storedActiveMatch();
-    if (!interrupted) return;
+  // The connection died while a match or a waiting table of ours is still stored (a deploy, a server blip,
+  // flaky wifi): keep trying to go back. The loop ends by itself: with the table restored, or with the server's
+  // word that it's gone, which clears what is stored.
+  private scheduleReturn() {
     this.ui.status("Connection lost — trying to rejoin…");
-    window.setTimeout(() => {
-      if (this.session === null && storedActiveMatch() !== null) {
-        this.rejoinMatch(interrupted.name, interrupted.email);
+    if (this.returnTimer !== null) window.clearTimeout(this.returnTimer);
+    const wait = this.returnTries++ === 0 ? FIRST_RETURN_MS : RETURN_MS;
+    this.returnTimer = window.setTimeout(() => this.comeBack(), wait);
+  }
+
+  private comeBack() {
+    this.returnTimer = null;
+    if (this.session) return;
+    const match = storedActiveMatch();
+    const lobby = storedLobby();
+    // left or finished in another tab meanwhile
+    if (!match && !lobby) return this.dispatch({ _tag: "RoomLeft" });
+    if (playingInAnotherTab()) return this.playingElsewhere(match ? "match" : "lobby");
+    const name = storedPlayerName() ?? "Player";
+    if (match) this.sessionFor(name, match.email).rejoin();
+    else if (lobby) this.sessionFor(name, lobby.email).returnToTable(lobby.room);
+  }
+
+  // The player is back on the page, or the network is: find out now whether we are still connected.
+  public wake() {
+    if (this.session) this.session.nudge();
+    else if (this.returnTimer !== null) {
+      window.clearTimeout(this.returnTimer);
+      this.comeBack();
+    }
+  }
+
+  // Another tab is playing: everything here stops until the player asks for the seat back. Doing that by
+  // ourselves would have the two tabs taking it from each other for ever.
+  private playingElsewhere(place: SessionPlace) {
+    this.session?.destroy();
+    this.session = null;
+    if (place === "none") return; // nothing here to stop: a start screen, or a match that is over
+    this.model = initialGameModel;
+    this.clearTableScene(false);
+    this.ui.status("");
+    this.ui.showNotice({
+      title: "Playing in another tab",
+      text: "Your game is open in another tab or window. You can carry on there, or here.",
+      main: { label: "Play here", run: () => this.playHere(place) },
+    });
+  }
+
+  private playHere(place: SessionPlace) {
+    const name = storedPlayerName() ?? "Player";
+    const match = storedActiveMatch();
+    const lobby = storedLobby();
+    if (match) this.rejoinMatch(name, match.email);
+    else if (lobby) this.returnToTable(name, lobby.email, lobby.room);
+    else if (place === "search") this.playOnline(name);
+    else {
+      this.ui.showStartScreen();
+      if (place === "match") this.ui.status("That match has ended.");
+    }
+  }
+
+  // The session hit an error, reported it and let go: what the table shows can't be trusted. Coming back
+  // brings it afresh from the server, but an error that keeps coming back would do that for ever.
+  private startOver() {
+    const now = Date.now();
+    this.repairs = [...this.repairs.filter((at) => now - at < REPAIR_WINDOW_MS), now];
+    if (this.repairs.length <= MAX_REPAIRS) {
+      try {
+        const returning = storedActiveMatch() !== null || storedLobby() !== null;
+        this.dispatch({ _tag: "PhaseChanged", phase: "idle" });
+        if (!returning) this.ui.status("Something went wrong. Try again.");
+        return;
+      } catch {
+        // even clearing the table fails: only a fresh page will do
       }
-    }, 3000);
+    }
+    this.session?.destroy();
+    this.session = null;
+    if (this.returnTimer !== null) window.clearTimeout(this.returnTimer);
+    this.returnTimer = null;
+    const inMatch = storedActiveMatch() !== null;
+    this.ui.showNotice({
+      title: "Something went wrong",
+      text: inMatch
+        ? "The table keeps running into a problem. Your match is still running: load the page again to go back to it."
+        : "The game keeps running into a problem. Load the page again to carry on.",
+      main: { label: "Load again", run: () => window.location.reload() },
+      ...(inMatch ? { other: { label: "Abandon the match", run: () => this.stopWaiting() } } : {}),
+    });
   }
 
   // Walk away from a running match: tell the server (an explicit leave
@@ -970,20 +1108,20 @@ export class GameState {
     this.ui.status("You left the match.");
   }
 
-  // Give up on an interrupted match from the reconnecting screen. A retry
-  // session may be mid-flight (its socket may even be live again) — turn
-  // it into an explicit leave; otherwise just forget the stored seat and
-  // let it expire in its server-side grace window.
-  private abandonInterruptedMatch() {
-    if (this.session) {
-      this.session.leaveGame();
-      this.session.destroy();
-      this.session = null;
-    } else {
-      forgetActiveMatch();
-    }
+  // The way out of a holding screen: gives up the match or the table we were on our way back to, or calls off a
+  // table we had asked for. A retry may be mid-flight, or its connection live again: leaving a match is said on
+  // it if so, and on the next one if not (see leaveGame).
+  private stopWaiting() {
+    if (this.returnTimer !== null) window.clearTimeout(this.returnTimer);
+    this.returnTimer = null;
+    const said = storedActiveMatch() ? "You left the match." : storedLobby() ? "You left the table." : "";
+    if (storedActiveMatch() && this.session) this.session.leaveGame();
+    else this.session?.destroy();
+    abandonStoredMatch();
+    rememberLobby(null);
+    this.session = null;
     this.dispatch({ _tag: "RoomLeft" });
-    this.ui.status("You left the match.");
+    this.ui.status(said);
   }
 
   private clearDecidedFallback() {
@@ -997,6 +1135,8 @@ export class GameState {
   // overlay; the model reset (RoomLeft / idle) happens in the reducer.
   private clearTableScene(clearArrangementStorage = true) {
     this.clearDecidedFallback();
+    this.setTurnDeadline(null);
+    this.playedForUs = false;
     this.feel.cancelAll();
     this.dealerDeck.clear();
     this.hand.cancelPendingDeals();
@@ -1245,14 +1385,13 @@ export class GameState {
             this.session.destroy();
             this.session = null;
           }
-          const reconnecting = storedActiveMatch() !== null;
-          this.clearTableScene(!reconnecting);
-          if (reconnecting) {
-            // our match is still live somewhere — hold the player on a
-            // screen with no create/join actions (a second table under the
-            // same identity would corrupt both matches) and keep retrying
-            this.ui.showReconnecting();
-            this.scheduleRejoinRetry();
+          const back = storedActiveMatch() ? "match" : storedLobby() ? "lobby" : null;
+          if (back) this.scheduleReturn();
+          this.clearTableScene(back !== "match");
+          if (back) {
+            // our seat is still there — hold the player on a screen with no
+            // create/join actions, and keep trying to get back to it
+            this.ui.showWaiting(back);
           } else {
             this.ui.showStartScreen();
           }
@@ -1274,6 +1413,7 @@ export class GameState {
         break;
 
       case "RoomEntered":
+        this.returnTries = 0;
         // Play online seated us: no lobby, the deal is on its way
         if (this.model.online) this.ui.searchFound();
         else this.ui.updateLobby(this.model, this.session?.email ?? "");
@@ -1349,9 +1489,7 @@ export class GameState {
         this.playCard(action.card, action.playerIndex);
         this.saveArrangement();
         if (action.playerIndex === 0 && this.playedForUs) {
-          this.playedForUs = false;
-          this.ui.showTableMoment("", "Time's up", "A card was played for you", 2_200);
-          this.placeTableMessage(document.getElementById("table-moment"));
+          this.sayDoneForUs("A card was played for you");
         }
         break;
 
@@ -1367,6 +1505,9 @@ export class GameState {
         this.sound.bidTick();
         const seal = this.ui.showBidEvent(action.playerIndex, action.bid);
         if (seal) this.feel.stampSeal(seal);
+        if (action.playerIndex === 0 && this.playedForUs) {
+          this.sayDoneForUs(action.bid === "pass" ? "You passed" : `You opened the bidding at ${action.bid}`);
+        }
         break;
       }
 
@@ -1380,6 +1521,10 @@ export class GameState {
       case "TrumpSet":
         this.trumpPlaced = true;
         this.syncHud();
+        if (this.playedForUs && action.suit !== null && !action.exposed) {
+          const suit = action.suit[0].toUpperCase() + action.suit.slice(1);
+          this.sayDoneForUs(`${suit} ${suitGlyph(action.suit)} is trump, chosen for you`);
+        }
         this.ui.setArrangeAvailable(this.arrangementAvailable, this.model.trumpSuit !== null);
         // Rejoin snapshots and older servers may establish an already
         // exposed trump without a live TrumpRevealed event.
@@ -1415,9 +1560,10 @@ export class GameState {
 
       case "RequestReceived":
         this.sound.yourTurn();
+        this.playedForUs = false;
         switch (action.request.kind) {
           case "bid":
-            this.ui.clearStatus("Reconnected — back at the table."); // the panel says so now
+            this.ui.status(YOUR_BID);
             this.ui.showBidPanel(action.request.minBid, this.model.bidsPlaced === 0, this.bidHolder(), {
               us: this.model.matchUs,
               them: this.model.matchThem,
@@ -1429,21 +1575,21 @@ export class GameState {
             this.ui.clearBidHistory(); // the auction is over: its calls leave the table
             this.ui.showTrumpPanel();
             this.placeTableMessage(document.querySelector<HTMLElement>("#table-moment.visible"));
-            this.ui.status("You won the bid. Choose trump.");
+            this.ui.status(CHOOSE_TRUMP);
             break;
           case "play":
             this.ui.yourTurn();
             this.ui.setExposeVisible(canExposeTrump(this.model));
-            this.showTurnClock();
             break;
         }
+        this.showTurnClock();
         this.renderLegality();
         break;
 
       case "RequestCleared":
         // whatever we were being asked for has been answered
         this.setTurnDeadline(null);
-        this.ui.clearStatus("You won the bid. Choose trump.", "Your turn");
+        this.ui.clearStatus(YOUR_BID, CHOOSE_TRUMP, "Your turn");
         this.ui.hideBidPanel();
         this.ui.hideTrumpPanel();
         this.ui.setExposeVisible(false);
@@ -1520,7 +1666,6 @@ export class GameState {
         this.renderScore(this.pacing.profile().scoreLandingMs); // match HUD segment just changed
         const bidderOurs = action.bidder === 0 || action.bidder === 2;
         const handWon = bidderOurs ? action.made : !action.made;
-        if (handWon) this.handsWonInMatch += 1;
         const copy = handResultCopy({
           bidderName: this.seatName(action.bidder),
           bid: action.bid,
@@ -1632,17 +1777,15 @@ export class GameState {
         const rawName = (this.session?.displayName ?? "").trim().toLowerCase();
         const unnamed = rawName === "" || rawName === "player" || rawName === "guest";
         const humans = countHumanMembers(this.model.members);
-        const pts = matchPointsEarned(
-          action.winner === "us",
-          this.handsWonInMatch,
-          this.model.matchTarget,
-          humans
-        );
+        const { handsWon } = this.model;
+        const pts =
+          handsWon === null
+            ? 0 // the server can't say, so neither do we; the standings below still have the total
+            : matchPointsEarned(action.winner === "us", handsWon, this.model.matchTarget, humans);
         this.lastMatchEarnedPts = pts;
         const pointsLine = pts > 0 ? `+${pts} standings pts` : "";
         const bustLine = bustReasonNote(action.us, action.them, this.model.matchTarget);
         const finalNote = this.finalHandLine || bustLine;
-        this.handsWonInMatch = 0;
         this.ui.setLeaveArmPrompt("abandon the match?");
         const won = action.winner === "us";
         this.ui.showMatchOver(
@@ -1668,6 +1811,9 @@ export class GameState {
         // a reconnect: rebuild the whole scene from the restored model;
         // any pending request/result is re-dispatched right after and
         // brings its own panel back up
+        this.returnTries = 0;
+        this.playedForUs = false;
+        this.setTurnDeadline(null);
         this.feel.cancelAll();
         this.ui.setInMatch(true);
         this.hand.setLifted([], true);
@@ -1684,7 +1830,7 @@ export class GameState {
         this.ui.hideTrickOutcome();
         this.ui.hideLobby();
         this.ui.hideSearch();
-        this.ui.hideReconnecting();
+        this.ui.hideWaiting();
         this.ui.hideBidPanel();
         this.ui.hideTrumpPanel();
         this.ui.setExposeVisible(false);
@@ -1741,8 +1887,14 @@ export class GameState {
     return card;
   }
 
-  // The server plays a card for a player whose time runs out. Our own clock shows in the last
-  // TURN_CLOCK_SECONDS of our turn, beside "Your turn".
+  private sayDoneForUs(what: string) {
+    this.playedForUs = false;
+    this.ui.showTableMoment("", "Time's up", what, 2_600);
+    this.placeTableMessage(document.getElementById("table-moment"));
+  }
+
+  // The server bids, chooses the trump or plays a card for a player whose time runs out. Our own clock shows
+  // in the last TURN_CLOCK_SECONDS of our turn, beside the words that say it's our turn.
   private setTurnDeadline(deadline: number | null) {
     this.turnDeadline = deadline;
     if (this.turnClockTick !== null) window.clearInterval(this.turnClockTick);
@@ -1751,10 +1903,10 @@ export class GameState {
   }
 
   private showTurnClock() {
-    const playing = this.model.pendingRequest?.kind === "play";
+    const asked = this.model.pendingRequest !== null;
     const left =
       this.turnDeadline === null ? null : Math.max(0, Math.ceil((this.turnDeadline - Date.now()) / 1000));
-    this.ui.setTurnClock(playing && left !== null && left <= TURN_CLOCK_SECONDS ? left : null);
+    this.ui.setTurnClock(asked && left !== null && left <= TURN_CLOCK_SECONDS ? left : null);
     if (left === 0 && this.turnClockTick !== null) {
       window.clearInterval(this.turnClockTick);
       this.turnClockTick = null;

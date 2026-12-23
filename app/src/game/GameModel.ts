@@ -57,6 +57,8 @@ export interface GameModel {
   readonly members: readonly string[];
   // Lobby seats in the match's seat order, null for an empty one. Absent until the server says.
   readonly lobbySeats?: readonly (string | null)[];
+  // Members whose connection dropped: the server keeps their seats for a while.
+  readonly lobbyAway?: readonly string[];
   readonly isHost: boolean;
   // Public identities by view index (0 = us), fixed once the hand is dealt.
   // The raw member ids stay available so the renderer can resolve avatars
@@ -89,6 +91,7 @@ export interface GameModel {
   // theirs did — the match-over panel renders these as chips
   readonly handResults: readonly number[];
   readonly handNumber: number;
+  readonly handsWon: number | null; // by our side in this match, as the server counts; null when it can't say
   readonly matchWinner: "us" | "them" | null;
 }
 
@@ -107,6 +110,7 @@ export type GameAction =
       readonly members: readonly string[];
       readonly target?: number;
       readonly seats?: readonly (string | null)[];
+      readonly away?: readonly string[];
     }
   | { readonly _tag: "RoomLeft" }
   | { readonly _tag: "SearchStarted" }
@@ -151,6 +155,7 @@ export type GameAction =
       readonly target: number;
       // what the hand did to the bidding side's score, as the server has it
       readonly delta?: number;
+      readonly handsWon?: number | null;
     }
   | { readonly _tag: "HandReset" } // next hand is being dealt
   | {
@@ -159,6 +164,7 @@ export type GameAction =
       readonly us: number;
       readonly them: number;
       readonly hands: number;
+      readonly handsWon?: number | null;
     }
   // a reconnect: the session rebuilds the entire model from the server's
   // mid-match snapshot and swaps it in wholesale
@@ -194,6 +200,7 @@ export const initialGameModel: GameModel = {
   matchTarget: 6,
   handResults: [],
   handNumber: 1,
+  handsWon: null,
   matchWinner: null,
 };
 
@@ -219,6 +226,7 @@ export function gameReducer(state: GameModel, action: GameAction): GameModel {
         playedCards: [],
         matchTarget: action.target ?? state.matchTarget,
         handResults: [],
+        handsWon: null,
         search: null,
         online: action.online ?? false,
       };
@@ -229,6 +237,7 @@ export function gameReducer(state: GameModel, action: GameAction): GameModel {
         members: action.members,
         matchTarget: action.target ?? state.matchTarget,
         lobbySeats: action.seats ?? state.lobbySeats,
+        lobbyAway: action.away ?? [],
       };
 
     case "RoomLeft":
@@ -367,6 +376,7 @@ export function gameReducer(state: GameModel, action: GameAction): GameModel {
         matchUs: action.us,
         matchThem: action.them,
         matchTarget: action.target,
+        handsWon: action.handsWon ?? null,
         handResults: swing === 0 ? state.handResults : [...state.handResults, swing],
       };
     }
@@ -401,6 +411,7 @@ export function gameReducer(state: GameModel, action: GameAction): GameModel {
         ...state,
         phase: "finished",
         matchWinner: action.winner,
+        handsWon: action.handsWon ?? null,
         matchUs: action.us,
         matchThem: action.them,
         activePlayer: null,
