@@ -54,8 +54,14 @@
 (define +flag+ #px"^\U1F3F4[\U000E0061-\U000E007A]{3,6}\U000E007F")
 
 ;; text without control, direction and other invisible characters, with single
-;; spaces and none at the ends, in the usual form (NFC)
+;; spaces and none at the ends, in the usual form (NFC). Taking a character out can
+;; let the marks round it change places, and a joiner there be no use any more, so
+;; it goes on until nothing changes: each round only takes more out.
 (define (tidy-text text)
+  (define tidied (tidy-once text))
+  (if (string=? tidied text) text (tidy-text tidied)))
+
+(define (tidy-once text)
   (define characters
     (let loop ((in (string->list (string-normalize-nfc text))) (out '()) (marks 0))
       ;; out: what is kept so far, last first
@@ -174,6 +180,9 @@
   (test-case "cleaning a clean name changes nothing"
     (define letters (vector #\a #\space #\u0301 #\u0D15 #\u0D4D #\u200D #\u200C #\U1F468 #\uFE0F
                             #\U1F3F4 #\U000E0067 #\U000E007F #\u202E #\u0915 #\u094D #\u0645))
+    ;; with the first joiner out, the accent moves to between the signs and the last one
+    (define tricky (clean-player-name "\u0D15\u0301\u200D\u094D\u200D\u094D\u200D"))
+    (check-equal? (clean-player-name tricky) tricky)
     (for ((_ 3000))
       (define once (clean-player-name (build-string (random 40) (λ (_) (vector-ref letters (random 16))))))
       (check-equal? (clean-player-name once) once))))
