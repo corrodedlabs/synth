@@ -16,7 +16,8 @@
 (define *service* #f)
 
 ;; off the default port so tests don't collide with a dev server
-(define test-port 18081)
+;; (TEST-PORT lets two checkouts run the suite at once)
+(define test-port (or (string->number (or (getenv "TEST-PORT") "")) 18081))
 
 ;; a throwaway database per run: matches persist and restore against it
 (define test-db (build-path (find-system-path 'temp-dir)

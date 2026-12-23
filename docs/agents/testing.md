@@ -14,7 +14,7 @@ suites, headless — on each push.
 2. **Frontend unit** — `cd app && npm test` (vitest: sexpr/protocol codecs,
    game model reducer and play-legality rules).
 3. **Server integration** — `raco test -t tests.rkt` (boots a server on port
-   18081 so it never collides with a dev server).
+   18081, or `TEST-PORT`, so it never collides with a dev server).
    Play online scenarios set short search waits through the `SEARCH-WAIT-*`
    env vars.
 4. **Browser end-to-end** — Playwright scripts under `app/scripts/`, run from
