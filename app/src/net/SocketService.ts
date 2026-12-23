@@ -43,7 +43,8 @@ export const connectSocket = (
       lastHeard = Date.now();
       const event = decodeServerEvent(String(message.data));
       if (event) {
-        console.debug("[ws] ←", event);
+        // only while developing: game messages carry the players' IDs and names
+        if (import.meta.env.DEV) console.debug("[ws] ←", event);
         if (!live(event)) Queue.unsafeOffer(events, event);
       }
     };
@@ -55,8 +56,8 @@ export const connectSocket = (
       events,
       send: (command: ClientCommand) => {
         const frame = encodeCommand(command);
-        // the console ends up in error reports, and connect-user carries the player's key
-        console.debug("[ws] →", command._tag === "ConnectUser" ? "(connect-user …)" : frame);
+        // connect-user carries the player's key, which is never logged
+        if (import.meta.env.DEV) console.debug("[ws] →", command._tag === "ConnectUser" ? "(connect-user …)" : frame);
         ws.send(frame);
       },
       close: () => {

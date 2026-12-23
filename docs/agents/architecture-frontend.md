@@ -31,6 +31,10 @@ Server events drive a pure reducer; rendering reacts to dispatched actions
   toggle persisted in localStorage; `__game.sounds()` exposes attempt counters
 - `app/src/main.ts` — bootstrapping plus the `window.__game` debug bridge
   used by the Playwright suites
+- `app/src/telemetry.ts` — imported first by `main.ts`, loads Sentry (`sentry.ts`) once the page is idle. The
+  first script in `index.html` keeps the errors before that (`window.__earlyErrors`), and `sentry.ts` reports
+  them. Everything sent goes through `sentryScrub.ts`: no player ID, key, name or table name. Game messages
+  are written to the console by the development server only
 - URL params: `?port=`/`?server=` (game server; development server only,
   see `net/serverUrl.ts`), `?join=<table>` (invite
   link), `?mock=1`, `?debug`

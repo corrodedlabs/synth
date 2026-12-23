@@ -3,6 +3,18 @@
   <head>
     <meta charset="UTF-8" />
     <script>
+      // Errors from before the error reporter has loaded are kept, and sentry.ts reports them once it has.
+      window.__earlyErrors = [];
+      (function () {
+        function keep(error) {
+          var kept = window.__earlyErrors;
+          if (kept && kept.length < 10) kept.push({ at: Date.now(), error: error });
+        }
+        window.addEventListener("error", function (e) { keep(e.error || e.message); });
+        window.addEventListener("unhandledrejection", function (e) { keep(e.reason); });
+      })();
+    </script>
+    <script>
       // The game moved here from respawnfi.com. A browser keeps saved settings per site, so the old name's
       // home page carries the player's (the game28- keys: their name, their seat's id, an unfinished match)
       // in the part after #, which never reaches a server. The new name takes each one only when it has
