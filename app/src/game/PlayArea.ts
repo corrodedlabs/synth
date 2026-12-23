@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import * as TWEEN from '@tweenjs/tween.js';
 import { Card } from './Card';
 import { GamePacingProfile, gamePacing } from './GamePacing';
+import { CARD_GEOMETRY } from './CardShape';
 import { objectScreenBounds, screenPointOnPlane } from './TableLayout';
 import type { ResponsiveTableLayout } from './TableLayout';
 
@@ -97,7 +98,7 @@ export class PlayArea {
   // Where each seat's card lies on screen once it has landed: the lanes that
   // text on the table keeps out of.
   public slotScreenBounds(canvas: HTMLElement, scale: number) {
-    const outline = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.9, 0.005));
+    const outline = new THREE.Mesh(CARD_GEOMETRY);
     const bounds = this.positions.map((position, playerIndex) => {
       const slot = new THREE.Group();
       slot.position.copy(position);
@@ -106,7 +107,6 @@ export class PlayArea {
       slot.add(outline.clone());
       return objectScreenBounds(slot, this.camera, canvas);
     });
-    outline.geometry.dispose();
     return bounds;
   }
 

@@ -15,7 +15,7 @@ const table = () => {
 };
 type Table = ReturnType<typeof table>;
 const paint = ({ card }: Table) =>
-  ((card.mesh.children[0] as THREE.Mesh).material as THREE.MeshBasicMaterial[])[4];
+  ((card.mesh.children[0] as THREE.Mesh).material as THREE.MeshBasicMaterial[])[1];
 
 const changes: Array<[string, (t: Table) => void]> = [
   ["a card moves", (t) => t.card.setPosition(1, 0, 0, true)],

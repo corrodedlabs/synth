@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { CARD_CORNER, CARD_HEIGHT, CARD_WIDTH } from '../game/CardShape';
 
 /**
  * ZenCardTextures - Loads and slices the zen sprite sheet for card textures
@@ -357,35 +358,36 @@ export class ZenCardTextures {
       }
     };
     
+    // The ink turns with the card's rounded corners (the art is stretched to
+    // the card, so a corner is an ellipse here)
+    const cornerX = (CARD_CORNER / CARD_WIDTH) * width;
+    const cornerY = (CARD_CORNER / CARD_HEIGHT) * height;
+    const inset = edgeWidth / 2;
+
     // Top edge
-    drawBrushStroke(0, edgeWidth / 2, width, edgeWidth / 2, true);
+    drawBrushStroke(cornerX, inset, width - cornerX, inset, true);
     // Bottom edge
-    drawBrushStroke(0, height - edgeWidth / 2, width, height - edgeWidth / 2, true);
+    drawBrushStroke(cornerX, height - inset, width - cornerX, height - inset, true);
     // Left edge
-    drawBrushStroke(edgeWidth / 2, 0, edgeWidth / 2, height, false);
+    drawBrushStroke(inset, cornerY, inset, height - cornerY, false);
     // Right edge
-    drawBrushStroke(width - edgeWidth / 2, 0, width - edgeWidth / 2, height, false);
-    
-    // Add corner emphasis with slightly thicker strokes
-    const cornerSize = edgeWidth * 3;
+    drawBrushStroke(width - inset, cornerY, width - inset, height - cornerY, false);
+
+    // Slightly thicker strokes round the corners, never with a gap
     ctx.lineWidth = edgeWidth * 1.2;
-    
-    // Small corner accents
     const corners = [
-      [0, 0, cornerSize, 0, 0, cornerSize],           // top-left
-      [width, 0, width - cornerSize, 0, width, cornerSize], // top-right
-      [0, height, cornerSize, height, 0, height - cornerSize], // bottom-left
-      [width, height, width - cornerSize, height, width, height - cornerSize] // bottom-right
+      [width - cornerX, height - cornerY],
+      [cornerX, height - cornerY],
+      [cornerX, cornerY],
+      [width - cornerX, cornerY],
     ];
-    
-    corners.forEach(([cx, cy, x1, y1, x2, y2]) => {
+    corners.forEach(([x, y], quarter) => {
+      const from = (quarter * Math.PI) / 2;
       ctx.beginPath();
-      ctx.moveTo(x1, y1);
-      ctx.lineTo(cx, cy);
-      ctx.lineTo(x2, y2);
+      ctx.ellipse(x, y, cornerX - inset, cornerY - inset, 0, from, from + Math.PI / 2);
       ctx.stroke();
     });
-    
+
     ctx.restore();
   }
 

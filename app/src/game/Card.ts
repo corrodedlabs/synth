@@ -1,12 +1,17 @@
 import * as THREE from 'three';
 import * as TWEEN from '@tweenjs/tween.js';
+import { CARD_GEOMETRY, CARD_HEIGHT, CARD_OUTLINE, CARD_WIDTH } from './CardShape';
 
 const SIDE = new THREE.Color(0xf5f0e6);
 // Shades laid over a card's own colours. The dimming is the Android table's
 // (draw_card in native/src/main.c), and like it, in linear light.
 const PLAIN = new THREE.Color(1, 1, 1);
 const DIMMED = new THREE.Color(0.62, 0.62, 0.62 * 0.95);
-const WINNER = new THREE.Color(0xffe3a0);
+// The winner of a trick keeps its colours. It grows as on Android, and a thin
+// gold rim shows from behind it.
+const WINNER_SCALE = 1.08;
+const WINNER_RIM = new THREE.MeshBasicMaterial({ color: 0xc99a3c });
+const RIM_WIDTH = 0.011;
 
 export class Card {
   public mesh: THREE.Group;
@@ -19,7 +24,7 @@ export class Card {
   private backMaterial: THREE.MeshBasicMaterial;
   private sideMaterial: THREE.MeshBasicMaterial;
   private dimmed = false;
-  private winning = false;
+  private rim: THREE.Mesh | null = null;
   private positionTween: TWEEN.Tween<THREE.Vector3> | TWEEN.Tween<{ progress: number }> | null = null;
   private bounceTween: TWEEN.Tween<{ progress: number }> | null = null;
   private bounceBaseScale = 1;
@@ -32,9 +37,6 @@ export class Card {
     this.rank = rank;
     this.mesh = new THREE.Group();
 
-    // Thin paper-like geometry for zen aesthetic
-    const geometry = new THREE.BoxGeometry(0.6, 0.9, 0.005);
-    
     // Unlit, so a card on the table has the colours it was painted in, the same
     // as on the home and result screens. Its shadow on the table gives the depth.
     this.frontMaterial = new THREE.MeshBasicMaterial({ map: frontTexture });
@@ -43,16 +45,8 @@ export class Card {
     // Cream colored sides to match zen style
     this.sideMaterial = new THREE.MeshBasicMaterial({ color: SIDE });
 
-    // Mesh with multi-material
-    const mesh = new THREE.Mesh(geometry, [
-      this.sideMaterial, // Right
-      this.sideMaterial, // Left
-      this.sideMaterial, // Top
-      this.sideMaterial, // Bottom
-      this.frontMaterial, // Front
-      this.backMaterial  // Back
-    ]);
-    
+    const mesh = new THREE.Mesh(CARD_GEOMETRY, [this.sideMaterial, this.frontMaterial, this.backMaterial]);
+
     // Enable shadow casting for floating card effect
     mesh.castShadow = true;
     mesh.receiveShadow = false; // Cards don't receive shadows on themselves
@@ -180,7 +174,7 @@ export class Card {
 
   // The material color multiplies the painted face.
   private tint() {
-    const shade = this.winning ? WINNER : this.dimmed ? DIMMED : PLAIN;
+    const shade = this.dimmed ? DIMMED : PLAIN;
     this.frontMaterial.color.copy(shade);
     this.backMaterial.color.copy(shade);
     this.sideMaterial.color.copy(SIDE).multiply(shade);
@@ -191,7 +185,7 @@ export class Card {
   }
 
   // The winning card needs a brief, readable identity before its trick is
-  // collected: gold paper, and a size larger. That works with every suit and
+  // collected: a gold rim, and a size larger. That works with every suit and
   // does not cover a rank or depend on a color-only signal.
   public setTrickWinner(active: boolean, duration = 180) {
     this.stopBounce(); // the winner's scale must be measured from the true size
@@ -200,12 +194,11 @@ export class Card {
       this.winnerTween = null;
     }
 
-    this.winning = active;
-    this.tint();
+    this.showRim(active);
 
     if (active) {
       this.winnerBaseScale = this.mesh.scale.clone();
-      const target = this.winnerBaseScale.clone().multiplyScalar(1.12);
+      const target = this.winnerBaseScale.clone().multiplyScalar(WINNER_SCALE);
       if (duration === 0) {
         this.mesh.scale.copy(target);
         return;
@@ -234,6 +227,16 @@ export class Card {
         this.winnerTween = null;
       })
       .start();
+  }
+
+  private showRim(shown: boolean) {
+    this.rim?.removeFromParent();
+    this.rim = null;
+    if (!shown) return;
+    this.rim = new THREE.Mesh(CARD_OUTLINE, WINNER_RIM);
+    this.rim.position.z = -0.004; // behind the card's back
+    this.rim.scale.set(1 + (RIM_WIDTH * 2) / CARD_WIDTH, 1 + (RIM_WIDTH * 2) / CARD_HEIGHT, 1);
+    this.mesh.add(this.rim);
   }
 
   // Clears both card movement and the winner emphasis when a snapshot, leave,
