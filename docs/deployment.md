@@ -59,7 +59,8 @@ Notes:
   the server restores every interrupted match: human seats wait inside the
   reconnect grace (their browsers auto-rejoin; the interrupted hand is
   re-dealt with the match score carried) and bot seats get fresh bots, so
-  deploys and crashes no longer kill games. A restored match nobody
+  deploys and crashes no longer kill games. Players who connect while this
+  goes on wait for it, 15 seconds at most. A restored match nobody
   reclaims aborts itself when the grace runs out. The same database feeds
   the start screen's standings panel (humans only, keyed on the stable
   browser id so renames keep history).

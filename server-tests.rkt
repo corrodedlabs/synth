@@ -9,6 +9,7 @@
          net/rfc6455
          net/url
          net/http-client
+         db
          (only-in web-server/http header)
          "./server.rkt"
          (only-in (submod "./server.rkt" user) public-email get-connected-users-email)
@@ -63,6 +64,39 @@
     (http-sendrecv "localhost" "/health" #:port test-port))
   (list (string->number (cadr (string-split (bytes->string/latin-1 status))))
         (port->string in)))
+
+;; an event with what thunk returns
+(define (thread-result thunk)
+  (define result (make-channel))
+  (thread (λ () (channel-put result (thunk))))
+  result)
+
+;; (tag ((name . value) …)) -> the value, or #f
+(define (field message name)
+  (define fields (and (pair? message) (pair? (cdr message)) (cadr message)))
+  (define entry (and (list? fields) (assq name fields)))
+  (and entry (cdr entry)))
+
+;; a match as the server saves it while it runs; hand 3 opens at seat 2, and a
+;; paused one is at hand 1, where seat 0 opens
+(define (save-row! room members #:paused? (paused? #f))
+  (save-live-match! room
+                    `((room . ,room) (online . #f) (started . ,(- (current-seconds) 60))
+                      (hand . ,(if paused? 1 3)) (evens . -2) (odds . 1) (target . 6)
+                      (members . ,members) (deck . #f)
+                      ,@(if paused?
+                            `((paused . #t) (paused-at . ,(current-seconds)) (platform . "web")
+                              (stage . bidding) (paused-hand . 1) (humans-at-start . 1))
+                            '()))))
+
+;; runs proc while the server's own bots can't connect to it; proc may let them
+;; in early by calling its argument
+(define (with-no-way-in proc)
+  (define (way-in!) (putenv "GAME-PORT" (number->string test-port)))
+  (dynamic-wind
+   (λ () (putenv "GAME-PORT" "1")) ; nothing listens there
+   (λ () (proc way-in!))
+   way-in!))
 
 (define-test-suite server-tests
   (around
@@ -143,6 +177,183 @@
        (check-true (> (- (current-inexact-milliseconds) start) 2000))
        (ws-close! flooder)
        (ws-close! other))
+
+     (stop))
+
+   ;; --- starting again ---
+   ;; the rows below are what a stopped server leaves in its database
+
+   (test-case "a player who comes back at once finds their match"
+     ;; several matches, so that putting them back takes a while; theirs is last
+     (save-row! 'back-room '((back-j1 . #f) (b . #t) (b . #t) (back-host . #f)))
+     (for ((i 5))
+       (save-row! (format "other-~a" i) `((,(format "other-~a" i) . #f) (b . #t) (b . #t) (b . #t))))
+     (define coming
+       (thread-result
+        (λ ()
+          (define connection (let dial ()
+                               (with-handlers ((exn:fail? (λ (_) (sleep 0.005) (dial))))
+                                 (connect-to-ws))))
+          (send connection '(connect-user back-host "x"))
+          (send connection '(rejoin back-host))
+          (send connection '(room-status back-room))
+          (define snapshot (until connection (tagged 'game-snapshot 'no-running-game 'error)))
+          (list snapshot connection))))
+     (define stop (start-and-restore! test-port))
+     (match-define (list snapshot connection) (sync coming))
+     (check-equal? (field snapshot 'room) 'back-room)
+     (check-equal? (field snapshot 'hand-number) 3)
+     (check-equal? (field snapshot 'evens) -2)
+     (check-equal? (until connection (tagged 'room-status)) '(room-status back-room playing 4 0))
+     ;; and the table reaches them: the other player leaves, and a vote is on
+     (define other (join 'back-j1))
+     (send other '(leave-game back-j1))
+     (check-pred (tagged 'seat-abandoned) (until connection (tagged 'seat-abandoned)))
+     (send connection '(close-game back-host))
+     (until connection (tagged 'game-aborted))
+     (check-equal? (length (load-live-matches)) 5)
+     (for ((i 5))
+       (define email (format "other-~a" i))
+       (define connection (join email))
+       (check-equal? (field (ask connection `(rejoin ,email) (tagged 'game-snapshot 'no-running-game))
+                            'room)
+                     email)
+       (send connection `(leave-game ,email))
+       (until connection (tagged 'game-aborted))
+       (ws-close! connection))
+     (check-equal? (load-live-matches) '())
+     (ws-close! connection)
+     (ws-close! other)
+     (stop))
+
+   (test-case "a bot that is refused at first is tried again"
+     (save-row! 'late-room '((late-host . #f) (b . #t) (b . #t) (b . #t)))
+     (define stop
+       (with-no-way-in
+        (λ (way-in!)
+          (thread (λ () (sleep 0.5) (way-in!)))
+          (start-and-restore! test-port))))
+     (define connection (join 'late-host))
+     (check-equal? (field (ask connection '(rejoin late-host) (tagged 'game-snapshot 'no-running-game))
+                          'room)
+                   'late-room)
+     (send connection '(leave-game late-host))
+     (until connection (tagged 'game-aborted))
+     (ws-close! connection)
+     (stop))
+
+   (test-case "a match that can't be restored is closed, and leaves nothing behind"
+     (save-row! 'lost-room '((lost-j1 . #f) (b . #t) (b . #t) (lost-host . #f)))
+     (save-live-match! 'odd-room '((room . odd-room) (hand . 1) (members . (1 2 3))))
+     (define before (length (get-connected-users-email)))
+     (define stop
+       (with-no-way-in (λ (_) (start-and-restore! test-port))))
+     (check-equal? (load-live-matches) '())
+     (check-equal? (length (get-connected-users-email)) before)
+     (define connection (join 'lost-host))
+     (check-equal? (ask connection '(rejoin lost-host) (tagged 'game-snapshot 'no-running-game))
+                   '(no-running-game))
+     (check-equal? (ask connection '(room-status lost-room) (tagged 'room-status))
+                   '(room-status lost-room finished 0 0))
+     (check-equal? (ask connection '(make-room lost-host next-room)) 'room-created)
+     (ws-close! connection)
+     (stop))
+
+   (test-case "players aren't kept waiting for ever"
+     ;; a port that takes the bots' connections and never answers them
+     (define mute (tcp-listen 0 5 #f "localhost"))
+     (define-values (_a mute-port _b _c) (tcp-addresses mute #t))
+     (save-row! 'mute-room '((mute-host . #f) (b . #t) (b . #t) (b . #t)))
+     (putenv "GAME-PORT" (number->string mute-port))
+     (define starting (thread-result (λ () (start-and-restore! test-port #:hold-seconds 1))))
+     (sleep 0.5)
+     (putenv "GAME-PORT" (number->string test-port))
+     (define start (current-inexact-milliseconds))
+     (define connection (join 'mute-host))
+     (check-true (< 200 (- (current-inexact-milliseconds) start) 2000))
+     (define stop (sync starting))
+     (check-equal? (load-live-matches) '())
+     (ws-close! connection)
+     (tcp-close mute)
+     (stop))
+
+   (let ((stop (start-service test-port)))
+
+     (test-case "someone already here is taken into the match as they are"
+       (save-row! 'here-room '((here-host . #f) (b . #t) (b . #t) (b . #t)))
+       (define connection (join 'here-host))
+       (restore-live-matches!)
+       (check-pred (tagged 'request-bid) (until connection (tagged 'request-bid)))
+       (send connection '(leave-game here-host))
+       (until connection (tagged 'game-aborted))
+       (ws-close! connection))
+
+     (test-case "of two matches of one player the newer one is restored"
+       (save-row! 'old-room '((two-host . #f) (b . #t) (b . #t) (b . #t)))
+       (sleep 1.1)
+       (save-row! 'new-room '((two-host . #f) (b . #t) (b . #t) (b . #t)))
+       (restore-live-matches!)
+       (define connection (join 'two-host))
+       (check-equal? (field (ask connection '(rejoin two-host) (tagged 'game-snapshot 'no-running-game))
+                            'room)
+                     'new-room)
+       (check-equal? (length (load-live-matches)) 1)
+       (send connection '(leave-game two-host))
+       (until connection (tagged 'game-aborted))
+       (ws-close! connection))
+
+     (test-case "a match lost long ago stays lost"
+       (save-row! 'ancient-room '((ancient-host . #f) (b . #t) (b . #t) (b . #t)))
+       (load-live-matches) ; the row is written
+       (define db (sqlite3-connect #:database test-db))
+       (query-exec db "UPDATE live_matches SET updated_at = updated_at - 7 * 3600")
+       (disconnect db)
+       (restore-live-matches!)
+       (check-equal? (load-live-matches) '())
+       (define connection (join 'ancient-host))
+       (check-equal? (ask connection '(rejoin ancient-host) (tagged 'game-snapshot 'no-running-game))
+                     '(no-running-game))
+       (ws-close! connection))
+
+     ;; --- waking a paused match ---
+
+     (test-case "a paused match whose bots can't come is still there for the next try"
+       (save-row! 'wake-room '((wake-host . #f) (b . #t) (b . #t) (b . #t)) #:paused? #t)
+       (restore-live-matches!)
+       (define connection (join 'wake-host))
+       (with-no-way-in
+        (λ (_)
+          ;; the connection ends, so the app comes back and asks again
+          (send connection '(rejoin wake-host))
+          (check-equal? (until connection (tagged 'no-running-game 'game-snapshot)) 'closed)))
+       (define again (join 'wake-host))
+       (check-equal? (ask again '(find-match wake-host)) '(error already-in-match))
+       (check-equal? (field (ask again '(rejoin wake-host) (tagged 'game-snapshot 'no-running-game))
+                            'room)
+                     'wake-room)
+       ;; and it isn't silent: the match can be heard
+       (send again '(put-bid wake-host 16))
+       (check-pred (tagged 'bid-placed) (until again (tagged 'bid-placed)))
+       (send again '(leave-game wake-host))
+       (until again (tagged 'game-aborted))
+       (ws-close! again))
+
+     (test-case "a page that reloads while its match wakes up gets it too"
+       (save-row! 'reload-room '((reload-host . #f) (b . #t) (b . #t) (b . #t)) #:paused? #t)
+       (restore-live-matches!)
+       (define first-page (join 'reload-host))
+       (send first-page '(rejoin reload-host))
+       (ws-close! first-page)
+       (define second-page (join 'reload-host))
+       (check-equal? (field (ask second-page '(rejoin reload-host)
+                                 (tagged 'game-snapshot 'no-running-game))
+                            'room)
+                     'reload-room)
+       (send second-page '(put-bid reload-host 16))
+       (check-pred (tagged 'bid-placed) (until second-page (tagged 'bid-placed)))
+       (send second-page '(leave-game reload-host))
+       (until second-page (tagged 'game-aborted))
+       (ws-close! second-page))
 
      (stop))
 

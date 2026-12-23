@@ -15,6 +15,7 @@
          save-live-match!
          clear-live-match!
          load-live-matches
+         load-live-rows
          record-hand!
          record-match!
          leaderboard
@@ -451,12 +452,30 @@
              (query-exec c "DELETE FROM live_matches WHERE room = $1" room-s)))))
 
 ;; list of snapshot s-expressions, oldest first
-(define (load-live-matches)
+(define (load-live-matches) (map cdr (load-live-rows)))
+
+;; the same as ((saved-at . snapshot) …). A row that can't be read must not keep
+;; the others from being restored, now or at any later start, so it goes.
+(define (load-live-rows)
   (ask '()
        (λ (c)
-         (map (λ (row) (read (open-input-string (vector-ref row 0))))
-              (query-rows c "SELECT snapshot FROM live_matches
-                             ORDER BY updated_at ASC")))))
+         (for*/list ((row (query-rows c "SELECT room, snapshot, updated_at FROM live_matches
+                                         ORDER BY updated_at ASC, rowid ASC"))
+                     (snapshot (in-value (read-snapshot (vector-ref row 1))))
+                     #:when (or snapshot
+                                (begin
+                                  (displayln "a saved match can't be read: dropped")
+                                  (query-exec c "DELETE FROM live_matches WHERE room = $1"
+                                              (vector-ref row 0))
+                                  #f)))
+           (cons (vector-ref row 2) snapshot)))))
+
+;; the alist, or #f for anything else
+(define (read-snapshot text)
+  (define snapshot
+    (with-handlers ((exn:fail? (λ (_) #f)))
+      (read (open-input-string text))))
+  (and (list? snapshot) (andmap pair? snapshot) (assq 'room snapshot) snapshot))
 
 ;; ---------------------------------------------------------------------
 ;; history: every finished hand and match credits every human seated at the
@@ -1029,6 +1048,16 @@
     (clear-live-match! 'room-a)
     (clear-live-match! 'room-b)
     (check-equal? (load-live-matches) '()))
+
+  (test-case "a saved match that can't be read is dropped, and the others stay"
+    (save-live-match! 'good '((room . good) (hand . 1)))
+    (ask #f (λ (c)
+              (for (((room text) '#hash(("cut-short" . "((room . cut") ("no-room" . "((hand . 1))")
+                                        ("no-list" . "42"))))
+                (query-exec c "INSERT INTO live_matches VALUES ($1, $2, 1)" room text))))
+    (check-equal? (load-live-matches) '(((room . good) (hand . 1))))
+    (check-equal? (ask #f (λ (c) (query-value c "SELECT COUNT(*) FROM live_matches"))) 1)
+    (clear-live-match! 'good))
 
   (test-case "finished matches build the leaderboard, bots invisible"
     ;; asha (evens, seats 0/2 side) wins twice, badri once; bots never appear

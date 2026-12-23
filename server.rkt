@@ -11,6 +11,7 @@
 (require (only-in web-server/http headers-assq* header-value))
 
 (provide start-service
+         start-and-restore!
          restore-live-matches!
          ;; for tests
          address-key
@@ -185,6 +186,7 @@
 (module outbox racket
   (provide open-outbox!
            close-outbox!
+           end-connection!
            send-message!)
 
   (require net/rfc6455)
@@ -224,6 +226,11 @@
   (define (close-outbox! connection)
     (hash-remove! *outboxes* connection))
 
+  ;; ends the connection from this side, as if the player's end had gone
+  (define (end-connection! connection)
+    (define out (hash-ref *outboxes* connection #f))
+    (when out ((outbox-give-up out))))
+
   ;; adds to the count and returns the new one; many threads send at once
   (define (add-waiting! out characters)
     (define waiting (outbox-waiting out))
@@ -242,7 +249,7 @@
          (async-channel-put (outbox-queue out) text))
         (else
          (displayln "a connection has stopped reading: ending it")
-         ((outbox-give-up out)))))))
+         (end-connection! connection))))))
 
 ;; Users
 
@@ -445,10 +452,47 @@
     (lambda ()
       (parameterize ((current-custodian *bot-custodian*))
         (let* ((bot-name (string->symbol (format "bot-~a" (next-bot-number!))))
-               (connection (connect-to-ws)))
-          (connect-user connection bot-name #:key bot-key)
+               (connection (dial-self)))
+          (sign-in! connection bot-name)
           (spawn-bot bot-name connection)
           (get-user-by-email bot-name)))))
+
+  ;; What thunk returns, or an error once it has taken too long: nothing may
+  ;; wait for ever on a connection to this very server.
+  (define +answer-seconds+ 5)
+  (struct exn:no-answer exn:fail ())
+
+  (define (in-time thunk)
+    (define done (make-async-channel))
+    (define trying
+      (thread (λ ()
+                (async-channel-put
+                 done
+                 (with-handlers ((exn:fail? values)) (thunk))))))
+    (define result (sync/timeout +answer-seconds+ done))
+    (kill-thread trying)
+    (cond
+      ((not result)
+       (raise (exn:no-answer "the server doesn't answer its own connection"
+                             (current-continuation-marks))))
+      ((exn? result) (raise result))
+      (else result)))
+
+  ;; a connection to this server, tried again for a moment when it's refused
+  (define (dial-self)
+    (let try ((pauses '(0.1 0.2 0.4 0.8)))
+      (with-handlers (((λ (e) (and (exn:fail? e) (not (exn:no-answer? e)) (pair? pauses)))
+                       (λ (_)
+                         (sleep (car pauses))
+                         (try (cdr pauses)))))
+        (in-time connect-to-ws))))
+
+  (define (sign-in! connection bot-name)
+    (define answer
+      (in-time (λ () (connect-user connection bot-name #:key bot-key))))
+    (when (or (eq? answer 'connection-closed)
+              (and (pair? answer) (eq? (car answer) 'error)))
+      (error "a bot was turned away")))
 
   ;; a placeholder seat for a match restored from disk: registered and
   ;; rejoinable like anyone else, but its connection starts closed, so the
@@ -458,7 +502,7 @@
 
   (define (ghost-connection)
     (or (unbox *ghost-connection*)
-        (let ((c (connect-to-ws)))
+        (let ((c (dial-self)))
           (ws-close! c)
           (set-box! *ghost-connection* c)
           c)))
@@ -475,12 +519,12 @@
   (define (convert-to-bot! seat-user)
     (parameterize ((current-custodian *bot-custodian*))
       (let* ((bot-name (string->symbol (format "bot-~a" (next-bot-number!))))
-             (connection (connect-to-ws)))
+             (connection (dial-self)))
         (remove-user (user-email seat-user))
         (set-user-email! seat-user bot-name)
         (set-user-connection! seat-user connection)
         (hash-set! *connected-users* bot-name seat-user)
-        (connect-user connection bot-name #:key bot-key)
+        (sign-in! connection bot-name)
         (spawn-bot bot-name connection)
         bot-name))))
 
@@ -1401,10 +1445,6 @@
     (let ((entry (assq key snap)))
       (if entry (cdr entry) default)))
 
-  (define (paused-snapshot-human-email snap)
-    (let ((entry (findf (λ (seat) (not (cdr seat))) (snap-ref snap 'members '()))))
-      (and entry (car entry))))
-
   (define (paused-expired? snap [now (current-seconds)])
     (let ((paused-at (snap-ref snap 'paused-at 0)))
       (>= (- now paused-at) (solo-pause-seconds))))
@@ -1483,7 +1523,10 @@
 
   (define (user-in-paused-match? email)
     (let ((snap (find-paused-match email)))
-      (and snap (snap-ref snap 'room))))
+      (if snap
+          (snap-ref snap 'room)
+          ;; or one that is just waking up
+          (hash-has-key? *resuming-emails* (email-key email)))))
 
   (define (paused-room? name)
     (with-paused-lock
@@ -1512,62 +1555,100 @@
   ;; fresh bots under *bot-custodian*, re-attaches the connected human user
   ;; struct in place, and waits until the new match thread has dealt the 4
   ;; cards and reached the human's turn before rejoin-snapshot replies.
+  ;; Raises an error when the bots can't be had; the match is then still there
+  ;; for the next try.
   (define (resume-paused-match! email)
     (let* ((key (email-key email))
+           (resumed (make-semaphore 0))
            (claimed
             (with-paused-lock
              (λ ()
                (let ((snap (hash-ref *paused-matches* key #f)))
                  (cond
+                   ;; a page that reloads asks again while the first is at it
+                   ((hash-ref *resuming-emails* key #f)
+                    => (λ (under-way) (cons 'resuming under-way)))
                    ((not snap) #f)
                    ((paused-expired? snap)
                     (hash-remove! *paused-matches* key)
                     (cons 'expired snap))
                    (else
                     (hash-remove! *paused-matches* key)
+                    (hash-set! *resuming-emails* key resumed)
                     (cons 'active snap))))))))
       (match claimed
         [(cons 'expired snap)
          (expire-paused-snapshot! snap 'pause-expired)
          #f]
+        [(cons 'resuming under-way)
+         (sync/timeout +resume-seconds+ (semaphore-peek-evt under-way))
+         (unless (user-in-running-game? email)
+           (resume-paused-match! email))]
         [(cons 'active snap)
-         (let* ((room (snap-ref snap 'room))
-                (started (snap-ref snap 'started (current-seconds)))
-                (hand-number (snap-ref snap 'hand 1))
-                (evens (snap-ref snap 'evens 0))
-                (odds (snap-ref snap 'odds 0))
-                (target (snap-ref snap 'target +match-target+))
-                (deck (snap-ref snap 'deck #f))
-                (online? (snap-ref snap 'online #f))
-                (human-u (or (get-user-by-email email) (make-ghost-user email)))
-                (ready-ch (make-async-channel)))
-           (set-user-hand! human-u '())
-           (drain-comm! human-u)
-           (hash-set! *resuming-emails* key #t)
-           (hash-set! *resume-waiters* key ready-ch)
-           (let ((members (map (λ (seat)
-                                 (if (cdr seat)
-                                     (create-bot-user)
-                                     human-u))
-                               (snap-ref snap 'members '()))))
-             (displayln (format "resuming paused solo match ~a for ~a at hand ~a (~a — ~a, to ~a)"
-                                room email hand-number evens odds target))
-             (hash-set! *running-games* room members)
-             (when online? (hash-set! *online-games* room #t))
-             (parameterize ((current-custodian *game-custodian*))
-               (thread (λ ()
-                         (run-match room (acting-host members (last members)) members
-                                    #:first-hand hand-number
-                                    #:evens evens
-                                    #:odds odds
-                                    #:target target
-                                    #:started-at started
-                                    #:next-deck deck))))
-             (sync/timeout 5 ready-ch)
-             (hash-remove! *resume-waiters* key)
-             (hash-remove! *resuming-emails* key)
-             #t))]
+         (dynamic-wind
+          void
+          (λ ()
+            (with-handlers ((exn:fail?
+                             (λ (e)
+                               (with-paused-lock
+                                (λ () (hash-set! *paused-matches* key snap)))
+                               (raise e))))
+              (restart-paused-match! email key snap)))
+          (λ ()
+            (hash-remove! *resume-waiters* key)
+            (hash-remove! *resuming-emails* key)
+            (semaphore-post resumed)))]
         [_ #f])))
+
+  ;; longer than the bots' connections may take, with their retries
+  (define +resume-seconds+ 30)
+
+  (define (restart-paused-match! email key snap)
+    (let* ((room (snap-ref snap 'room))
+           (started (snap-ref snap 'started (current-seconds)))
+           (hand-number (snap-ref snap 'hand 1))
+           (evens (snap-ref snap 'evens 0))
+           (odds (snap-ref snap 'odds 0))
+           (target (snap-ref snap 'target +match-target+))
+           (deck (snap-ref snap 'deck #f))
+           (online? (snap-ref snap 'online #f))
+           (ready-ch (make-async-channel))
+           (bots (make-bots! (count cdr (snap-ref snap 'members '()))))
+           ;; whoever holds the seat now that the bots, which take a moment, are here
+           (human-u (or (get-user-by-email email) (make-ghost-user email)))
+           (members (let seat ((seats (snap-ref snap 'members '())) (bots bots))
+                      (cond
+                        ((null? seats) '())
+                        ((cdar seats) (cons (car bots) (seat (cdr seats) (cdr bots))))
+                        (else (cons human-u (seat (cdr seats) bots)))))))
+      (set-user-hand! human-u '())
+      (drain-comm! human-u)
+      (hash-set! *resume-waiters* key ready-ch)
+      (displayln (format "resuming paused solo match ~a for ~a at hand ~a (~a — ~a, to ~a)"
+                         room email hand-number evens odds target))
+      (hash-set! *running-games* room members)
+      (when online? (hash-set! *online-games* room #t))
+      (parameterize ((current-custodian *game-custodian*))
+        (thread (λ ()
+                  (run-match room (acting-host members (last members)) members
+                             #:first-hand hand-number
+                             #:evens evens
+                             #:odds odds
+                             #:target target
+                             #:started-at started
+                             #:next-deck deck))))
+      (sync/timeout 5 ready-ch)
+      #t))
+
+  ;; that many bots, or an error and none
+  (define (make-bots! how-many)
+    (define made '())
+    (with-handlers ((exn:fail? (λ (e)
+                                 (for-each release-user made)
+                                 (raise e))))
+      (for ((_ how-many))
+        (set! made (cons (create-bot-user) made))))
+    made)
 
   (define start-game
     (λ (room-name)
@@ -1766,66 +1847,103 @@
                       (wait-for-next-hand host members)
                       (match-loop (add1 hand-number) evens odds)]))])))))))
 
+  ;; a running match saves its row at every hand, so one this old was lost long
+  ;; ago, and its players have moved on
+  (define +lost-after-seconds+ (* 6 3600))
+
+  ;; is this player at another table by now?
+  (define (seated-elsewhere? email)
+    (or (user-in-running-game? email)
+        (with-paused-lock (λ () (hash-has-key? *paused-matches* (email-key email))))
+        (pair? (rooms-with-member email))))
+
   ;; boot-time recovery: every resume row becomes a running match again
   ;; (or re-enters *paused-matches* when suspended for a solo player,
-  ;; without spawning idle bots until they return).
+  ;; without spawning idle bots until they return). A row that can't is
+  ;; closed for good, so no row comes back at a later start. Newest first:
+  ;; a player with two rows has left the older match.
   (define (restore-live-matches!)
-    (for-each
-     (λ (snapshot)
-       (with-handlers ((exn:fail?
-                        (λ (e)
-                          (displayln (format "restore failed: ~a"
-                                             (exn-message e))))))
-         (cond
-           [(snap-ref snapshot 'paused #f)
-            (cond
-              [(paused-expired? snapshot)
-               (displayln (format "sweeping expired paused match ~a on boot"
-                                  (snap-ref snapshot 'room)))
-               (expire-paused-snapshot! snapshot 'pause-expired)]
-              [(paused-snapshot-human-email snapshot)
-               => (λ (email)
-                    (displayln (format "restoring paused solo match ~a for ~a (hand ~a)"
-                                       (snap-ref snapshot 'room) email
-                                       (snap-ref snapshot 'hand 1)))
-                    (with-paused-lock
-                     (λ () (hash-set! *paused-matches* (email-key email) snapshot)))
-                    (ensure-pause-sweeper!))]
-              [else
-               (clear-live-match! (snap-ref snapshot 'room))])]
-           [else
-            (let* ((room (cdr (assq 'room snapshot)))
-                   (started (cdr (assq 'started snapshot)))
-                   (hand-number (cdr (assq 'hand snapshot)))
-                   (evens (cdr (assq 'evens snapshot)))
-                   (odds (cdr (assq 'odds snapshot)))
-                   ;; rows written before tables had a choice carry no target
-                   (target (let ((entry (assq 'target snapshot)))
-                             (if entry (cdr entry) +match-target+)))
-                   ;; rows from before the patterned shuffle carry no deck
-                   (deck (let ((entry (assq 'deck snapshot)))
-                           (and entry (cdr entry))))
-                   (members (map (λ (seat)
-                                   (if (cdr seat)
-                                       (create-bot-user)
-                                       (make-ghost-user (car seat))))
-                                 (cdr (assq 'members snapshot)))))
-              (displayln (format "restoring match ~a at hand ~a (~a — ~a, to ~a)"
-                                 room hand-number evens odds target))
-              (hash-set! *running-games* room members)
-              ;; an online match stays online: lost seats still go to bots
-              (when (let ((entry (assq 'online snapshot))) (and entry (cdr entry)))
-                (hash-set! *online-games* room #t))
-              (parameterize ((current-custodian *game-custodian*))
-                (thread (λ ()
-                          (run-match room (acting-host members (last members)) members
-                                     #:first-hand hand-number
-                                     #:evens evens
-                                     #:odds odds
-                                     #:target target
-                                     #:started-at started
-                                     #:next-deck deck)))))])))
-     (load-live-matches)))
+    (define oldest (- (current-seconds) +lost-after-seconds+))
+    (for ((row (reverse (load-live-rows))))
+      (match-define (cons saved-at snapshot) row)
+      (define room (snap-ref snapshot 'room))
+      (define (drop! why)
+        (displayln (format "match ~a is not restored: ~a" room why))
+        (clear-live-match! room))
+      (with-handlers ((exn:fail? (λ (e) (drop! (exn-message e)))))
+        (define humans
+          (for/list ((seat (snap-ref snapshot 'members '())) #:unless (cdr seat))
+            (car seat)))
+        (cond
+          ((or (null? humans)
+               (ormap seated-elsewhere? humans)
+               (and (< saved-at oldest) (not (snap-ref snapshot 'paused))))
+           (drop! "long over"))
+          ((snap-ref snapshot 'paused) (restore-paused-match! snapshot (car humans)))
+          (else (restore-running-match! snapshot))))))
+
+  (define (restore-paused-match! snapshot email)
+    (cond
+      ((paused-expired? snapshot)
+       (displayln (format "sweeping expired paused match ~a on boot"
+                          (snap-ref snapshot 'room)))
+       (expire-paused-snapshot! snapshot 'pause-expired))
+      (else
+       (displayln (format "restoring paused solo match ~a for ~a (hand ~a)"
+                          (snap-ref snapshot 'room) email
+                          (snap-ref snapshot 'hand 1)))
+       (with-paused-lock
+        (λ () (hash-set! *paused-matches* (email-key email) snapshot)))
+       (ensure-pause-sweeper!))))
+
+  (define (restore-running-match! snapshot)
+    (define room (snap-ref snapshot 'room))
+    (define made '()) ; the users that are only here for this match
+    (define (make! user)
+      (set! made (cons user made))
+      user)
+    (with-handlers ((exn:fail?
+                     (λ (e)
+                       (displayln (format "match ~a can't be restored: ~a"
+                                          room (exn-message e)))
+                       (hash-remove! *running-games* room)
+                       (hash-remove! *online-games* room)
+                       (for ((user made))
+                         (if (bot-user? user)
+                             (release-user user)
+                             (remove-user (user-email user))))
+                       (expire-paused-snapshot! snapshot 'other))))
+      (let* ((started (snap-ref snapshot 'started (current-seconds)))
+             (hand-number (snap-ref snapshot 'hand 1))
+             (evens (snap-ref snapshot 'evens 0))
+             (odds (snap-ref snapshot 'odds 0))
+             ;; rows written before tables had a choice carry no target
+             (target (snap-ref snapshot 'target +match-target+))
+             ;; rows from before the patterned shuffle carry no deck
+             (deck (snap-ref snapshot 'deck))
+             (members (for/list ((seat (snap-ref snapshot 'members)))
+                        (match seat
+                          ((cons _ #t) (make! (create-bot-user)))
+                          ;; someone who is here already keeps the struct their
+                          ;; connection belongs to
+                          ((cons email #f)
+                           (or (get-user-by-email email)
+                               (make! (make-ghost-user email))))))))
+        (displayln (format "restoring match ~a at hand ~a (~a — ~a, to ~a)"
+                           room hand-number evens odds target))
+        (hash-set! *running-games* room members)
+        ;; an online match stays online: lost seats still go to bots
+        (when (snap-ref snapshot 'online)
+          (hash-set! *online-games* room #t))
+        (parameterize ((current-custodian *game-custodian*))
+          (thread (λ ()
+                    (run-match room (acting-host members (last members)) members
+                               #:first-hand hand-number
+                               #:evens evens
+                               #:odds odds
+                               #:target target
+                               #:started-at started
+                               #:next-deck deck)))))))
 
   ;; everything a reconnecting client needs to redraw mid-match; #f fields
   ;; mean "not known/decided yet". Trump stays hidden from everyone but the
@@ -2390,6 +2508,26 @@
   (and (or (string? datum) (symbol? datum))
        (<= 1 (string-length (format "~a" datum)) +name-length+)))
 
+;; While a new start puts the interrupted matches back, players wait at the
+;; door: one who came in first would be told there is no match, or hold a user
+;; struct the match doesn't know. Bots connect through the same port and are what
+;; restoring waits for, so they pass. This event is ready once players may come
+;; in: when it's done, or after +hold-seconds+ at the most.
+(define +hold-seconds+ 15)
+(define *open-to-players* always-evt)
+
+(define (start-and-restore! (service-port port) #:hold-seconds (hold-seconds +hold-seconds+))
+  (define restored (make-semaphore 0))
+  (set! *open-to-players*
+        (choice-evt (semaphore-peek-evt restored)
+                    (alarm-evt (+ (current-inexact-milliseconds) (* 1000 hold-seconds)))))
+  (define stop (start-service service-port))
+  (dynamic-wind
+   void
+   restore-live-matches!
+   (λ () (semaphore-post restored)))
+  stop)
+
 ;; the player this connection already is comes again under a new name: whoever
 ;; they were gives up any seat at a table, as if they had left
 (define (forget-old-name! connection old-email)
@@ -2404,10 +2542,13 @@
     (broadcast-room-list!)))
 
 (define (connect-player! connection email pic-url key)
+  (unless (and (name? email) (bot-name? email)) (sync *open-to-players*))
   (define already (connection-player connection))
   (define new-name? (and already (name? email) (not (email=? email already))))
   (case (cond
           ((not (name? email)) 'invalid)
+          ;; gone while it waited: its cleaning up may be over already
+          ((ws-conn-closed? connection) 'gone)
           ((and new-name? (not (same-player? connection email))) 'someone-else)
           ((and new-name? (user-in-running-game? already)) 'in-match)
           ((bot-name? email) (if (equal? key bot-key) 'ok 'refused))
@@ -2552,9 +2693,11 @@
                     `(room-details ,(get-room-details (cadr message))))))
   ;; needs no user: an invite link asks before its join button shows
   ((room-status)
-   (if (and (pair? (cdr message)) (or (string? (cadr message)) (symbol? (cadr message))))
-       (room-status (cadr message))
-       '(error invalid-message)))
+   (cond
+     ((and (pair? (cdr message)) (or (string? (cadr message)) (symbol? (cadr message))))
+      (sync *open-to-players*)
+      (room-status (cadr message)))
+     (else '(error invalid-message))))
   ((add-bot-to-room)
    ;; an optional seat: the table seat the host tapped
    (let ((result (add-bot-to-room (cadr message)
@@ -2598,7 +2741,16 @@
        ;; bare symbol: an Ignored no-op, not the rejoin teardown reply
        (else 'not-in-a-game))))
 
-  ((rejoin) (rejoin-snapshot (cadr message)))
+  ((rejoin)
+   (with-handlers ((exn:fail?
+                    ;; the match is there but didn't come up: an app whose
+                    ;; connection ends asks again by itself, and one told there
+                    ;; is no match would forget it
+                    (λ (e)
+                      (displayln (format "rejoin failed: ~a" (exn-message e)))
+                      (end-connection! connection)
+                      '(error match-not-ready))))
+     (rejoin-snapshot (cadr message))))
 
   ;; Play online
   ((find-match) (find-match (cadr message)))
@@ -2650,8 +2802,7 @@
   ;; every interrupted match back on the table (its players' browsers
   ;; auto-rejoin within the grace window)
   (storage-start! (or (getenv "GAME-DB") "game.db"))
-  (define stop-service (start-service))
-  (restore-live-matches!)
+  (define stop-service (start-and-restore!))
   (printf "Server running. Hit enter to stop service.\n")
   (let ((line (read-line)))
     ;; under a container/supervisor there is no stdin: serve forever

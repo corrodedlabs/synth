@@ -28,7 +28,12 @@ Five main files with clear responsibilities:
   keyed on the stable id suffix of the email so renames keep history; bots
   never recorded). `restore-live-matches!` at boot turns rows back into
   running matches: human seats become rejoinable "ghosts" inside their
-  reconnect grace, bot seats get fresh bots.
+  reconnect grace, bot seats get fresh bots. A row that can't be restored, that was lost more than 6 hours
+  ago, or whose player is at another table by now is closed, so it can't come back at a later start.
+  `start-and-restore!` does this once the port is open, because the bots connect through it. Until it's done
+  (15 seconds at most) other players' `connect-user` and `room-status` wait for their answer.
+  A paused solo match that can't get its bots when its player returns stays paused, and their connection is
+  ended, so the app reconnects and asks again.
 
 - **`client.rkt`** — Bot client. `client-lambda` is the AI loop; per-hand memory lives in the `state` struct (hand, known trump, exposure, cards seen, must-trump obligation). The heuristics are pure, unit-tested helpers: `bid-appetite`/`choose-bid` (expected team points ≈ 14 + P/2 from the first four cards, long-suit bonus, never past 21; the opener always bids), `choose-trump-suit` (longest suit, points break ties), and `choose-play` (cheapest sufficient winner, feed a winning partner, dump low value saving tens, ruff rich tricks, call the exposure when void on a worthwhile trick, lead boss cards tracked against `seen`). `simulate-game` runs a full 4-player game for testing.
 
