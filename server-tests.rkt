@@ -82,15 +82,15 @@
   (and entry (cdr entry)))
 
 ;; a match as the server saves it while it runs; hand 3 opens at seat 2, and a
-;; paused one is at hand 1, where seat 0 opens
+;; paused one is at hand 5, where seat 0 opens
 (define (save-row! room members #:paused? (paused? #f))
   (save-live-match! room
                     `((room . ,room) (online . #f) (started . ,(- (current-seconds) 60))
-                      (hand . ,(if paused? 1 3)) (evens . -2) (odds . 1) (target . 6)
+                      (hand . ,(if paused? 5 3)) (hands-won . ,(if paused? '(1 . 3) '(0 . 2))) (evens . -2) (odds . 1) (target . 6)
                       (members . ,members) (deck . #f)
                       ,@(if paused?
                             `((paused . #t) (paused-at . ,(current-seconds)) (platform . "web")
-                              (stage . bidding) (paused-hand . 1) (humans-at-start . 1))
+                              (stage . bidding) (paused-hand . 5) (humans-at-start . 1))
                             '()))))
 
 ;; runs proc while the server's own bots can't connect to it; proc may let them
@@ -107,6 +107,7 @@
    (begin
      (putenv "GAME-PORT" (number->string test-port))
      (putenv "RECONNECT-GRACE" "30")
+     (putenv "LOBBY-HOLD-SECONDS" "0.2")
      (storage-start! test-db)
      (current-output-port (combine-output (current-output-port) log)))
 
@@ -204,6 +205,9 @@
      (check-equal? (open! a 'asha-a) 'room-created)
      (check-equal? (open! b 'asha-b) '((table-name "Asha's table (2)") room-created))
      (check-equal? (open! a 'asha-a) 'room-created "opening one's own table again keeps its name")
+
+     ;; and so does opening the second one again, which says its name again
+     (check-equal? (open! b 'asha-b) '((table-name "Asha's table (2)") room-created))
 
      ;; the second host's app only knows the name it asked for
      (send b `(add-bot-to-room ,name))
@@ -317,10 +321,7 @@
      (putenv "TURN-SECONDS" "")
      (sleep 1)
      (stop)
-     ;; two lines still name a player by their email
-     (define lines
-       (filter (λ (line) (not (regexp-match? #rx"^(cleaning up disconnected user|user .* dropped)" line)))
-               (string-split (get-output-string* log) "\n")))
+     (define lines (string-split (get-output-string* log) "\n"))
      (check-true (> (length lines) 50))
      (for ((secret (list "secret1" key "tttt" "heart" "club" "diamond" "spade" "jack" "#s(" "Sec-WebSocket")))
        (check-equal? (filter (λ (line) (string-contains? line secret)) lines) '() secret))
@@ -352,6 +353,7 @@
      (check-equal? (field snapshot 'room) 'back-room)
      (check-equal? (field snapshot 'hand-number) 3)
      (check-equal? (field snapshot 'evens) -2)
+     (check-equal? (field snapshot 'hands-won) '((evens . 0) (odds . 2)))
      (check-equal? (until connection (tagged 'room-status)) '(room-status back-room playing 4 0))
      ;; and the table reaches them: the other player leaves, and a vote is on
      (define other (join 'back-j1))
@@ -476,9 +478,9 @@
           (check-equal? (until connection (tagged 'no-running-game 'game-snapshot)) 'closed)))
        (define again (join 'wake-host))
        (check-equal? (ask again '(find-match wake-host)) '(error already-in-match))
-       (check-equal? (field (ask again '(rejoin wake-host) (tagged 'game-snapshot 'no-running-game))
-                            'room)
-                     'wake-room)
+       (define snapshot (ask again '(rejoin wake-host) (tagged 'game-snapshot 'no-running-game)))
+       (check-equal? (field snapshot 'room) 'wake-room)
+       (check-equal? (field snapshot 'hands-won) '((evens . 1) (odds . 3)))
        ;; and it isn't silent: the match can be heard
        (send again '(put-bid wake-host 16))
        (check-pred (tagged 'bid-placed) (until again (tagged 'bid-placed)))

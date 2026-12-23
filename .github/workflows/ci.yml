@@ -117,7 +117,7 @@ jobs:
           fi
       - name: Boot the game and dev servers
         run: |
-          racket server.rkt --port 8082 > /tmp/game-server.log 2>&1 &
+          env LOBBY-HOLD-SECONDS=10 racket server.rkt --port 8082 > /tmp/game-server.log 2>&1 &
           npm --prefix app run dev -- --port 5179 --strictPort > /tmp/vite.log 2>&1 &
           for i in $(seq 1 60); do nc -z localhost 8082 && break; sleep 1; done
           for i in $(seq 1 60); do curl -sf http://localhost:5179/ > /dev/null && break; sleep 1; done
@@ -137,6 +137,8 @@ jobs:
         run: node scripts/test-reconnect.mjs "http://localhost:5179/?port=8082"
       - name: test-lobby-controls
         working-directory: app
+        env:
+          HOLD: 10 # the server's LOBBY-HOLD-SECONDS
         run: node scripts/test-lobby-controls.mjs "http://localhost:5179/?port=8082"
       # these two have a game server of their own: one is killed halfway, and one has a short turn timer
       - name: test-restart

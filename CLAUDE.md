@@ -51,16 +51,21 @@ These read production. Reading is fine. Don't change anything on the fly.io mach
 | Match abandonments, per day for the last 7 days: total, leave/timeout/expired shares, hand-1 share, stage breakdown, median duration | `fly ssh console -a twenty-eight-game -C "sh /app/rows.sh abandonments 7" \| racket abandonments.rkt` |
 | Game server logs, live | `fly logs -a twenty-eight-game` |
 | Game server logs, recent only, without following | `fly logs -a twenty-eight-game --no-tail` |
+| Errors on the website, crashes and ANRs in the Android app | Sentry, projects `twenty-eight-web` and the Android one (EU region). There is no login on this machine |
 | Android crashes and ANRs, across players | Play Console → Monitor and improve → Android vitals → Crashes and ANRs |
 | One tester's crash | Their bug report (Developer options → Take bug report): `logcat` and `tombstones/` in the zip |
 
 - **Never start Racket on the fly.io machine.** It has 512 MB, and a second Racket takes 130 MB of it from the
   game. `rows.sh` prints rows with `sqlite3` there, and the summaries run here, from the root of this repo.
-- **The app sends no crash reports.** A diagnostics report goes 20 s after the table starts, after each hand
-  and on going to the background. A crash shows up only in Android vitals or in a bug report.
+- **Crashes and errors go to Sentry,** apart from the diagnostics reports. The website sends errors and, for 1
+  visit in 20, load timings (`app/src/sentry.ts`), with players taken out by `app/src/sentryScrub.ts`. The
+  Android app sends crashes, ANRs and errors only while Diagnostics is on, never from a debug build. Versions
+  0.3 to 0.7 send them whatever the switch says.
+- **A diagnostics report** goes 20 s after the table starts, after each hand and on going to the background.
 - **Reading a report:** `table` holds the GPU path and the swapchain, window and view sizes. `taps` and
   `touches` show where touches landed, and why a touch didn't count as a tap. `android/README.md`
   ("Diagnostics") lists everything in one.
 - **Where they live:** the `reports` table of `/data/game.db`, for 30 days.
 - **Keep them anonymous:** reports hold no player ID or name. Keep it that way, and change the privacy
-  policy (`app/public/privacy/index.html`) along with anything a report holds.
+  policy (`app/public/privacy/index.html`) along with anything a report holds. The same goes for Sentry: no
+  player ID, key, name or table name.

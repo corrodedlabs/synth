@@ -24,6 +24,7 @@ export interface UiCallbacks {
   // Where the top of the player's fan is on screen, or null with no cards in hand.
   readonly fanTop: () => number | null;
   readonly onStandings: (playerName: string, window?: StandingsWindow) => void;
+  readonly onStandingsClosed: () => void;
   readonly onClaimName: (playerName: string, openStandings: boolean) => void;
   readonly onAddBot: (seat?: number) => void;
   readonly onStartGame: () => void;
@@ -390,9 +391,10 @@ export class UiOverlay {
       this.show(this.resultClaimSaved);
       callbacks.onClaimName(claimed, false);
     });
-    element("leaderboard-close").addEventListener("click", () =>
-      this.hide(this.leaderboardPanel)
-    );
+    element("leaderboard-close").addEventListener("click", () => {
+      this.hide(this.leaderboardPanel);
+      callbacks.onStandingsClosed();
+    });
 
     // an invite link's one-tap entry into the named table; the offer is
     // one-shot so a failed join (or a later return to the start screen)
@@ -1444,11 +1446,9 @@ export class UiOverlay {
     return { team: this.resultTeam, title: this.resultTitle, seal: this.resultSeal };
   }
 
+  // The player's choice or the device's: GameState puts the class on for either.
   private isReducedMotion(): boolean {
-    return (
-      document.documentElement.classList.contains("reduced-motion") ||
-      Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches)
-    );
+    return document.documentElement.classList.contains("reduce-motion");
   }
 
   private stopKintsugiAnim() {

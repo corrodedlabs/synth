@@ -39,6 +39,17 @@
   status = 301
   force = true
 
+# What a page may load and talk to: its own files, the game server (VITE_SERVER_URL above) and the crash
+# reporter (src/sentry.ts). No other site may show it in a frame. The sha256 values are the pages' own inline
+# scripts; src/securityHeaders.test.ts says what to put here after one changes. See docs/deployment.md.
+[[headers]]
+  for = "/*"
+  [headers.values]
+    Content-Security-Policy = "default-src 'self'; script-src 'self' 'sha256-eVEhGz7ohMhW02pP+VRoo4Gbc0NFKiGI4Qf09rYdrPQ=' 'sha256-W6ZWWFcynxRxjpHH23pNf19CZrRV4iBcWkmqYdqjOS0=' 'sha256-SEVlGFXrSlpDK2bFoXepavqAuSDLKNOzP97kyNYUd2w=' 'sha256-aZYcSzB9nRAgNMzK6MuuM4gCdP9TomccxRZ5o7r1ZO8='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' wss://twenty-eight-game.fly.dev https://*.ingest.de.sentry.io; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+    X-Frame-Options = "DENY"
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+
 # Vite emits content-hashed filenames under /assets/, safe to cache forever.
 [[headers]]
   for = "/assets/*"

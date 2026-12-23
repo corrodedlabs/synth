@@ -198,6 +198,13 @@ await host.waitForFunction(
 );
 check("standings panel opens with an answer", true);
 await host.click("#leaderboard-close");
+// Closed before the answer comes: it must not open again by itself.
+await host.evaluate(() => {
+  document.getElementById("standings-button").click();
+  document.getElementById("leaderboard-close").click();
+});
+await host.waitForTimeout(1500);
+check("closed standings stay closed when an answer comes", !(await host.isVisible("#leaderboard-panel")));
 
 // --- invite links: a shared URL drops a friend straight into the table ---
 await openTable(host, 6);
@@ -277,12 +284,17 @@ const lateNote = await unavailableNote(late);
 check(`the failure is explained ("${lateNote}")`, lateNote.includes("was closed by its host"));
 await late.close();
 
-// --- disconnect cleanup: host makes a new table, then the tab dies ---
+// --- disconnect: host makes a new table, then the tab dies. The table waits for them for the server's
+// LOBBY-HOLD-SECONDS; pass the same number as HOLD to see it cleaned up after that ---
 await openTable(host, 6);
 const room2Link = await host.evaluate(() => window.__game.inviteLink());
 await host.close(); // simulates a closed tab / lost connection
 await guest.waitForTimeout(1500);
-check("disconnected host's table was cleaned up", await inviteIsDead(room2Link));
+check("disconnected host's table waits for them", !(await inviteIsDead(room2Link)));
+if (process.env.HOLD) {
+  await guest.waitForTimeout(Number(process.env.HOLD) * 1000);
+  check("and is cleaned up when they don't come back", await inviteIsDead(room2Link));
+}
 
 if (errors.length) {
   console.log("CONSOLE ERRORS:");

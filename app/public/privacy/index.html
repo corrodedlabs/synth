@@ -27,14 +27,16 @@
   <body>
     <main>
       <h1>Privacy policy</h1>
-      <p class="date">Twenty-Eight, on the web at 28.corrodedlabs.com and on Android. Effective 21 December 2026.</p>
+      <p class="date">Twenty-Eight, on the web at 28.corrodedlabs.com and on Android. Effective 23 December 2026.</p>
 
       <p>
         Twenty-Eight is a card game run by Corroded Labs ("we"). This policy covers the website at
         <a href="https://28.corrodedlabs.com">28.corrodedlabs.com</a> and the Android app
         <code>com.respawnfi.twentyeight</code>. The short version: there are no accounts, no ads and no tracking.
-        We keep what the game needs to seat you at a table and keep score, and, from the Android app,
-        diagnostics that help us fix problems on phones we don't have. You can turn those off.
+        We keep what the game needs to seat you at a table and keep score. When something breaks, an error
+        report goes to a service called Sentry, and the Android app sends diagnostics that help us fix problems
+        on phones we don't have. <a href="#error-reports">Error reports</a> says what is in them and how to turn
+        them off.
       </p>
 
       <h2>What we collect</h2>
@@ -80,7 +82,13 @@
             miss. Each report gets its own random ID and carries no player ID or name, so it isn't linked to
             you. The app sends one when the table starts, after each hand and when you leave the app, at most
             once a minute. Turn them off under <em>Diagnostics</em> in the game's menu. The website sends
-            none.</td>
+            none of these.</td>
+        </tr>
+        <tr>
+          <td><strong>Error reports and loading times</strong>, from the website and the Android app, sent to
+            Sentry</td>
+          <td>To find out that the game broke, and why. <a href="#error-reports">Error reports</a> below lists
+            what they hold.</td>
         </tr>
         <tr>
           <td><strong>How long a Play online search took</strong>: when it started, how long it waited, how
@@ -96,8 +104,47 @@
         </tr>
       </table>
       <p>
-        We don't collect your email address, phone number, contacts, location, photos, advertising ID or
-        device identifiers. The Android app asks only for internet access.
+        We don't collect your email address, phone number, contacts, location, photos or advertising ID.
+        The Android app asks only for internet access. Its versions 0.3 to 0.7 give each installation a random ID
+        in error reports, described next.
+      </p>
+
+      <h2 id="error-reports">Error reports</h2>
+      <p>
+        We use <a href="https://sentry.io/privacy/">Sentry</a>, a service run by Functional Software, Inc., to
+        learn about errors and slow loading. The reports go to Sentry's servers in the European Union
+        (Frankfurt, Germany).
+      </p>
+      <p>
+        <strong>The website</strong> sends a report when the game's page hits an error: the error and the place in our
+        code where it happened, the page's address without anything after a ? or #, your browser and its version,
+        the time, the version of the site, and which buttons were pressed before it, without what they said. In
+        about 1 visit in 20 it also sends how long the page took to load, with your browser and a few facts that
+        affect speed, such as the kind of connection and the number of processors. Before anything is sent, the page
+        takes out your player ID, key and name, the other players' and the table's name. It uses no cookies
+        and sets no ID to recognise you by.
+      </p>
+      <p>
+        <strong>The Android app</strong> sends a report when it crashes, stops responding or hits an error: the
+        error and where in the code it happened, what the app was doing just before, the app's version, your
+        phone's make, model and Android version, and its state at the time, such as memory, storage, battery,
+        language and time zone. In about 1 start in 10 it also sends how long the app took to start.
+      </p>
+      <ul>
+        <li><strong>Versions after 0.7</strong> send these only while <em>Diagnostics</em> is on in the game's
+          menu. They take out your player ID, key and name, and keep no lasting ID for your installation.</li>
+        <li><strong>Versions 0.3 to 0.7</strong> send them even with <em>Diagnostics</em>
+          off, with a random ID that stays the same until you uninstall the app or clear its data. It isn't your
+          player ID. To stop them, update the app from Google Play or uninstall it.</li>
+      </ul>
+      <p>
+        Sentry's servers see your IP address when a report arrives, as any server does. We've set the game not to ask
+        Sentry to record it.
+      </p>
+      <p>
+        <strong>To turn them off</strong> on Android, update the app and switch <em>Diagnostics</em> off in the
+        game's menu. The website has no switch, but the game works the same with Sentry blocked: a content
+        blocker that stops <code>sentry.io</code> stops the reports.
       </p>
 
       <h2>What stays on your device</h2>
@@ -120,7 +167,7 @@
         <tr><th>Service</th><th>What it does</th></tr>
         <tr><td><a href="https://fly.io/legal/privacy-policy">Fly.io</a></td><td>Hosts the game server and its database, in Singapore.</td></tr>
         <tr><td><a href="https://www.netlify.com/privacy/">Netlify</a></td><td>Serves the website.</td></tr>
-        <tr><td><a href="https://policies.google.com/privacy">Google Fonts</a></td><td>Serves the website's typeface. Your browser fetches it from Google, which sees your IP address.</td></tr>
+        <tr><td><a href="https://sentry.io/privacy/">Sentry</a></td><td>Receives the <a href="#error-reports">error reports and loading times</a> from the website and the Android app, in the European Union.</td></tr>
         <tr><td><a href="https://policies.google.com/privacy">Google Play</a></td><td>Distributes the Android app, under Google's own policy.</td></tr>
       </table>
       <p>
@@ -134,7 +181,8 @@
         A match in progress is saved so it survives server restarts (and solo-vs-bot matches can pause for up to
         6 hours if you leave the app), and is removed when the match ends or expires.
         Match results, your name, your matches played and won and the scrambled copy of your key are kept until you ask
-        us to delete them. Diagnostics reports, search timings and unfinished-match summaries are deleted after 30 days. Data on your device stays until you
+        us to delete them. Diagnostics reports, search timings and unfinished-match summaries are deleted after 30 days. Sentry deletes error reports and
+        loading times after at most 90 days. Data on your device stays until you
         clear the site's data or uninstall the app.
       </p>
 

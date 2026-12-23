@@ -16,7 +16,9 @@ suites, headless — on each push.
 2. **Frontend unit** — `cd app && npm test` (vitest: sexpr/protocol codecs,
    game model reducer and play-legality rules).
 3. **Server integration** — `raco test -t tests.rkt` (boots a server on port
-   18081, or `TEST-PORT`, so it never collides with a dev server).
+   18081, or `TEST-PORT`, so it never collides with a dev server). Set that with
+   `env TEST-PORT=… racket -l- raco test -t tests.rkt`: shells, and the `raco`
+   script, drop a variable with a hyphen in its name.
    Play online scenarios set short search waits through the `SEARCH-WAIT-*`
    env vars. `raco test -t server-tests.rkt` runs the same way, and covers the
    server itself: limits, starting again with matches in the database, the
@@ -43,6 +45,7 @@ suites, headless — on each push.
    HEADED=1 node scripts/test-prompt-clearance.mjs "http://localhost:5179/?port=8082"  # CI: a few sizes
    HEADED=1 node scripts/test-text-clearance.mjs "http://localhost:5179/?port=8082"  # local only
    HEADED=1 node scripts/test-domain-move.mjs    http://localhost:4173  # after npm run build && npx vite preview --port 4173
+   HEADED=1 node scripts/test-security-headers.mjs 8082 4180  # after VITE_SERVER_URL=wss://twenty-eight-game.fly.dev/test npm run build
    HEADED=1 node scripts/test-restart.mjs        "http://localhost:5179/?port=8083"  # starts its own server: nothing on 8083
    HEADED=1 node scripts/test-turn-timer.mjs     "http://localhost:5179/?port=8084"  # server with TURN-SECONDS=15
    HEADED=1 node scripts/test-layout-matrix.mjs  "http://localhost:5179/?port=8082" "http://localhost:5179/?port=8083"  # local only
@@ -66,8 +69,9 @@ suites, headless — on each push.
    - `test-lobby-controls.mjs` — standings panel, invite links (the seats
      left under the join button; a closed or unknown table's link saying why
      with no join offered; an invite that goes stale while open recovering to
-     the start screen with the reason), kick bot/human, leave, close table,
-     disconnect cleanup.
+     the start screen with the reason), kick bot/human, leave, close table, and
+     a disconnected host's table waiting for them. `HOLD=10`, with the server at
+     `LOBBY-HOLD-SECONDS=10`, also checks that it closes after that.
    - `test-multi-tables.mjs` — two concurrent tables; the guest joins table B
      by its invite link (there is no room browser any more).
    - `test-play-online.mjs` — two pages search together and become partners
@@ -85,7 +89,12 @@ suites, headless — on each push.
    - `test-domain-move.mjs` — serves both names, respawnfi.com and
      28.corrodedlabs.com, from a local build: an old visitor's saved settings
      reach the new name on the way in, and don't overwrite settings already
-     there. No game server needed.
+     there. A hand-over link from anywhere else saves nothing. No game server
+     needed.
+   - `test-security-headers.mjs` — LOCAL ONLY: serves the build under its real
+     names with the headers from `netlify.toml`, all of it on this computer,
+     and plays a hand: the browser may report nothing blocked, on the game's
+     page or any other.
    - `test-text-clearance.mjs` — LOCAL ONLY (about 6 minutes): plays real bot
      hands at phone sizes (real mobile emulation) and a few desktop ones, and
      every 80 ms checks that no text lies on a card (still, in flight, being

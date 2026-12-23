@@ -60,8 +60,8 @@ export class GameState {
   private turnClockTick: number | null = null;
   // our time ran out, and the card the server plays for us is on its way
   private playedForUs = false;
-  // true when the player opened Standings and expects the reply on screen
-  private standingsPending = false;
+  // the player opened Standings and hasn't closed them: replies go on screen
+  private standingsOpen = false;
   private lighting: Lighting;
   private table: Table;
   private hand: Hand;
@@ -168,6 +168,9 @@ export class GameState {
       onEmote: (emote) => this.session?.sendEmote(emote),
       fanTop: () => this.hand.fanScreenTop(this.sceneManager.domElement),
       onStandings: (name, window) => this.showStandings(name, window),
+      onStandingsClosed: () => {
+        this.standingsOpen = false;
+      },
       onClaimName: (name, openStandings) => this.claimPlayerName(name, openStandings),
       onAddBot: (seat) => this.session?.addBot(seat),
       onStartGame: () => this.session?.startGame(),
@@ -631,7 +634,7 @@ export class GameState {
 
   // The standings panel: ask over the live session, or connect for it.
   public showStandings(playerName: string, window: StandingsWindow = "week") {
-    this.standingsPending = true;
+    this.standingsOpen = true;
     this.startSession(playerName, "standings", undefined, undefined, undefined, window);
   }
 
@@ -642,7 +645,7 @@ export class GameState {
     if (openStandings) {
       this.showStandings(clean, this.session?.standingsWindow ?? "week");
     } else {
-      this.standingsPending = false;
+      this.standingsOpen = false;
       this.session?.claimName(clean);
     }
   }
@@ -693,7 +696,7 @@ export class GameState {
           if (this.model.phase === "finished") {
             this.ui.updateMatchOverStandings(data, this.lastMatchEarnedPts);
           }
-          if (!this.standingsPending) return;
+          if (!this.standingsOpen) return;
           this.ui.clearStatus("Connecting…");
           this.ui.showStandings(data);
         },

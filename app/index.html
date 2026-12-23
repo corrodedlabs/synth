@@ -3,10 +3,24 @@
   <head>
     <meta charset="UTF-8" />
     <script>
+      // Errors from before the error reporter has loaded are kept, and sentry.ts reports them once it has.
+      window.__earlyErrors = [];
+      (function () {
+        function keep(error) {
+          var kept = window.__earlyErrors;
+          if (kept && kept.length < 10) kept.push({ at: Date.now(), error: error });
+        }
+        window.addEventListener("error", function (e) { keep(e.error || e.message); });
+        window.addEventListener("unhandledrejection", function (e) { keep(e.reason); });
+      })();
+    </script>
+    <script>
       // The game moved here from respawnfi.com. A browser keeps saved settings per site, so the old name's
       // home page carries the player's (the game28- keys: their name, their seat's id, an unfinished match)
       // in the part after #, which never reaches a server. The new name takes each one only when it has
-      // none of its own, then drops the # from the address. netlify/lib/domain-move.ts sends everything else.
+      // none of its own, and only from a visit the browser says came from the old name: a link anywhere else
+      // can't fill them in. Either way it drops the # from the address. netlify/lib/domain-move.ts sends
+      // everything else.
       (function () {
         var PREFIX = "game28-";
         try {
@@ -23,6 +37,7 @@
           var found = /^#handover=(.+)$/.exec(location.hash);
           if (!found) return;
           history.replaceState(null, "", location.pathname + location.search);
+          if (!/^https:\/\/(www\.)?respawnfi\.com\//.test(document.referrer)) return;
           var data = JSON.parse(decodeURIComponent(found[1]));
           for (var name in data) {
             if (name.indexOf(PREFIX) === 0 && typeof data[name] === "string" && localStorage.getItem(name) === null)
@@ -986,7 +1001,8 @@
           <li>Follow the led suit if you can. If you can't, play anything — or reveal the trump to start trumping.</li>
           <li>Highest card of the led suit wins the trick; once trump is revealed, trumps beat everything.</li>
           <li>Make at least your bid in points and your team wins the hand — fall short and you're <i>set</i>.</li>
-          <li>Each hand moves the bidders' match score: bids under 20 are worth +1 (−1 if set), 20 and up +2 (−2). First team to +6 wins the match; the deal passes around the table.</li>
+          <li>Each hand moves the bidders' match score: bids under 20 are worth +1 (−1 if set), 20 and up +2 (−2). The deal passes around the table.</li>
+          <li>First team to <b>+2</b> wins a Quick match, <b>+6</b> a Classic one. Fall to <b>−2</b> (Quick) or <b>−6</b> (Classic) and your team loses the match.</li>
         </ul>
         <a id="help-full-rules" href="/rules/" target="_blank" rel="noopener">Full rules, with examples</a>
         <button id="help-close" type="button">Close</button>
