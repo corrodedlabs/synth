@@ -86,6 +86,10 @@ whole table. A new one that carries a value needs a line there.
 - `read-message` reads plain names, numbers, strings, `#t`, `#f` and cards, and refuses the rest of what Racket's
   reader takes. A client that sends anything new needs a look at `+message+`.
 
+**Health check.** `GET /health` on the game's port makes a table with a bot at it and takes it down again
+(`try-a-table`), so it fails when a lock, the bots or the database is stuck, which an open port doesn't show.
+Players never see that table, nothing is recorded, and an answer is kept for 10 seconds.
+
 **Logs** name what was sent and by whom, never what was in it: `put-bid from player k3x9ab`. Use `log-name`,
 `message-type` and `error-text` for anything new, so that no card, trump, player id or key gets into them. A
 player's name in the logs changes when the server restarts.

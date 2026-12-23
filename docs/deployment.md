@@ -10,7 +10,7 @@ region sin).
 ## Auto-deploy
 
 Every push to `master` that passes CI deploys itself
-(`.github/workflows/deploy.yml`): backend first, then a WebSocket check, then
+(`.github/workflows/deploy.yml`): backend first, then a WebSocket check and a health check, then
 the frontend. If the backend or its check fails, the frontend is not deployed.
 Re-run a deploy of `master` from the Actions tab ("Deploy" → "Run workflow"),
 which skips the CI gate.
@@ -68,6 +68,9 @@ Notes:
   fly — change it if taken, and update `VITE_SERVER_URL` to match.
 - Verify after deploy: `fly logs` should show `port is 8080`, and
   `wss://<app>.fly.dev/test` should accept a WebSocket connection.
+  `https://<app>.fly.dev/health` answers `ok` once a table can be made, and
+  503 with the reason when it can't. fly.io asks it every minute (`[checks]` in
+  `fly.toml`): `fly checks list -a <app>`.
 - The in-process bots dial back into the server via `GAME-PORT`, which the
   `--port` flag sets automatically — nothing to configure.
 - Clients ping every 25 s, so fly's proxy will not cull quiet lobby sockets.

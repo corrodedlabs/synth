@@ -12,6 +12,7 @@
 (provide storage-start!
          storage-stop!
          storage-running?
+         storage-answers?
          save-live-match!
          clear-live-match!
          load-live-matches
@@ -158,6 +159,10 @@
                         (else (run-job connection job)
                               (loop)))))))
         (displayln (format "storage ready at ~a" db-path))))))
+
+;; does the database answer? #f when storage is off
+(define (storage-answers?)
+  (ask #f (λ (c) (= 1 (query-value c "SELECT 1")))))
 
 ;; mainly for tests: flush pending writes and release the file
 (define (storage-stop!)

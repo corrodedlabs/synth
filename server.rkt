@@ -12,6 +12,7 @@
 
 (provide start-service
          start-and-restore!
+         health-seconds
          restore-live-matches!
          ;; for tests
          address-key
@@ -434,9 +435,9 @@
   ;; closes a user's connection (bots only have a server-side one) and
   ;; forgets them entirely
   (define (release-user u)
+    (remove-user (user-email u))
     (with-handlers ((exn:fail? void))
-      (ws-close! (user-connection u)))
-    (remove-user (user-email u)))
+      (ws-close! (user-connection u))))
 
   (define *bot-counter* (box 0))
 
@@ -619,8 +620,11 @@
   (define (get-room-details host-email)
     (game-room->list (hash-ref *game-rooms* host-email)))
 
+  ;; a bot hosts only the health check's table, which is nobody's to join
   (define (get-active-rooms)
-    (map game-room->list (hash-values *game-rooms*)))
+    (for/list ((room (hash-values *game-rooms*))
+               #:unless (bot-user? (game-room-host room)))
+      (game-room->list room)))
 
   (define find-room-by-name
     (λ (room-name)
@@ -2525,6 +2529,68 @@
 (define +hold-seconds+ 15)
 (define *open-to-players* always-evt)
 
+;; --- health check ---
+;;
+;; "The port is open" says little: the locks, the bots or the database may be
+;; stuck behind it. So /health makes a table with a bot at it, as a player
+;; would, and takes it down again. Nobody sees the table and nothing is
+;; recorded. An answer is good for (health-seconds), so asking often costs
+;; nothing. A check that hangs is left to it, never killed: it may hold a lock.
+
+(define health-seconds (make-parameter 10))
+(define +health-patience+ 5)
+
+(struct probe (started-ms thread problem)) ; problem: a box, #f when all is well
+
+(define *last-probe* #f)
+(define *probe-lock* (make-semaphore 1))
+
+;; #f, or what is wrong
+(define (health)
+  (cond
+    ((not (sync/timeout 0 *open-to-players*)) "putting matches back after a restart")
+    (else
+     (let ((current (call-with-semaphore *probe-lock* current-probe!)))
+       (if (sync/timeout +health-patience+ (thread-dead-evt (probe-thread current)))
+           (unbox (probe-problem current))
+           "making a table takes too long")))))
+
+(define (current-probe!)
+  (define last *last-probe*)
+  (unless (and last
+               (or (thread-running? (probe-thread last))
+                   (< (- (now-ms) (probe-started-ms last)) (* 1000 (health-seconds)))))
+    (let ((problem (box "the health check broke off")))
+      (set! *last-probe*
+            (probe (now-ms)
+                   (detached
+                    (λ ()
+                      (set-box! problem
+                                (with-handlers ((exn:fail? error-text))
+                                  (try-a-table)))))
+                   problem))))
+  *last-probe*)
+
+(define (try-a-table)
+  (define host (create-bot-user))
+  (define name (format "health-check-~a" (user-email host)))
+  (dynamic-wind
+   void
+   (λ ()
+     (add-game-room (user-email host) name #f)
+     (with-search-lock void)
+     (cond
+       ((not (eqv? 2 (length (or (add-bot-to-game-room name) '())))) "no bot came to the table")
+       ((not (storage-answers?)) "the database doesn't answer")
+       (else #f)))
+   (λ ()
+     (define room (find-room-by-name name))
+     (when room
+       (close-room! room)
+       (forget-seats! name)
+       (for-each release-user (remq host (game-room-members room))))
+     (release-user host))))
+
 (define (start-and-restore! (service-port port) #:hold-seconds (hold-seconds +hold-seconds+))
   (define restored (make-semaphore 0))
   (set! *open-to-players*
@@ -2803,7 +2869,7 @@
     [() (start-service port)]
     [(service-port)
      (begin0
-       (listen! connection-handler #:port service-port #:health (λ () #f))
+       (listen! connection-handler #:port service-port #:health health)
        (displayln (format "port is ~a" service-port)))]))
 
 

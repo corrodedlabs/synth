@@ -184,6 +184,52 @@
 
      (stop))
 
+   ;; --- health ---
+
+   (test-case "the health check makes a table, and nobody notices"
+     (define stop (start-service test-port))
+     (define onlooker (join 'onlooker))
+     (define before (get-connected-users-email))
+     (get-output-string* log)
+     (check-equal? (health) '(200 "ok"))
+     ;; a table was made for it, with a bot or two signing in, once for both
+     (check-equal? (health) '(200 "ok"))
+     (check-equal? (length (regexp-match* #rx"connect-user from" (get-output-string* log))) 2)
+     (check-equal? (get-connected-users-email) before)
+     (check-equal? (ask onlooker '(get-active-rooms) (tagged 'active-rooms)) '(active-rooms ()))
+     (check-equal? (ask onlooker '(ping)) 'pong)
+     (stop)
+     ;; it says so when tables can't be made, and when they can again
+     (health-seconds 0)
+     (define stop-again (start-service test-port))
+     (check-equal? (car (with-no-way-in (λ (_) (health)))) 503)
+     (check-equal? (health) '(200 "ok"))
+     (storage-stop!)
+     (check-equal? (health) '(503 "the database doesn't answer"))
+     (storage-start! test-db)
+     (check-equal? (health) '(200 "ok"))
+     (ws-close! onlooker)
+     (stop-again))
+
+   (test-case "a server that is putting matches back isn't healthy yet"
+     (save-row! 'busy-room '((busy-host . #f) (b . #t) (b . #t) (b . #t)))
+     (define-values (starting answer)
+       (with-no-way-in
+        (λ (way-in!)
+          (define starting (thread-result (λ () (start-and-restore! test-port))))
+          (sleep 0.5)
+          (define answer (health))
+          (way-in!)
+          (values starting answer))))
+     (check-equal? (car answer) 503)
+     (define stop (sync starting))
+     (check-equal? (health) '(200 "ok"))
+     (define connection (join 'busy-host))
+     (send connection '(leave-game busy-host))
+     (until connection (tagged 'game-aborted))
+     (ws-close! connection)
+     (stop))
+
    ;; --- logs ---
 
    (test-case "the logs say who sent what, and nothing that is anyone's own"

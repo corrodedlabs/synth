@@ -64,6 +64,17 @@ jobs:
           done
           echo "WebSocket endpoint did not come back after deploy"
           exit 1
+      # An open port isn't a working game: /health makes a table with a bot and takes it down again.
+      - name: Check a table can be made
+        run: |
+          for i in $(seq 1 12); do
+            answer=$(curl -sS --max-time 10 -w ' (HTTP %{http_code})' https://twenty-eight-game.fly.dev/health || true)
+            if [ "$answer" = "ok (HTTP 200)" ]; then echo "a table can be made"; exit 0; fi
+            echo "attempt $i: $answer"
+            sleep 10
+          done
+          echo "The server is up but can't make a table"
+          exit 1
 
   frontend:
     name: Frontend (Netlify)
