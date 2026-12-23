@@ -139,6 +139,9 @@ private val SHORT_PORTRAIT = 700.dp   // below this, the prompts run out of room
 private val SHORT_RESULT = 420.dp     // below this, a phone on its side, the result panels tighten up to fit
 private val TINY_PORTRAIT = 600.dp    // below this, the bids have to get flatter still to leave the side seats showing
 private val BID_MIN_WIDTH = 36.dp     // the narrowest a bid button gets
+private val BID_NARROWEST = 32.dp     // and in the upright layout, where seven of them span the narrowest phone
+private val BID_SIDEWAYS = 540.dp     // a landscape window narrower than this has no room for the stakes beside the bids
+private val BID_LOWEST = 120.dp       // the bids never get flatter than this: they scroll
 private val BID_ONE_ROW = 760.dp      // a landscape screen this wide has room for every bid on one row
 private const val SIDEWAYS_FAN_TOP = 0.74f // a phone on its side: where the fan starts, as a fraction of the height
 private val HANDLE_CLEARANCE = 16.dp  // below a tablet's window handle
@@ -285,6 +288,10 @@ internal fun PlayOverlay(controller: GameController, onHelp: () -> Unit = {}) {
                 SansTxt(hint, size = 14, weight = FontWeight.W500, color = PaperLight, maxLines = 1)
             }
         }
+        // A small split-screen window can be wider than tall and still too narrow for the sideways bids. The upright
+        // ones go there from below the score down to the fan, over the seats, and scroll if need be.
+        val cramped = landscape && width < BID_SIDEWAYS
+        val crampedTop = 78.dp
         when (pending) {
             is PendingRequest.Bid -> BidPanel(
                 minBid = pending.minBid,
@@ -293,15 +300,21 @@ internal fun PlayOverlay(controller: GameController, onHelp: () -> Unit = {}) {
                 matchUs = model.matchUs,
                 matchThem = model.matchThem,
                 matchTarget = model.matchTarget,
-                landscape = landscape,
+                landscape = landscape && !cramped,
+                score = !cramped,  // the one at the top still shows, and there's no room to say it twice
                 rowHeight = when {
                     landscape -> if (width < BID_ONE_ROW) 40.dp else 42.dp
                     height < TINY_PORTRAIT -> 34.dp
                     height < SHORT_PORTRAIT -> 40.dp
                     else -> 42.dp
                 },
-                modifier = promptPlace,
+                modifier = if (cramped) Modifier.align(Alignment.TopCenter).padding(top = crampedTop) else promptPlace,
                 maxWidth = width,
+                maxHeight = when {
+                    cramped -> height * SIDEWAYS_FAN_TOP - crampedTop
+                    promptTop != null -> height - promptTop - 8.dp
+                    else -> height * (1 - fanTopFromBottom(width, height)) - 8.dp
+                }.coerceAtLeast(BID_LOWEST),
                 onBid = controller::bid,
                 onPass = controller::pass,
             )
@@ -338,7 +351,8 @@ internal fun PlayOverlay(controller: GameController, onHelp: () -> Unit = {}) {
         if (model.phase == GamePhase.BIDDING || model.phase == GamePhase.CHOOSING_TRUMP) {
             controller.bidNotes.forEach { note ->
                 // Our own note would land on the prompt, which already says where the bid stands.
-                if (note.seat != 0 || pending == null) {
+                // In a cramped window all of them would: the prompt covers the seats.
+                if ((note.seat != 0 || pending == null) && !(cramped && pending != null)) {
                     key(note.seat, note.text) {
                         BidNoteAt(note.text, spots[note.seat], note.seat, landscape, width, height, insetLeft, insetRight, onLand = controller::thump)
                     }
@@ -977,9 +991,11 @@ private fun BidPanel(
     matchThem: Int,
     matchTarget: Int,
     landscape: Boolean,
+    score: Boolean,
     rowHeight: Dp,
     modifier: Modifier,
     maxWidth: Dp,
+    maxHeight: Dp,
     onBid: (Int) -> Unit,
     onPass: () -> Unit,
 ) {
@@ -1066,7 +1082,8 @@ private fun BidPanel(
         }
     }
 
-    Panel(modifier.width(panelWidth).testTag("bid-panel"), padding = padding, entering = true) {
+    Panel(modifier.width(panelWidth).heightIn(max = maxHeight).testTag("bid-panel"), padding = padding, entering = true) {
+      Column(Modifier.verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
         if (landscape) {
             // A phone on its side has little height over the hand: what's at stake stands beside the scale, and
             // Pass ends its last row.
@@ -1074,7 +1091,7 @@ private fun BidPanel(
             val columns = minOf(
                 values.size + if (opening) 0 else 2,
                 ((panelWidth - padding * 2 - side - 8.dp + BID_GAP) / (BID_MIN_WIDTH + BID_GAP)).toInt(),
-            )
+            ).coerceAtLeast(1)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.width(side), horizontalAlignment = Alignment.CenterHorizontally) {
                     Context(Modifier.fillMaxWidth(), TextAlign.Center)
@@ -1100,11 +1117,13 @@ private fun BidPanel(
                     if (passOwnRow) PassButton(pass, Modifier.fillMaxWidth().heightIn(min = rowHeight))
                 }
             }
-            return@Panel
+            return@Column
         }
         // Upright: compact match pill, then a single header row (title + stakes on left, confirm/pass on right) over the tile grid.
-        MatchScorePill(matchUs, matchThem, matchTarget, compact = true)
-        Spacer(Modifier.size(if (short) 4.dp else 6.dp))
+        if (score) {
+            MatchScorePill(matchUs, matchThem, matchTarget, compact = true)
+            Spacer(Modifier.size(if (short) 4.dp else 6.dp))
+        }
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1115,12 +1134,14 @@ private fun BidPanel(
             if (!opening) PassButton(pass, Modifier.widthIn(min = 64.dp))
         }
         Spacer(Modifier.size(if (short) 4.dp else 7.dp))
-        values.chunked(7).forEach { row ->
+        val perRow = ((panelWidth - padding * 2 + BID_GAP) / (BID_NARROWEST + BID_GAP)).toInt().coerceIn(1, 7)
+        values.chunked(perRow).forEach { row ->
             Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(BID_GAP)) {
                 row.forEach { tile(it) }
-                repeat(7 - row.size) { Spacer(Modifier.weight(1f)) }
+                repeat(perRow - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
+      }
     }
 }
 
