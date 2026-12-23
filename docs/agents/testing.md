@@ -10,13 +10,19 @@ suites, headless — on each push.
    resolution incl. trump-exposure timing, scoring), `raco test client.rkt`
    (bot bidding/trump/play heuristics), and `raco test storage.rkt`
    (persistence rows, history, leaderboard, search log), plus the two
-   read-only report scripts, `raco test reports.rkt searches.rkt`.
+   read-only report scripts, `raco test reports.rkt searches.rkt`, and
+   `raco test listener.rkt` (limits on what a connection may send).
 2. **Frontend unit** — `cd app && npm test` (vitest: sexpr/protocol codecs,
    game model reducer and play-legality rules).
 3. **Server integration** — `raco test -t tests.rkt` (boots a server on port
    18081, or `TEST-PORT`, so it never collides with a dev server).
    Play online scenarios set short search waits through the `SEARCH-WAIT-*`
-   env vars.
+   env vars. `raco test -t server-tests.rkt` runs the same way, and covers the
+   server itself: limits, starting again with matches in the database, the
+   health check and the logs.
+   To choose the port, start Racket directly:
+   `env TEST-PORT=18090 racket -l- raco test -t tests.rkt`. `raco` is a shell
+   script on Linux, and the shell drops a variable with a `-` in its name.
 4. **Browser end-to-end** — Playwright scripts under `app/scripts/`, run from
    `app/` with both servers up (`racket server.rkt --port 8082` and
    `npm run dev -- --port 5179`; pass the page URL as the argument).

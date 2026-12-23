@@ -57,8 +57,9 @@
 (define *connection-platforms* (make-hasheq))
 
 (define (remember-connection-platform! connection platform)
-  (when (or (string? platform) (symbol? platform))
-    (hash-set! *connection-platforms* connection (format "~a" platform))))
+  (define name (format "~a" platform))
+  (when (member name '("web" "android"))
+    (hash-set! *connection-platforms* connection name)))
 
 (define (connection-platform connection)
   (hash-ref *connection-platforms* connection "unknown"))
@@ -1889,6 +1890,7 @@
 (require 'room)
 (require 'game)
 (require (only-in "./game.rkt" suits))
+(require "./listener.rkt")
 (require "./storage.rkt")
 
 (define (email=? a b)
@@ -2262,7 +2264,10 @@
 ;; User messages:
 ;; 
 ;; (connect-user <email> <pic-url> [<key>]) => connect a new user to the
-;;   system, and make this connection theirs. <key> is a random secret the app
+;;   system, and make this connection theirs for good: another player needs a
+;;   connection of their own (error not-your-player). The same player may come
+;;   again under a new name, but not during a match (error already-in-match).
+;;   <key> is a random secret the app
 ;;   made on the device: the first one an id arrives with is the id's for good
 ;;   (claim-player-id! in storage.rkt), and without it the answer is
 ;;   (error wrong-player-key). Bots' names are the server's own. An address
@@ -2377,9 +2382,34 @@
        '(error not-host))
       (else #f))))
 
+;; an email or the name of a table, as a message may carry it. The apps' own
+;; are far shorter; these are kept, and sent to other players.
+(define +name-length+ 200)
+
+(define (name? datum)
+  (and (or (string? datum) (symbol? datum))
+       (<= 1 (string-length (format "~a" datum)) +name-length+)))
+
+;; the player this connection already is comes again under a new name: whoever
+;; they were gives up any seat at a table, as if they had left
+(define (forget-old-name! connection old-email)
+  (define old (findf (λ (u) (email=? (user-email u) old-email))
+                     (users-with-connection connection)))
+  (when old
+    (define email (user-email old))
+    (drop-searcher! email 'cancelled)
+    (for ((room (rooms-with-member email)))
+      (depart-room! room email))
+    (remove-user email)
+    (broadcast-room-list!)))
+
 (define (connect-player! connection email pic-url key)
+  (define already (connection-player connection))
+  (define new-name? (and already (name? email) (not (email=? email already))))
   (case (cond
-          ((not (or (string? email) (symbol? email))) 'invalid)
+          ((not (name? email)) 'invalid)
+          ((and new-name? (not (same-player? connection email))) 'someone-else)
+          ((and new-name? (user-in-running-game? already)) 'in-match)
           ((bot-name? email) (if (equal? key bot-key) 'ok 'refused))
           (else
            (claim-player-id! email key
@@ -2388,6 +2418,8 @@
                                (allow-unproven-id? (connection-address connection)
                                                    (email->player-id email))))))
     ((ok)
+     (when new-name? (forget-old-name! connection already))
+     (when (bot-name? email) (unlimited-rate! connection))
      (hash-set! *connection-players* connection (format "~a" email))
      (set-user-platform! email (connection-platform connection))
      (set-user-protocol! email (connection-protocol connection))
@@ -2395,20 +2427,34 @@
      (connect-new-user connection email pic-url))
     ((refused) '(error wrong-player-key))
     ((invalid) '(error invalid-message))
+    ((someone-else) '(error not-your-player))
+    ((in-match) '(error already-in-match))
     ((too-many) '(error too-many-players))
     (else '(error user-not-connected))))
+
+;; Only what the apps send is read: lists of plain names, numbers, strings, #t,
+;; #f and cards (#s(…)). Racket's reader takes much more, and some of it is
+;; short to write and endless to read.
+(define +message+
+  #px"^(?:[^\"#|;\\\\]|\"(?:[^\"\\\\]|\\\\.)*\"|#[tf]|#s\\()*$")
+
+;; the message, or #f when it isn't one
+(define (read-message text)
+  (and (regexp-match? +message+ text)
+       (let ((message (read (open-input-string text))))
+         (and (pair? message) (symbol? (car message)) message))))
 
 (define (dispatch connection message)
   (with-handlers ((exn:fail? (λ (e)
                                (displayln (format "dispatch error: ~a" (exn-message e)))
                                `(error ,(exn-message e)))))
     (let ((text message)
-          (message (read (open-input-string message))))
+          (message (read-message message)))
       (displayln (format "message is ~a" (loggable-message message text)))
-      (define refusal (sender-error connection message))
-      (if refusal
-          refusal
-          (answer-message connection message)))))
+      (cond
+        ((not message) '(error invalid-message))
+        ((sender-error connection message) => values)
+        (else (answer-message connection message))))))
 
 ;; does this message for a match carry the value the match will take from it?
 ;; Anything else would raise an error there, and end the game for the table. The
@@ -2477,6 +2523,7 @@
    ;; second life: two matches sharing one user struct corrupt both,
    ;; so the client is bounced back towards (rejoin …) instead.
    (cond
+     ((not (name? (caddr message))) '(error invalid-message))
      ((or (user-in-running-game? (cadr message)) (user-in-paused-match? (cadr message)))
       '(error already-in-match))
      (else
@@ -2586,12 +2633,14 @@
 (when idle-timeout
   (ws-idle-timeout idle-timeout))
 
+;; returns once the port takes connections; the result stops the service
 (define start-service
   (case-lambda
     [() (start-service port)]
     [(service-port)
-     (displayln (format "port is ~a" service-port))
-     (ws-serve connection-handler #:port service-port)]))
+     (begin0
+       (listen! connection-handler #:port service-port #:health (λ () #f))
+       (displayln (format "port is ~a" service-port)))]))
 
 
 (module+ main

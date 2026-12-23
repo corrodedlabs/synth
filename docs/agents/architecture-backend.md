@@ -4,7 +4,7 @@ Read this before changing `game.rkt`, `server.rkt`, `storage.rkt` or `client.rkt
 
 ### Backend (Racket)
 
-Four main files with clear responsibilities:
+Five main files with clear responsibilities:
 
 - **`game.rkt`** — Pure game logic: card definitions (`card` prefab struct with name/rank/suit/point; the numeric rank doubles as trick strength J>9>A>10>K>Q>8>7), decks (`fresh-deck` for a match's first hand; after that `gather-tricks` picks up the last hand's tricks and `casual-shuffle` gives them 2 overhand shuffles and a cut, so hands keep some of a real table's pattern — `+casual-shuffles+` tunes it, see `docs/play-online-and-shuffle-plan.md`), dealing in packets of four (`deal-packets`), the auction (opener must bid ≥16, raises strictly higher, three consecutive passes end it; `#:first-player` rotates the opener), play validation (follow suit; must trump right after calling for the exposure), trick resolution honouring trump-exposure timing (`#:first-leader` rotates the lead), team scoring (`score-game`), and match scoring (`hand-game-points`: +1/−1 under bid 20, +2/−2 from 20; `match-winner` against `+match-target+` 6). No external dependencies; rackunit tests live in its `test` submodule.
 
@@ -13,6 +13,9 @@ Four main files with clear responsibilities:
   - **Room module**: `game-room` serializable struct (host, name, members), global `*game-rooms*` hash keyed by host email. `*ended-rooms*` remembers, by name and for a day, tables that are gone: `'closed` (`close-room-and-notify!`: the host shut it before a match) or `'finished` (`end-match!`, friends' tables only), so an old invite link can say why. A new table under the same name forgets the entry
   - **Game module**: orchestrates a whole match per table — hand N's opener/leader is seat (N−1) mod 4, `hand-result` broadcasts game points after every hand, the game thread then blocks until the acting host sends `(next-hand <email>)`, and `match-over` ends it (target 6; the `MATCH-TARGET` env var shortens matches in tests). `match-state` collects each hand's won tricks; the gathered deck is the next hand's deck and rides in the live snapshot (`deck`), so a restored match still deals from it. A dropped player keeps their seat for `RECONNECT-GRACE` seconds (default 45): `connect-user` with the same email rebinds the seat's socket, `(rejoin <email>)` returns a `game-snapshot` built from the live `match-state` shadow the game thread maintains, and `player-disconnected`/`player-reconnected` keep the table informed. A seat lost for good (grace expiry or `(leave-game <email>)`) goes to the abandonment gate while other humans remain: `seat-abandoned` is broadcast and the survivors answer `(replace-with-bot …)` — `convert-to-bot!` re-identifies the seat's shared user struct in place, re-deals it its hand, and re-asks any pending request — or `(close-game …)` → `game-aborted`. The last human leaving (or a dead bot) closes the match. While an email is seated in a running match, `make-room`/`join-room` answer `(error already-in-match)` — a second game on the shared user struct would corrupt both — and the client responds by rejoining the match. Room changes push `(active-rooms …)` to every connected, unseated user so table lists stay live. Spawns threads for long-running game operations, uses Racket channels for async player communication
   - **Matchmaking (Play online)**, in the main module after the room helpers: one forming group (Quick only, so one pool). `(find-match <email>)` joins it, `(cancel-search …)` leaves it, `(play-bots-now …)` starts it now; every change pushes `(search-status ((found . n) (names . (…)) (seconds-left . s)))` to each human in it. The wait (constants grouped at the top of the section, each with an env override for tests): first searcher 5 s (`SEARCH-WAIT-ALONE`), or 10 s if anyone searched in the last 300 s (`SEARCH-WAIT-RECENT`, `SEARCH-RECENT-WINDOW`); a join extends it to at least 15 s from then (`SEARCH-WAIT-JOINED`); never past 30 s from the first start (`SEARCH-WAIT-CAP`); four humans start at once. The group's clock thread runs under `*game-custodian*`, and so does the match it starts. `start-online-match` (game module) seats the humans 0, 2, 1, 3 in search order, fills with bots, broadcasts `(room-members <name> <emails> 2)` and runs the match like `start-game`. Online matches never enter `*game-rooms*` (never listed, never joinable) and are marked in `*online-games*`: there a lost seat goes straight to `convert-to-bot!` with no `seat-abandoned` vote (the last human leaving still closes it). The live snapshot carries `(online . #t/#f)` so a restored online match stays online. A searcher whose socket closes is dropped. Every search ends in one anonymous `searches` row.
+
+- **`listener.rkt`** — The door: opens the port and takes WebSocket connections, with the limits below. It sits on
+  modules inside the `rfc6455` package, so that is pinned to one commit, in the `Dockerfile` and in `ci.yml`.
 
 - **`storage.rkt`** — SQLite persistence (Racket `db` lib, one worker thread
   fed by an async-channel; every call no-ops gracefully when storage is
@@ -64,6 +67,19 @@ already sent finish, and runs `handle-disconnect`.
 **Messages for a match** are checked by `game-message?` before they reach the
 player's channel, because an error inside the match thread ends the game for the
 whole table. A new one that carries a value needs a line there.
+
+**Limits on a connection**, so nobody can use up the machine:
+- One player. `connect-user` for another id gets `(error not-your-player)`. The same id under a new name is a
+  rename: whatever table the old name sat at is left, and during a match it gets `(error already-in-match)`.
+  A name claimed in the standings arrives through `get-standings` and needs no new `connect-user`.
+- Messages of at most 64 KB (`+message-limit+`), which leaves room for the longest diagnostics report with every
+  character escaped. A longer one ends the connection before it is read. `limited-port` checks this, because
+  `rfc6455` itself reads a frame of any length into memory.
+- 200 messages at once and 20 a second over time (`+burst+`, `+per-second+`). Past that the server reads more
+  slowly; nothing is dropped. Bots are exempt.
+- Emails and table names of at most 200 characters.
+- `read-message` reads plain names, numbers, strings, `#t`, `#f` and cards, and refuses the rest of what Racket's
+  reader takes. A client that sends anything new needs a look at `+message+`.
 
 ### Message Protocol
 

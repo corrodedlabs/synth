@@ -1489,20 +1489,21 @@
 
    ;; the same through a socket, with the address as Fly's proxy passes it on
    (test-begin
-     (let* ((connection
-             (ws-connect (string->url (format "ws://localhost:~a/test" test-port))
-                         #:headers (list (header #"Fly-Client-IP" #"198.51.100.7"))))
-            (key (make-string 32 #\q)))
-       (check-equal? (connect-user connection "known-known1@game.local" #:key key)
-                     'user-connected)
+     (let ((key (make-string 32 #\q)))
+       ;; each on a connection of its own; who they said they are, and the answer
+       (define (try email #:key (key #f))
+         (define connection
+           (ws-connect (string->url (format "ws://localhost:~a/test" test-port))
+                       #:headers (list (header #"Fly-Client-IP" #"198.51.100.7"))))
+         (begin0 (connect-user connection email #:key key)
+                 (ws-close! connection)))
+       (check-equal? (try "known-known1@game.local" #:key key) 'user-connected)
        (for ((i (sub1 +unproven-ids+)))
-         (connect-user connection (format "guess-g~a@game.local" i)))
-       (check-equal? (connect-user connection "guess-toomany@game.local")
-                     '(error too-many-players))
-       (check-equal? (connect-user connection "known-known1@game.local" #:key key)
-                     'user-reconnected
-                     "a player with their key is never held up")
-       (ws-close! connection)
+         (try (format "guess-g~a@game.local" i)))
+       (check-equal? (try "guess-toomany@game.local") '(error too-many-players))
+       (check-not-false (memq (try "known-known1@game.local" #:key key)
+                              '(user-connected user-reconnected))
+                        "a player with their key is never held up")
        (sleep 0.5)))
 
    ;; a game message with its value missing, or a trump that is no suit, is

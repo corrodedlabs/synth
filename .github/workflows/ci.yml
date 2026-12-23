@@ -7,6 +7,10 @@ on:
   push:
   pull_request:
 
+# the WebSocket package at the version the Dockerfile installs; see listener.rkt
+env:
+  RFC6455: e3a87e914e25841a6e1bb996aa001aeb178284bf
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -33,8 +37,10 @@ jobs:
             grep -qx "!$f" .dockerignore || { echo "::error::.dockerignore leaves out $f, which the Dockerfile copies"; missing=1; }
           done
           exit $missing
+      - name: The Dockerfile installs the same rfc6455
+        run: grep -q "rfc6455=$RFC6455" Dockerfile || { echo "::error::ci.yml and the Dockerfile pin different versions of rfc6455"; exit 1; }
       - name: Install server dependencies
-        run: raco pkg install --auto --batch --no-docs rfc6455
+        run: raco pkg install --auto --batch --no-docs --checksum $RFC6455 rfc6455
       - name: Game logic unit tests
         run: raco test game.rkt
       - name: Bot heuristic unit tests
@@ -47,8 +53,12 @@ jobs:
         run: raco test searches.rkt
       - name: Abandonment log reader
         run: raco test abandonments.rkt
+      - name: Connection limits unit tests
+        run: raco test listener.rkt
       - name: Server integration tests
         run: raco test -t tests.rkt
+      - name: Server restart, limits and health tests
+        run: raco test -t server-tests.rkt
 
   frontend:
     name: Frontend unit + build
@@ -82,7 +92,7 @@ jobs:
           variant: CS
           version: "8.11"
       - name: Install server dependencies
-        run: raco pkg install --auto --batch --no-docs rfc6455
+        run: raco pkg install --auto --batch --no-docs --checksum $RFC6455 rfc6455
       - uses: actions/setup-node@v4
         with:
           node-version: 24
