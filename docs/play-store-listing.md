@@ -272,31 +272,35 @@ Play Console → the release → Release notes. At most 500 characters per langu
 
 ```
 <en-US>
-• Play online: one tap finds other players, and bots fill any empty seat so you start in seconds.
-• 30 seconds a turn: the last ten count down beside "Your turn", and if time runs out a card is played for you.
-• Faster reconnects when mobile data drops briefly.
-• The dealer shuffles, cuts and deals four at a time, like a real table.
-• Simpler scoring: make your bid for +1 (+2 from 20), fall short for −1 (−2 from 20).
+• Lost your connection or closed the app? Your seat waits, and you come back to the same table.
+• Names in any script: हिन्दी, മലയാളം, العربية and more.
+• Bids, trump and the next hand now have time limits, so nobody can hold up the table.
+• The whole game can be played with TalkBack.
+• Fixes for crashes when bidding in a small window or changing the display size.
+• Crash reports are sent only while Diagnostics is on, and hold no name or player ID.
 </en-US>
 <en-IN>
-• Play online: one tap finds other players, and bots fill any empty seat so you start in seconds.
-• 30 seconds a turn: the last ten count down beside "Your turn", and if time runs out a card is played for you.
-• Faster reconnects when mobile data drops briefly.
-• The dealer shuffles, cuts and deals four at a time, like a real table.
-• Simpler scoring: make your bid for +1 (+2 from 20), fall short for −1 (−2 from 20).
+• Lost your connection or closed the app? Your seat waits, and you come back to the same table.
+• Names in any script: हिन्दी, മലയാളം, العربية and more.
+• Bids, trump and the next hand now have time limits, so nobody can hold up the table.
+• The whole game can be played with TalkBack.
+• Fixes for crashes when bidding in a small window or changing the display size.
+• Crash reports are sent only while Diagnostics is on, and hold no name or player ID.
 </en-IN>
 <hi-IN>
-• ऑनलाइन खेलें: एक टैप में दूसरे खिलाड़ी मिलते हैं, खाली सीटों पर बॉट बैठते हैं, और खेल सेकंडों में शुरू।
-• हर चाल के लिए 30 सेकंड: आख़िरी दस "आपकी बारी" के पास गिने जाते हैं, समय ख़त्म होने पर आपकी ओर से पत्ता चल दिया जाता है।
-• टूटा कनेक्शन ऐप सेकंडों में पहचानकर आपको टेबल पर वापस ले आता है।
-• डीलर असली खेल की तरह पत्ते फेंटता, काटता और चार-चार बाँटता है।
-• आसान अंक: बोली पूरी करें तो +1 (20 से +2), कम रहें तो −1 (20 से −2)।
+• कनेक्शन टूटे या ऐप बंद हो जाए, आपकी सीट बनी रहती है और आप उसी टेबल पर लौटते हैं।
+• नाम किसी भी लिपि में लिखें: हिन्दी, മലയാളം, العربية और भी।
+• बोली, तुरुप और अगले हाथ के लिए अब समय-सीमा है, ताकि खेल न रुके।
+• पूरा खेल TalkBack के साथ खेला जा सकता है।
+• छोटी विंडो में बोली लगाने और डिस्प्ले का आकार बदलने पर ऐप का बंद होना ठीक किया गया।
+• क्रैश रिपोर्ट केवल Diagnostics चालू होने पर भेजी जाती है, बिना नाम या खिलाड़ी ID के।
 </hi-IN>
 <ml-IN>
-• ഓൺലൈനായി കളിക്കൂ: ഒറ്റ ടാപ്പിൽ മറ്റ് കളിക്കാരെ കണ്ടെത്താം, ഒഴിഞ്ഞ സീറ്റുകളിൽ ബോട്ടുകൾ, കളി നിമിഷങ്ങൾക്കകം.
-• ഓരോ നീക്കത്തിനും 30 സെക്കൻഡ്: അവസാന പത്ത് സെക്കൻഡ് കൗണ്ട്ഡൗൺ കാണാം.
-• നെറ്റ്‌വർക്ക് വിച്ഛേദിച്ചാൽ നിമിഷങ്ങൾക്കകം വീണ്ടും മേശയിലേക്ക് തിരിച്ചെത്താം.
-• ഡീലർ ഇപ്പോൾ മേശയുടെ നടുവിൽ ചീട്ട് കശക്കി മുറിച്ച് നാലെണ്ണം വീതം വിളമ്പും.
-• ലളിതമായ പോയിന്റ്: ലേലം നേടിയാൽ +1 (20 മുതൽ +2), കുറഞ്ഞാൽ −1 (20 മുതൽ −2).
+• കണക്ഷൻ പോയാലും ആപ്പ് അടച്ചാലും നിങ്ങളുടെ സീറ്റ് കാത്തിരിക്കും; അതേ മേശയിലേക്ക് മടങ്ങാം.
+• പേര് ഏത് ലിപിയിലും എഴുതാം: മലയാളം, हिन्दी, العربية തുടങ്ങിയവ.
+• ലേലത്തിനും തുറുപ്പിനും അടുത്ത കൈയ്ക്കും ഇപ്പോൾ സമയപരിധിയുണ്ട്.
+• TalkBack ഉപയോഗിച്ച് മുഴുവൻ കളിയും കളിക്കാം.
+• ചെറിയ വിൻഡോയിലും ഡിസ്പ്ലേ വലുപ്പം മാറ്റുമ്പോഴും ആപ്പ് അടഞ്ഞുപോകുന്നത് പരിഹരിച്ചു.
+• Diagnostics ഓണായിരിക്കുമ്പോൾ മാത്രം ക്രാഷ് റിപ്പോർട്ട് അയയ്ക്കും; പേരോ ID-യോ ഇല്ല.
 </ml-IN>
 ```
