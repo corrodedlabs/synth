@@ -598,9 +598,49 @@
         0%, 100% { opacity: 1; }
         50% { opacity: 0.45; }
       }
-      #reconnect-panel #reconnect-abandon {
+      /* A connection that is quick shows nothing of this. */
+      #reconnect-panel {
+        animation: waiting-in 200ms ease-out 400ms both;
+      }
+      @keyframes waiting-in {
+        from { opacity: 0; }
+      }
+      #reconnect-panel.leaves #reconnect-abandon {
         color: #a33c2e;
         border-color: rgba(163, 60, 46, 0.45);
+      }
+      /* Over everything: nothing else on the page matters until it's answered. */
+      #notice {
+        position: absolute;
+        inset: 0;
+        z-index: 60;
+        background: rgba(247, 241, 231, 0.88);
+        pointer-events: auto;
+      }
+      #notice .panel {
+        top: 50%;
+        transform: translate(-50%, -50%);
+        box-sizing: border-box;
+        width: min(460px, calc(100vw - 24px));
+        max-height: calc(100% - 16px);
+        overflow-y: auto;
+      }
+      #notice-title {
+        margin-bottom: 6px;
+        font-size: 26px;
+      }
+      #notice-text {
+        margin-bottom: 10px;
+        font-size: 20px;
+        line-height: 1.3;
+        opacity: 0.85;
+      }
+      #notice-app {
+        display: block;
+        margin-top: 8px;
+        font-size: 18px;
+        color: inherit;
+        text-underline-offset: 4px;
       }
       .emote-bubble {
         position: absolute;
@@ -972,8 +1012,8 @@
       </div>
 
       <div id="reconnect-panel" class="panel hidden">
-        <div class="panel-title">Connection lost</div>
-        <div id="reconnect-text">Your match is still running — getting you back to the table…</div>
+        <div id="reconnect-title" class="panel-title">Connection lost</div>
+        <div id="reconnect-text" role="status">Your match is still running — getting you back to the table…</div>
         <button id="reconnect-abandon" type="button">Abandon the match</button>
       </div>
 
@@ -1188,11 +1228,11 @@
         </div>
       </div>
 
-      <!-- The start screen shows from the HTML, before the game's code has loaded. A page
-           load that goes straight back into a match (or a mock table) hides it first. -->
+      <!-- The start screen shows from the HTML, before the game's code has loaded. A page load that goes
+           straight back to a match or a waiting table (or a mock table) hides it first. -->
       <script>
         try {
-          if (localStorage.getItem("game28-active-match") || /[?&]mock(=|&|$)/.test(location.search))
+          if (localStorage.getItem("game28-active-match") || localStorage.getItem("game28-lobby") || /[?&]mock(=|&|$)/.test(location.search))
             document.getElementById("start-screen").classList.add("hidden");
         } catch (e) {}
         // Its buttons show before the code that answers them has loaded. A tap in that moment is kept,
@@ -1206,6 +1246,16 @@
           }
         }, true);
       </script>
+
+      <div id="notice" class="hidden" role="alertdialog" aria-labelledby="notice-title" aria-describedby="notice-text">
+        <div class="panel">
+          <div id="notice-title" class="panel-title"></div>
+          <div id="notice-text"></div>
+          <button id="notice-main" type="button"></button>
+          <button id="notice-other" type="button"></button>
+          <a id="notice-app" href="https://play.google.com/store/apps/details?id=com.respawnfi.twentyeight" target="_blank" rel="noopener">Get the app on Google Play</a>
+        </div>
+      </div>
 
       <div id="fx-layer" aria-hidden="true"></div>
     </div>

@@ -45,11 +45,38 @@ export interface UiCallbacks {
   readonly onArrangePreset: (preset: ArrangementPreset) => void;
   readonly onArrangeCustom: () => void;
   readonly onArrangeDone: () => void;
-  // give up on reconnecting to an interrupted match
-  readonly onAbandonReconnect: () => void;
+  // the button on a holding screen: leave, or call off, what we are waiting to get to
+  readonly onStopWaiting: () => void;
 }
 
 const YOUR_TURN = "Your turn";
+export const YOUR_BID = "Your turn to bid";
+export const CHOOSE_TRUMP = "You won the bid. Choose trump.";
+
+// Holding screens, for while there is no table to show: on the way back after losing the connection or loading
+// the page again, or on the way to a new table over a slow network.
+const WAITING = {
+  match: ["Connection lost", "Your match is still running — getting you back to the table…", "Abandon the match"],
+  lobby: ["Connection lost", "Your seat is kept for a few minutes — getting you back to the table…", "Leave the table"],
+  rejoin: ["Welcome back", "Getting you back to your match…", "Abandon the match"],
+  return: ["Welcome back", "Getting you back to your table…", "Leave the table"],
+  create: ["Connecting", "Opening your table…", "Cancel"],
+  join: ["Connecting", "Joining the table…", "Cancel"],
+} as const;
+
+// Seconds before a deal the server will do itself that its countdown starts to show.
+const DEAL_CLOCK_SECONDS = 10;
+const HOST_DEALS = "waiting for the host to deal…";
+
+// Something the player must know and answer before anything else, over the whole page.
+export interface Notice {
+  readonly id?: string; // to take this one down again, and no other
+  readonly title: string;
+  readonly text: string;
+  readonly main: { readonly label: string; readonly run: () => void };
+  readonly other?: { readonly label: string; readonly run: () => void };
+  readonly offerApp?: boolean;
+}
 
 export const SEAT_NAMES = ["You", "Right", "Partner", "Left"] as const;
 
@@ -203,6 +230,8 @@ export class UiOverlay {
   private abandonPanel = element("abandon-panel");
   private abandonText = element("abandon-text");
   private reconnectPanel = element("reconnect-panel");
+  private noticeLayer = element("notice");
+  private notice: Notice | null = null;
   private leaderboardPanel = element("leaderboard-panel");
   private leaderboardList = element("leaderboard-list");
   private standingsTabs = element("standings-tabs");
@@ -231,7 +260,8 @@ export class UiOverlay {
   private leaveArmPrompt = "abandon the match?";
   private playHintTimer: number | null = null;
   private autoDealTimer: number | null = null;
-  private autoDealRemaining = 0;
+  private autoDealAt: number | null = null; // when we deal by ourselves, as the host
+  private dealDeadline: number | null = null; // when the server does, whoever the host is
   private shareResetTimer: number | null = null;
   private joinTarget: string | null = null;
   private currentRoomName: string | null = null;
@@ -477,9 +507,16 @@ export class UiOverlay {
       callbacks.onEndMatch();
     });
     element("reconnect-abandon").addEventListener("click", () => {
-      this.hide(this.reconnectPanel);
-      callbacks.onAbandonReconnect();
+      this.hideWaiting();
+      callbacks.onStopWaiting();
     });
+    for (const [id, action] of [["notice-main", "main"], ["notice-other", "other"]] as const) {
+      element(id).addEventListener("click", () => {
+        const { notice } = this;
+        this.hideNotice();
+        notice?.[action]?.run();
+      });
+    }
     this.speedButton.addEventListener("click", () => this.setPacing(callbacks.onCyclePacing()));
     this.motionButton.addEventListener("click", () => this.setPacing(callbacks.onToggleMotion()));
     for (const [id, glyph] of Object.entries(EMOTES)) {
@@ -655,6 +692,7 @@ export class UiOverlay {
 
   // The group is made and the server is dealing: nothing left to press.
   searchFound() {
+    this.hideWaiting();
     if (this.searchPanel.classList.contains("hidden")) return;
     this.searchPanel.classList.add("found");
     this.searchTitle.textContent = "Table ready";
@@ -757,7 +795,7 @@ export class UiOverlay {
 
   showStartScreen() {
     this.hide(this.lobbyPanel);
-    this.hide(this.reconnectPanel);
+    this.hideWaiting();
     this.hideSearch();
     this.showFriendsSetup(false, false);
     this.refreshHomeAvatar();
@@ -765,24 +803,50 @@ export class UiOverlay {
     this.show(this.startScreen);
   }
 
-  // The connection died mid-match: a holding screen while the session
-  // retries the rejoin — deliberately NOT the start screen, whose create
-  // and join actions could fork a second game under the same identity.
-  showReconnecting() {
+  // A holding screen, deliberately NOT the start screen, whose create and join actions could fork a second game
+  // under the same identity. It fades in, so a connection that is quick shows nothing.
+  showWaiting(what: keyof typeof WAITING) {
     this.hide(this.startScreen);
     this.hide(this.lobbyPanel);
     this.hideSearch();
+    const [title, text, button] = WAITING[what];
+    element("reconnect-title").textContent = title;
+    element("reconnect-text").textContent = text;
+    element("reconnect-abandon").textContent = button;
+    this.reconnectPanel.classList.toggle("leaves", button !== "Cancel");
     this.show(this.reconnectPanel);
   }
 
-  hideReconnecting() {
+  hideWaiting() {
     this.hide(this.reconnectPanel);
+  }
+
+  showNotice(notice: Notice) {
+    this.notice = notice;
+    this.hideWaiting();
+    this.hideSearch();
+    this.closePopovers();
+    element("notice-title").textContent = notice.title;
+    element("notice-text").textContent = notice.text;
+    element("notice-main").textContent = notice.main.label;
+    element("notice-other").textContent = notice.other?.label ?? "";
+    element("notice-other").classList.toggle("hidden", !notice.other);
+    element("notice-app").classList.toggle("hidden", !notice.offerApp);
+    this.show(this.noticeLayer);
+    element("notice-main").focus({ preventScroll: true });
+  }
+
+  hideNotice(id = this.notice?.id) {
+    if (this.notice?.id !== id) return;
+    this.notice = null;
+    this.hide(this.noticeLayer);
   }
 
   updateLobby(model: GameModel, selfEmail: string) {
     // entering a lobby always hides the start screen — sessions driven via
     // the debug bridge never go through the start-button click handlers
     this.hide(this.startScreen);
+    this.hideWaiting();
     this.currentRoomName = model.roomName;
     this.lobbyTitle.textContent = model.roomName ?? "";
     const kind = model.matchTarget === 2 ? "quick match" : "match";
@@ -825,7 +889,10 @@ export class UiOverlay {
         }
       } else {
         const profile = playerProfile(member, model.members);
+        const away = model.lobbyAway?.includes(member) ?? false;
+        item.classList.toggle("away-seat", away);
         const tags = [
+          away ? "away" : null,
           member === host ? "host" : null,
           member === selfEmail ? "you" : seat.view === 2 ? "partner" : null,
         ].filter(Boolean);
@@ -861,9 +928,10 @@ export class UiOverlay {
     this.startGameButton.disabled = !full;
     const missing = 4 - model.members.length;
     this.startGameButton.textContent = full ? "Start game" : `Waiting for ${missing} more`;
+    const someoneAway = (model.lobbyAway?.length ?? 0) > 0;
     this.lobbyHint.textContent = model.isHost
       ? full
-        ? "All seats taken. Ready when you are."
+        ? someoneAway ? "The game can start once everyone is back." : "All seats taken. Ready when you are."
         : "Friends can join from their own browser, or tap the empty seat for a bot."
       : "";
     this.leaveTableButton.textContent = model.isHost ? "Close table" : "Leave table";
@@ -1256,22 +1324,33 @@ export class UiOverlay {
     this.callbacks.onNextHand();
   }
 
-  private startAutoDeal(seconds: number) {
+  // Counts down to the next deal. autoSeconds: as the host we deal by ourselves then, or just before the server
+  // would. The server's own deadline shows in its last seconds, to everyone.
+  private startDealClock(autoSeconds: number | null) {
     this.cancelAutoDeal();
-    if (seconds <= 0) {
-      this.nextHandButton.textContent = "Next hand";
-      return;
+    this.autoDealAt = autoSeconds === null ? null : Date.now() + autoSeconds * 1000;
+    this.autoDealTimer = window.setInterval(() => this.tickDeal(), 250);
+    this.tickDeal();
+  }
+
+  private tickDeal() {
+    const secondsTo = (at: number | null) => (at === null ? null : Math.max(0, Math.ceil((at - Date.now()) / 1000)));
+    const server = secondsTo(this.dealDeadline);
+    const own = secondsTo(this.autoDealAt);
+    if (!this.nextHandButton.classList.contains("hidden")) {
+      if (own !== null && Math.min(own, server === null ? own : server - 1) <= 0) return this.triggerNextHand();
+      const left = own ?? (server !== null && server <= DEAL_CLOCK_SECONDS ? server : null);
+      this.nextHandButton.textContent = left === null ? "Next hand" : `Next hand (${left})`;
+    } else if (this.resultWait.textContent?.startsWith(HOST_DEALS)) {
+      this.resultWait.textContent =
+        server !== null && server <= DEAL_CLOCK_SECONDS ? `${HOST_DEALS} ${server}` : HOST_DEALS;
     }
-    this.autoDealRemaining = seconds;
-    this.nextHandButton.textContent = `Next hand (${this.autoDealRemaining})`;
-    this.autoDealTimer = window.setInterval(() => {
-      this.autoDealRemaining -= 1;
-      if (this.autoDealRemaining <= 0) {
-        this.triggerNextHand();
-      } else {
-        this.nextHandButton.textContent = `Next hand (${this.autoDealRemaining})`;
-      }
-    }, 1000);
+  }
+
+  // The server's own deadline for the next deal (Date.now() milliseconds). It can come before the result shows.
+  setDealDeadline(deadline: number | null) {
+    this.dealDeadline = deadline;
+    if (this.autoDealTimer !== null) this.tickDeal();
   }
 
   private cancelAutoDeal() {
@@ -1279,7 +1358,7 @@ export class UiOverlay {
       window.clearInterval(this.autoDealTimer);
       this.autoDealTimer = null;
     }
-    this.autoDealRemaining = 0;
+    this.autoDealAt = null;
   }
 
   // Between hands: the verdict, the wording of its points, and either the
@@ -1313,12 +1392,12 @@ export class UiOverlay {
     if (isHost) {
       this.show(this.nextHandButton);
       this.hide(this.resultWait);
-      this.startAutoDeal(autoDealSeconds);
     } else {
       this.hide(this.nextHandButton);
-      this.resultWait.textContent = "waiting for the host to deal…";
+      this.resultWait.textContent = HOST_DEALS;
       this.show(this.resultWait);
     }
+    this.startDealClock(isHost ? autoDealSeconds : null);
     this.showResultPanel();
     return {
       seal: this.resultSeal,
@@ -1737,6 +1816,7 @@ export class UiOverlay {
 
   hideResult() {
     this.cancelAutoDeal();
+    this.dealDeadline = null;
     this.stopKintsugiAnim();
     this.hideTableMoment();
     this.hide(this.resultPanel);
@@ -1746,10 +1826,9 @@ export class UiOverlay {
   // Someone walked out (or timed out of their reconnect grace): the
   // survivors choose between a bot replacement and ending the match.
   showAbandonPanel(name: string) {
-    this.cancelAutoDeal();
-    if (!this.nextHandButton.classList.contains("hidden")) {
-      this.nextHandButton.textContent = "Next hand";
-    }
+    // nothing is dealt during the vote; after it the server says how long is left
+    this.dealDeadline = null;
+    if (!this.resultPanel.classList.contains("hidden")) this.startDealClock(null);
     this.abandonText.textContent = `${name} abandoned the match.`;
     this.show(this.abandonPanel);
   }
@@ -1764,15 +1843,14 @@ export class UiOverlay {
     if (this.resultPanel.classList.contains("hidden")) return;
     if (this.goHomeButton.classList.contains("hidden") === false) return; // match-over panel
     if (isActingHost) {
-      this.nextHandButton.textContent = "Next hand";
       this.show(this.nextHandButton);
       this.hide(this.resultWait);
     } else {
-      this.cancelAutoDeal();
       this.hide(this.nextHandButton);
-      this.resultWait.textContent = "waiting for the host to deal…";
+      this.resultWait.textContent = HOST_DEALS;
       this.show(this.resultWait);
     }
+    this.startDealClock(null);
   }
 
   private setStandingsTab(window: StandingsWindow) {

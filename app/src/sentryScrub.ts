@@ -9,6 +9,7 @@ export function privateWords(): string[] {
   const words: Array<string | null | undefined> = [];
   try {
     words.push(...SAVED_KEYS.map((key) => localStorage.getItem(key)));
+    words.push((JSON.parse(localStorage.getItem("game28-lobby") ?? "{}") as { room?: string }).room);
   } catch {
     // storage unavailable (private mode)
   }

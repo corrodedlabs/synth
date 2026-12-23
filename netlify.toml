@@ -45,7 +45,7 @@
 [[headers]]
   for = "/*"
   [headers.values]
-    Content-Security-Policy = "default-src 'self'; script-src 'self' 'sha256-eVEhGz7ohMhW02pP+VRoo4Gbc0NFKiGI4Qf09rYdrPQ=' 'sha256-W6ZWWFcynxRxjpHH23pNf19CZrRV4iBcWkmqYdqjOS0=' 'sha256-SEVlGFXrSlpDK2bFoXepavqAuSDLKNOzP97kyNYUd2w=' 'sha256-aZYcSzB9nRAgNMzK6MuuM4gCdP9TomccxRZ5o7r1ZO8='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' wss://twenty-eight-game.fly.dev https://*.ingest.de.sentry.io; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+    Content-Security-Policy = "default-src 'self'; script-src 'self' 'sha256-eVEhGz7ohMhW02pP+VRoo4Gbc0NFKiGI4Qf09rYdrPQ=' 'sha256-LPz8IfuAmPPL26owix3ZRZ7E2eaSCo07Ev+RVI+nrL0=' 'sha256-SEVlGFXrSlpDK2bFoXepavqAuSDLKNOzP97kyNYUd2w=' 'sha256-aZYcSzB9nRAgNMzK6MuuM4gCdP9TomccxRZ5o7r1ZO8='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' wss://twenty-eight-game.fly.dev https://*.ingest.de.sentry.io; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
     X-Frame-Options = "DENY"
     X-Content-Type-Options = "nosniff"
     Referrer-Policy = "strict-origin-when-cross-origin"

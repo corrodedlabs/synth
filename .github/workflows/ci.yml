@@ -137,6 +137,11 @@ jobs:
       - name: test-reconnect
         working-directory: app
         run: node scripts/test-reconnect.mjs "http://localhost:5179/?port=8082"
+      - name: test-connection
+        working-directory: app
+        env:
+          HOLD: 10 # the server's LOBBY-HOLD-SECONDS
+        run: node scripts/test-connection.mjs "http://localhost:5179/?port=8082"
       - name: test-lobby-controls
         working-directory: app
         env:

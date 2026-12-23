@@ -35,6 +35,15 @@ describe("what an error report may carry", () => {
     expect(words.indexOf(TABLE)).toBeLessThan(words.indexOf("Asha Rao"));
   });
 
+  it("knows the table a reload would go back to", () => {
+    vi.stubGlobal("window", {});
+    vi.stubGlobal("location", { search: "" });
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => (key === "game28-lobby" ? JSON.stringify({ email: EMAIL, room: TABLE, at: 1 }) : null),
+    });
+    expect(privateWords()).toContain(TABLE);
+  });
+
   it("still scrubs by pattern when the page failed before the game or its storage was ready", () => {
     vi.stubGlobal("window", {});
     vi.stubGlobal("localStorage", { getItem: () => { throw new Error("denied"); } });
