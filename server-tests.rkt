@@ -72,7 +72,7 @@
 ;; an event with what thunk returns
 (define (thread-result thunk)
   (define result (make-channel))
-  (thread (λ () (channel-put result (thunk))))
+  (thread (λ () (channel-put result (with-handlers ((exn:fail? values)) (thunk)))))
   result)
 
 ;; (tag ((name . value) …)) -> the value, or #f
@@ -182,6 +182,65 @@
        (ws-close! flooder)
        (ws-close! other))
 
+     (stop))
+
+   ;; --- table names ---
+
+   (test-case "two tables with the same name are kept apart"
+     (define stop (start-service test-port))
+     (define name "Asha's table")
+     (define (open! connection email)
+       (send connection `(make-room ,email ,name))
+       (define first-answer (until connection (λ (m) (or (answer? m) ((tagged 'table-name) m)))))
+       (if (pair? first-answer)
+           (list first-answer (until connection answer?))
+           first-answer))
+     (define (add-bot! connection)
+       (check-equal? (ask connection `(add-bot-to-room ,name)) 'bot-added))
+     (define (members connection count)
+       (cadr (until connection (λ (m) (and ((tagged 'room-members) m) (= count (length (caddr m))))))))
+     (define a (join 'asha-a))
+     (define b (join 'asha-b))
+     (check-equal? (open! a 'asha-a) 'room-created)
+     (check-equal? (open! b 'asha-b) '((table-name "Asha's table (2)") room-created))
+     (check-equal? (open! a 'asha-a) 'room-created "opening one's own table again keeps its name")
+
+     ;; the second host's app only knows the name it asked for
+     (send b `(add-bot-to-room ,name))
+     (check-equal? (members b 2) "Asha's table (2)")
+     (check-equal? (until b answer?) 'bot-added)
+     (define guest (join 'guest))
+     (check-equal? (ask guest `(join-room ,name guest)) 'room-joined)
+     (check-equal? (members a 2) name)
+     (define other (join 'other-guest))
+     (check-equal? (ask other '(join-room "Asha's table (2)" other-guest)) 'room-joined)
+     (check-equal? (ask b `(kick-from-room ,name asha-b ,(public-email 'other-guest))) 'user-kicked)
+     (check-equal? (ask b `(leave-room ,name asha-a)) '(error not-your-player))
+     (check-equal? (ask guest `(add-bot-to-room ,name)) '(error not-host))
+     (check-equal? (ask guest `(room-status ,name) (tagged 'room-status))
+                   `(room-status ,name open 2 6))
+
+     ;; and both can play at the same time
+     (for ((_ 2)) (add-bot! a))
+     (for ((_ 2)) (add-bot! b))
+     (send a `(start-game ,name))
+     (until a (tagged 'hand))
+     ;; with the first one playing, the name leads to the table that is open
+     (check-equal? (ask other `(room-status ,name) (tagged 'room-status))
+                   `(room-status ,name full 4 6))
+     (send b `(start-game ,name))
+     (check-pred (tagged 'hand) (until b (tagged 'hand 'start-game-failed)))
+     (check-equal? (ask other `(room-status ,name) (tagged 'room-status))
+                   `(room-status ,name playing 4 0))
+
+     ;; a third table, while both play
+     (check-equal? (open! other 'other-guest) '((table-name "Asha's table (3)") room-created))
+     (define late (join 'late-guest))
+     (check-equal? (ask late `(join-room ,name late-guest)) 'room-joined)
+     (check-equal? (ask late `(leave-room ,name late-guest)) 'room-left)
+     (for ((c (list a b)) (who '(asha-a asha-b))) (send c `(leave-game ,who)) (until c (tagged 'game-aborted)))
+     (for-each ws-close! (list a b guest other late))
+     (sleep 0.5)
      (stop))
 
    ;; --- health ---

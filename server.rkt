@@ -541,12 +541,14 @@
 
 (module room racket
   (require racket/serialize)
+  (require (submod ".." outbox))
   (require (submod ".." user))
   
   (provide add-game-room
            get-active-rooms
            get-room-details
            find-room-by-name
+           find-room-asked-for
            add-user-to-game-room
            add-bot-to-game-room
            room-seat-emails
@@ -604,17 +606,54 @@
         requested
         6))
 
-  (define (add-game-room host-email room-name requested-target)
+  ;; Two tables never have the same name, or players would end up at the wrong
+  ;; one: a second one is called "<name> (2)". in-a-match? says whether a match
+  ;; has the name.
+  (define (free-table-name host-email name in-a-match?)
+    (define (taken? name)
+      (or (in-a-match? name)
+          (let ((room (find-room-by-name name)))
+            (and room (not (same-email? host-email (user-email (game-room-host room))))))))
+    (let try ((candidate name) (n 2))
+      (cond
+        ((not (taken? candidate)) candidate)
+        (else
+         (define next (format "~a (~a)" name n))
+         (try (if (symbol? name) (string->symbol next) next) (add1 n))))))
+
+  ;; the name a host asked for, without the number it may have been given
+  (define (asked-name name)
+    (regexp-replace #px" \\(\\d+\\)$" (format "~a" name) ""))
+
+  (define (same-email? a b) (equal? (format "~a" a) (format "~a" b)))
+
+  ;; the open table a player means by this name: apps from before tables were
+  ;; numbered, and links they made, only know the name that was asked for
+  (define (find-room-asked-for name (among (hash-values *game-rooms*)))
+    (or (findf (λ (room) (equal? (game-room-name room) name)) among)
+        (findf (λ (room) (equal? (asked-name (game-room-name room)) (format "~a" name)))
+               among)))
+
+  (define (add-game-room host-email requested-name requested-target
+                         #:in-a-match? (in-a-match? (λ (_) #f)))
     (let ((host-user (get-user-by-email host-email)))
       (cond
         ;; a table with no host would break every list of tables
         ((not host-user) '(error user-not-connected))
         (else
+         (define room-name
+           (call-with-semaphore
+            *join-lock*
+            (λ ()
+              (define name (free-table-name host-email requested-name in-a-match?))
+              (hash-set! *game-rooms*
+                         host-email
+                         (game-room host-user name (list host-user)
+                                    (sane-target requested-target)))
+              name)))
          (hash-remove! *ended-rooms* room-name)
-         (hash-set! *game-rooms*
-                    host-email
-                    (game-room host-user room-name (list host-user)
-                               (sane-target requested-target)))
+         (unless (equal? room-name requested-name)
+           (send-message! (user-connection host-user) `(table-name ,room-name)))
          'room-created))))
 
   (define (get-room-details host-email)
@@ -2157,7 +2196,7 @@
 ;; (room-status <name> <state> <seated> <target>), state one of open, full,
 ;; playing, finished, closed or gone (no table of that name is known).
 (define (room-status name)
-  (let ((room (find-room-by-name name)))
+  (let ((room (find-room-asked-for name)))
     (cond
       (room
        (let ((seated (length (game-room-members room))))
@@ -2410,7 +2449,10 @@
 ;; connection that connected as them: (error not-your-player), or
 ;; (error user-not-connected) from a connection with no player.
 ;;
-;; (make-room <host-email> <room-name>) => create a new game room
+;; (make-room <host-email> <room-name>) => create a new game room. When another
+;;   table or match has the name, (table-name <name (2)>) comes first: that is
+;;   the table's name, for its invite link too. An app that ignores this can go
+;;   on using the name it asked for in what it sends.
 ;;
 ;; (join-room <room-name> <email>) => adds email to the game room
 ;;
@@ -2660,12 +2702,30 @@
        (let ((message (read (open-input-string text))))
          (and (pair? message) (symbol? (car message)) message))))
 
+;; the message with the table's own name in it, when the player knows the table
+;; by the name that was asked for (find-room-asked-for). A host means their own
+;; table, and someone leaving the one they sit at.
+(define (name-table connection message)
+  (match message
+    ((list-rest (and type (or 'start-game 'add-bot-to-room 'leave-room 'kick-from-room 'join-room))
+                name others)
+     (define player (or (connection-player connection) ""))
+     (define (host? room) (email=? (user-email (game-room-host room)) player))
+     (define seated-at (rooms-with-member player))
+     (define room
+       (case type
+         ((join-room) (find-room-asked-for name))
+         ((leave-room) (find-room-asked-for name seated-at))
+         (else (find-room-asked-for name (filter host? seated-at)))))
+     (if room (list* type (game-room-name room) others) message))
+    (_ message)))
+
 (define (dispatch connection message)
   (with-handlers ((exn:fail? (λ (e)
                                (displayln (format "dispatch error: ~a" (error-text e)))
                                `(error ,(exn-message e)))))
     (let ((text message)
-          (message (read-message message)))
+          (message (name-table connection (read-message message))))
       (displayln (format "~a from ~a"
                          (if message
                              (message-type message)
@@ -2750,7 +2810,9 @@
       (let ((result (add-game-room (cadr message) (caddr message)
                                    (if (> (length message) 3)
                                        (cadddr message)
-                                       6))))
+                                       6)
+                                   #:in-a-match?
+                                   (λ (name) (or (match-running? name) (paused-room? name))))))
         (broadcast-room-list!)
         result))))
   ((join-room)

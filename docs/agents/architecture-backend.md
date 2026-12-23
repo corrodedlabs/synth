@@ -98,6 +98,10 @@ player's name in the logs changes when the server restarts.
 
 All communication uses s-expressions over WebSocket text frames:
 - Requests: `(symbol arg1 arg2 ...)` — e.g., `(connect-user "email" "pic-url" "key")`
+- Table names are unique among open tables and running matches. When `make-room` asks for one that's taken, the
+  host is sent `(table-name "<name> (2)")` before `room-created`. Apps that don't know this message still work:
+  `name-table` takes the name they asked for as their own table's, and a link with that name opens the table
+  when no other has it.
 - Responses: symbols or lists — e.g., `'room-created`, `(room-members ...)`
 - Dispatch in `server.rkt` uses `case` on the leading symbol
 - User-scoped messages include email as first argument
