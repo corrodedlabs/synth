@@ -23,6 +23,12 @@ Server env vars (all optional):
   (default 45; the integration suite runs at 2).
 - `TURN-SECONDS` — how long a player has to play a card before the server
   plays a random legal one for them (default 30; the integration suite runs at 1).
+- `BID-SECONDS` — how long a player has to bid before the server passes for
+  them, or opens at 16 for the opener (default 45).
+- `TRUMP-SECONDS` — how long the highest bidder has to choose the trump before
+  the server takes their longest suit (default 45).
+- `NEXT-HAND-SECONDS` — how long the host has to deal the next hand before it
+  deals itself (default 60).
 - `LOBBY-HOLD-SECONDS` — how long a waiting table keeps the seat of a player
   whose connection dropped (default 300; the integration suite runs at 0).
 - `GAME-PORT` — set automatically by `--port`; bots dial back through it.

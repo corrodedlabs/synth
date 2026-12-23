@@ -33,10 +33,11 @@ Four main files with clear responsibilities:
 
 Each player has an async-channel on their `user` struct; the WebSocket
 listener `async-channel-put`s game messages into it, and the match thread
-reads the active player's channel with 1-second `sync/timeout` polls. Every
-timeout tick runs `check-liveness!` over all four seats — that is where
+reads the active player's channel with 1-second `sync/timeout` polls. Once a
+second `check-liveness!` runs over all four seats — that is where
 disconnect grace, reconnection notices, and the abandonment gate live, so
-no wait can hang forever. One `user` struct per identity is shared by the
+no wait can hang forever. What a match waits for goes through `ask-seat!` and
+`receive-datum`: one deadline per turn, kept in the `match-state`. One `user` struct per identity is shared by the
 room and the match and mutated in place (connection rebinds on reconnect,
 hands reset per hand, email changes on bot takeover) — never copy it.
 
@@ -118,13 +119,33 @@ All communication uses s-expressions over WebSocket text frames:
 - A newer connection takes over: the old one alone gets `(session-replaced)`. After that it can't act for the player
   (`(error user-not-connected)`), and its closing changes nothing. A client must not reconnect by itself on this
   message, or two tabs would fight over the seat. Sending `connect-user` again takes the player back.
-- Turn timer (card play only; bids and trump have none): with each `play-card` request the table gets
+- The vote on a lost seat (friends' tables): `(seat-abandoned <seat> <email>)`, answered with `replace-with-bot` or
+  `close-game`.
+  - If the missing player returns first, the vote is called off with `(seat-replaced <seat> <their own email> <members>)`,
+    since that closes the panel in every app, then `(player-reconnected <email>)`. So a `seat-replaced` that names
+    a person, not a bot, means they are back. A deliberate `leave-game` can't be undone this way.
+  - A voter who drops keeps the usual `RECONNECT-GRACE`. Their `rejoin` gets the snapshot, with `(vote . ((seat . n)
+    (email . e)))`, and right after it `seat-abandoned` again, for apps that don't read that field.
+  - `(rejoin …)` answers `(no-running-game replaced)` when a bot took the seat over while the player was gone.
+  - The turn's clock stands still during a vote, and a new `turn-timer` follows it.
+- Hands won: `hand-result`, `match-over` and the snapshot carry `(hands-won . ((evens . n) (odds . n)))` for this
+  match, by server seat. It is saved in the live snapshot, and is `#f` for a match an older server saved without it.
+- Time limits: with each request the table gets `(turn-timer <seat> <seconds>)`: for a bid (`BID-SECONDS`), the trump
+  (`TRUMP-SECONDS`) and a card (`TURN-SECONDS`), and at the end of a hand for whoever deals the next
+  (`NEXT-HAND-SECONDS`). A turn has one deadline. A rejected answer is asked for again with the time that is left.
+  - When a bid, trump or card runs out, `(timed-out <seat>)` goes out first, then what the server did, as if the
+    player had: `bid-placed`, `trump-selected` or `played`. The next hand is simply dealt.
+  - The bidder's own copy is `(trump-selected <suit>)`, everyone else's `(trump-selected)`. When the server chose, a
+    client that didn't say protocol 3 or later is also sent a `game-snapshot`, the only way it can learn the suit.
+  - The snapshot has `turn-ends-in` for the bid, trump or card and `next-hand-in` between hands (whole seconds, or `#f`).
+  - While the only human at a table is disconnected, the clock stands still.
+- The clock for a card: with each `play-card` request the table gets
   `(turn <seat>)` and `(turn-timer <seat> <seconds>)`. The app answers `(turn-seen <email>)` once the turn is
   on screen, which restarts that seat's clock from then, once a turn and never past twice `TURN-SECONDS`
   from the request (a fresh `turn-timer` goes out). When the time runs out the server plays a random card
   from `legal-plays` (`game.rkt`, which honours the must-trump rule after a call), broadcasts
-  `(timed-out <seat>)` and then the usual `card-played`. The live snapshot carries `turn-ends-in` (whole
-  seconds, or `#f`). Only players whose app said protocol 2 or later in `client-hello` (Android 0.3+), and
-  the web client and bots, which say nothing, are timed: an older app can't show a card played for it.
+  `(timed-out <seat>)` and then the usual `played`. Only players
+  whose app said protocol 2 or later in `client-hello` (Android 0.3+), and the web client and bots, which say
+  nothing, are timed, for bids and the trump too: an older app can't show what was done for it.
 - `(diagnostics "<json>")` from the Android app goes to the `reports` table, kept 30 days, and is never
   logged whole. It needs no user. See `android/README.md`, "Diagnostics".

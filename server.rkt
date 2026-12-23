@@ -426,6 +426,8 @@
         (case (car field)
           ((host) (cons 'host (show (cdr field))))
           ((members) (cons 'members (map show (cdr field))))
+          ((vote) (cons 'vote (and (cdr field) (show-fields (cdr field)))))
+          ((email) (cons 'email (show (cdr field))))
           (else field))))
     (match datum
       ((list 'active-rooms rooms) (list 'active-rooms (map show-fields rooms)))
@@ -444,8 +446,8 @@
        (list 'player-disconnected (show email) grace))
       ((list 'player-reconnected email) (list 'player-reconnected (show email)))
       ((list 'seat-abandoned seat email) (list 'seat-abandoned seat (show email)))
-      ((list 'seat-replaced seat bot members)
-       (list 'seat-replaced seat bot (map show members)))
+      ((list 'seat-replaced seat email members)
+       (list 'seat-replaced seat (show email) (map show members)))
       (_ datum)))
 
   ;; Bots connect over the same port as everyone else, under names the table
@@ -506,18 +508,30 @@
   ;; an abandoned seat keeps its struct (the running match holds it
   ;; everywhere) but becomes a bot: new identity, new socket, new brain.
   ;; The bot's own connect-user rebinds the struct to the server-side
-  ;; connection, exactly like a human reconnect. Returns the bot name.
-  (define (convert-to-bot! seat-user)
+  ;; connection, exactly like a human reconnect. Returns the bot name, or #f,
+  ;; with nothing changed, when the seat's player is connected again and
+  ;; didn't leave on purpose.
+  (define (convert-to-bot! seat-user #:left? (left? #f))
     (parameterize ((current-custodian *bot-custodian*))
       (let* ((bot-name (string->symbol (format "bot-~a" (next-bot-number!))))
-             (connection (connect-to-ws)))
-        (remove-user (user-email seat-user))
-        (set-user-email! seat-user bot-name)
-        (set-user-connection! seat-user connection)
-        (hash-set! *connected-users* bot-name seat-user)
-        (connect-user connection bot-name #:key bot-key)
-        (spawn-bot bot-name connection)
-        bot-name))))
+             (connection (connect-to-ws))
+             (taken? (with-users-lock
+                      (λ ()
+                        (and (or left? (ws-conn-closed? (user-connection seat-user)))
+                             (begin
+                               (remove-user (user-email seat-user))
+                               (set-user-email! seat-user bot-name)
+                               (set-user-connection! seat-user connection)
+                               (hash-set! *connected-users* bot-name seat-user)
+                               #t))))))
+        (cond
+          (taken?
+           (connect-user connection bot-name #:key bot-key)
+           (spawn-bot bot-name connection)
+           bot-name)
+          (else
+           (ws-close! connection)
+           #f))))))
 
 
 ;; Game rooms
@@ -842,6 +856,8 @@
   (require (submod ".." user))
   (require (submod ".." room))
   (require "./game.rkt")
+  (require (rename-in (only-in "./client.rkt" choose-trump-suit)
+                      (choose-trump-suit longest-suit)))
   (require "./storage.rkt")
 
   ;; home for threads that outlive the connection whose message spawned them
@@ -908,6 +924,18 @@
   (define (turn-seconds)
     (let ([configured (getenv "TURN-SECONDS")])
       (or (and configured (string->number configured)) 30)))
+
+  ;; the same for the rest of a match. BID-SECONDS: to bid, then the server
+  ;; passes (or opens at 16, as the opener can't pass). TRUMP-SECONDS: to choose
+  ;; the trump, then the server takes the longest suit, as a bot would.
+  ;; NEXT-HAND-SECONDS: for the host to deal, then the next hand deals itself.
+  (define (seconds-setting name default)
+    (or (string->number (or (getenv name) "")) default))
+  (define (bid-seconds) (seconds-setting "BID-SECONDS" 45))
+  (define (trump-seconds) (seconds-setting "TRUMP-SECONDS" 45))
+  (define (next-hand-seconds) (seconds-setting "NEXT-HAND-SECONDS" 60))
+
+  (define (now-ms) (current-inexact-milliseconds))
 
   (define (email-key e)
     (format "~a" e))
@@ -988,9 +1016,29 @@
         fallback
         (or (findf human? players) fallback)))
 
-  ;; called from every 1s wait poll. Tracks drops and returns, telling the
-  ;; table about both; a seat lost for good (its owner left, or stayed dead
-  ;; past the grace window) goes to the abandonment flow, which either
+  ;; Where a player stands: 'here, 'away (their connection has ended, and their
+  ;; grace runs), 'lost (it ran out) or 'left (they walked out). Tells the table
+  ;; when they drop and when they are back.
+  (define (seat-presence! players player)
+    (let* ((email (user-email player))
+           (since (hash-ref *gone-since* email #f)))
+      (cond
+        ((hash-ref *leavers* email #f) 'left)
+        ((not (ws-conn-closed? (user-connection player)))
+         (when since
+           ;; the seat's socket is alive again (connect-user rebound it)
+           (hash-remove! *gone-since* email)
+           (send-datum-to-all players `(player-reconnected ,email)))
+         'here)
+        ((not since)
+         (hash-set! *gone-since* email (now-ms))
+         (send-datum-to-all players `(player-disconnected ,email ,(grace-seconds)))
+         'away)
+        ((> (- (now-ms) since) (* 1000 (grace-seconds))) 'lost)
+        (else 'away))))
+
+  ;; called from every 1s wait poll. A seat lost for good (its owner left, or
+  ;; stayed dead past the grace window) goes to the abandonment flow, which either
   ;; converts it to a bot or raises to end the match. In a solo-vs-bot match,
   ;; an accidental disconnect past grace suspends the match instead of
   ;; aborting so the player can auto-rejoin later. Bots get no grace:
@@ -1000,102 +1048,147 @@
      (λ (player)
        (let ((email (user-email player)))
          (cond
-           ((hash-ref *leavers* email #f)
-            (if (human? player)
-                (lose-seat! players player 'leave)
-                (hash-remove! *leavers* email))) ; junk flag on a bot seat
-           ((ws-conn-closed? (user-connection player))
-            (cond
-              ((bot-user? player)
-               (raise-abort 'bot-died (format "bot ~a died" email)))
-              ((hash-ref *gone-since* email #f)
-               => (λ (since)
-                    (when (> (- (current-inexact-milliseconds) since)
-                             (* 1000 (grace-seconds)))
-                      (if (and (solo-human-match? players)
-                               (> (solo-pause-seconds) 0))
-                          (raise (exn:solo-suspend
-                                  (format "suspending solo match for ~a" email)
-                                  (current-continuation-marks)
-                                  email))
-                          (lose-seat! players player 'disconnect-timeout)))))
-              (else
-               (hash-set! *gone-since* email (current-inexact-milliseconds))
-               (send-datum-to-all players
-                                  `(player-disconnected ,email ,(grace-seconds))))))
-           ((hash-ref *gone-since* email #f)
-            ;; the seat's socket is alive again (connect-user rebound it)
-            (hash-remove! *gone-since* email)
-            (send-datum-to-all players `(player-reconnected ,email))))))
+           ((bot-user? player)
+            (hash-remove! *leavers* email) ; junk flag on a bot seat
+            (when (ws-conn-closed? (user-connection player))
+              (raise-abort 'bot-died (format "bot ~a died" email))))
+           (else
+            (case (seat-presence! players player)
+              ((left) (lose-seat! players player 'leave))
+              ((lost)
+               (if (and (solo-human-match? players)
+                        (> (solo-pause-seconds) 0))
+                   (raise (exn:solo-suspend
+                           (format "suspending solo match for ~a" email)
+                           (current-continuation-marks)
+                           email))
+                   (lose-seat! players player 'disconnect-timeout))))))))
      players))
 
-  ;; a human seat is gone for good. With no live human left at the table
-  ;; the match simply closes; otherwise the survivors are told who
-  ;; abandoned and choose between a bot replacement and ending the match
-  ;; (first answer wins).
+  ;; are all of these gone for good: neither here nor inside their grace?
+  (define (all-gone? players some)
+    (andmap (λ (presence) (memq presence '(left lost)))
+            (map (λ (player) (seat-presence! players player)) some)))
+
+  ;; a human seat is gone for good. When every other human is too, the match
+  ;; simply closes; otherwise the survivors are told who abandoned and choose
+  ;; between a bot replacement and ending the match (first answer wins).
   (define (lose-seat! players lost reason)
     (let* ((lost-email (user-email lost))
-           (seat (index-where players (λ (p) (eq? p lost))))
-           (live-others (filter (λ (p) (and (human? p)
-                                            (not (eq? p lost))
-                                            (not (ws-conn-closed?
-                                                  (user-connection p)))))
-                                players)))
+           (seat (seat-of players lost))
+           (others (filter (λ (p) (and (human? p) (not (eq? p lost)))) players)))
       ;; either way this seat's liveness flags are spent
       (hash-remove! *leavers* lost-email)
       (hash-remove! *gone-since* lost-email)
-      (when (null? live-others)
+      (when (all-gone? players others)
         (raise-abort reason
                      (format "player ~a abandoned the match" lost-email)
                      lost-email))
       (if (online-game? (user-in-running-game? lost-email))
           ;; strangers online: a bot takes the seat at once, no vote
-          (replace-seat! players seat lost)
-          (abandon-gate! players seat lost live-others reason))))
+          (replace-seat! players seat lost reason)
+          (abandon-gate! players seat lost others reason))))
 
-  ;; the private-table vote: replace the lost seat with a bot or end the match
-  (define (abandon-gate! players seat lost live-others reason)
-    (let ((lost-email (user-email lost)))
+  (define (seat-of players player)
+    (index-where players (λ (p) (eq? p player))))
+
+  ;; the private-table vote: replace the lost seat with a bot or end the match.
+  ;; It is called off when the missing player comes back first, unless they had
+  ;; left on purpose. A voter who drops keeps their usual grace, and is asked
+  ;; again when they rejoin (see rejoin-snapshot).
+  (define (abandon-gate! players seat lost voters reason)
+    (let* ((lost-email (user-email lost))
+           (state (match-state-of lost-email))
+           (kept (filter-not vote-message? (append-map waiting-messages! voters))))
+      (define (set-vote! vote)
+        (with-vote-lock (λ () (when state (set-match-state-vote! state vote)))))
+      (set-vote! (list seat lost-email (eq? reason 'leave)))
       (send-datum-to-all players `(seat-abandoned ,seat ,lost-email))
-      (let decision-loop ()
-        (let ((message (apply sync/timeout 1 (map user-comm live-others))))
+      (let decision-loop ((kept kept))
+        (let* ((message (apply sync/timeout 1 (map user-comm voters)))
+               (left? (or (eq? reason 'leave) (hash-ref *leavers* lost-email #f)))
+               (back? (not (or left? (ws-conn-closed? (user-connection lost)))))
+               (answer (and (vote-message? message) (car message))))
+          (define (settle!)
+            (set-vote! #f)
+            (hash-remove! *leavers* lost-email)
+            ;; what the others were sent for the game itself still counts
+            (for ((m kept))
+              (let ((voter (findf (λ (p) (email=? (user-email p) (cadr m))) voters)))
+                (when voter (async-channel-put (user-comm voter) m)))))
           (cond
-            ((and (pair? message) (eq? (car message) 'replace-with-bot))
-             (replace-seat! players seat lost))
-            ((and (pair? message) (eq? (car message) 'close-game))
+            (back?
+             (settle!)
+             (keep-seat! players seat lost))
+            ((eq? answer 'replace-with-bot)
+             (settle!)
+             (replace-seat! players seat lost (if left? 'leave reason)))
+            ((eq? answer 'close-game)
+             (settle!)
              (raise-abort 'leave
                           (format "the table ended the match after ~a left"
                                   lost-email)
                           lost-email))
+            ;; deciders can go for good too; with nobody left to answer, close
+            ((all-gone? players voters)
+             (settle!)
+             (raise-abort reason
+                          "everyone left during the abandon decision"
+                          lost-email))
             (else
-             (when message
-               (displayln (format "ignoring unexpected ~a at the abandon gate"
-                                  message)))
-             ;; deciders can vanish too; with nobody left to answer, close
-             (if (andmap (λ (p) (ws-conn-closed? (user-connection p)))
-                         live-others)
-                 (raise-abort reason
-                              "everyone left during the abandon decision"
-                              lost-email)
-                 (decision-loop))))))))
+             (decision-loop (if message (append kept (list message)) kept))))))))
+
+  (define (vote-message? message)
+    (and (pair? message) (memq (car message) '(replace-with-bot close-game)) #t))
+
+  ;; takes everything out of a player's channel
+  (define (waiting-messages! player)
+    (let loop ((messages '()))
+      (let ((message (async-channel-try-get (user-comm player))))
+        (if message
+            (loop (cons message messages))
+            (reverse messages)))))
+
+  ;; The player who was missing is back in time. seat-replaced is what closes the
+  ;; vote in every app, so it goes out with the same player in the seat.
+  (define (keep-seat! players seat player)
+    (displayln (format "~a is back before the vote was decided" (user-email player)))
+    (send-datum-to-all players
+                       `(seat-replaced ,seat ,(user-email player) ,(map user-email players)))
+    (send-datum-to-all players `(player-reconnected ,(user-email player))))
+
+  ;; players a bot took over from while they were disconnected: email string ->
+  ;; when (seconds). They are told so if they come back within a day.
+  (define *taken-over* (make-hash))
+  (define +taken-over-seconds+ (* 24 60 60))
+
+  (define (remember-taken-over! email)
+    (let ((now (current-seconds)))
+      (for (((old at) (in-hash (hash-copy *taken-over*))))
+        (when (> (- now at) +taken-over-seconds+) (hash-remove! *taken-over* old)))
+      (hash-set! *taken-over* (email-key email) now)))
 
   ;; the seat lives on under a bot: same struct, channel, and hand — new
   ;; identity and brain. The bot is privately re-dealt its current cards
   ;; and, when the game is waiting on this very seat, re-asked the pending
-  ;; request so play resumes by itself.
-  (define (replace-seat! players seat lost)
-    (let* ((bot-name (convert-to-bot! lost))
-           (name (user-in-running-game? bot-name))
-           (state (and name (hash-ref *match-states* name #f))))
-      (displayln (format "seat ~a taken over by ~a" seat bot-name))
-      (send-datum lost `(hand ,bot-name ,(user-hand lost)))
-      (send-datum-to-all players
-                         `(seat-replaced ,seat ,bot-name
-                                         ,(map user-email players)))
-      (when (and state
-                 (match-state-awaiting state)
-                 (equal? seat (car (match-state-awaiting state))))
-        (send-datum lost (cdr (match-state-awaiting state))))))
+  ;; request so play resumes by itself. Nothing changes for a player who
+  ;; dropped and has come back at the last moment.
+  (define (replace-seat! players seat lost reason)
+    (let* ((left? (eq? reason 'leave))
+           (lost-email (user-email lost))
+           (bot-name (convert-to-bot! lost #:left? left?)))
+      (cond
+        ((not bot-name) (keep-seat! players seat lost))
+        (else
+         (let ((state (match-state-of bot-name)))
+           (unless left? (remember-taken-over! lost-email))
+           (displayln (format "seat ~a taken over by ~a" seat bot-name))
+           (send-datum lost `(hand ,bot-name ,(user-hand lost)))
+           (send-datum-to-all players
+                              `(seat-replaced ,seat ,bot-name
+                                              ,(map user-email players)))
+           (when (and state (awaited? state seat))
+             (send-datum lost (cdr (match-state-awaiting state)))))))))
 
   ;; the live "open tables" push: everyone connected who is neither seated
   ;; at a table nor playing a match sees room changes as they happen
@@ -1138,12 +1231,70 @@
                        ;; the last hand's tricks gathered up, for the next
                        ;; deal; #f before the first hand (a fresh pack)
                        [next-deck #:mutable]
-                       ;; when the awaited card is due (current-inexact-
-                       ;; milliseconds), or #f while nobody is on the clock
-                       [turn-deadline #:mutable]))
+                       ;; when the awaited bid, trump, card or next hand is due
+                       ;; (now-ms), or #f while nobody is on the clock
+                       [turn-deadline #:mutable]
+                       ;; (list seat email left?) while the table votes on a lost
+                       ;; seat, or #f; changed only under the vote lock
+                       [vote #:mutable]
+                       ;; hands won so far, (evens . odds), or #f when a match
+                       ;; saved by an older server didn't say
+                       [hands-won #:mutable]))
 
   ;; room name → match-state
   (define *match-states* (make-hash))
+
+  (define (match-state-of email)
+    (let ((name (user-in-running-game? email)))
+      (and name (hash-ref *match-states* name #f))))
+
+  ;; is the game waiting on this seat?
+  (define (awaited? state seat)
+    (let ((awaiting (match-state-awaiting state)))
+      (and awaiting (equal? (car awaiting) seat))))
+
+  ;; A returning voter is sent the snapshot and then the question. The vote ends
+  ;; under the same lock, so its outcome always reaches them after both.
+  (define *vote-lock* (make-semaphore 1))
+  (define (with-vote-lock thunk) (call-with-semaphore *vote-lock* thunk))
+
+  ;; whole seconds until the deadline, or #f without one
+  (define (seconds-left state)
+    (let ((deadline (match-state-turn-deadline state)))
+      (and deadline
+           (max 0 (exact-ceiling (/ (- deadline (now-ms)) 1000))))))
+
+  (define (announce-clock! players state seat)
+    (let ((left (seconds-left state)))
+      (when left
+        (send-datum-to-all players `(turn-timer ,seat ,left)))))
+
+  ;; Asks a seat for its bid, trump or card: turn (if any) and the clock to
+  ;; the table, the request to the player. One deadline per turn: a rejected
+  ;; answer is asked for again with the time that is left. Returns whether
+  ;; this is a new turn.
+  (define (ask-seat! players seat state request seconds #:turn? (turn? #t))
+    (let ((player (list-ref players seat))
+          (new? (not (awaited? state seat))))
+      ;; an answer sent too late for the last turn must not become this one's
+      (drain-comm! player)
+      (when new?
+        (set-match-state-turn-deadline!
+         state
+         (and (turn-timed? (user-email player)) (+ (now-ms) (* 1000 seconds)))))
+      (set-match-state-awaiting! state (cons seat request))
+      (when turn? (send-datum-to-all players `(turn ,seat)))
+      (announce-clock! players state seat)
+      (send-datum player request)
+      new?))
+
+  (define (stop-asking! state)
+    (set-match-state-awaiting! state #f)
+    (set-match-state-turn-deadline! state #f))
+
+  (define (time-out! players seat)
+    (displayln (format "~a ran out of time" (user-email (list-ref players seat))))
+    (send-datum-to-all players `(timed-out ,seat)))
 
   (define (fresh-seat-alist)
     (map (λ (seat) (cons seat 0)) (range +max-players+)))
@@ -1233,61 +1384,78 @@
          remaining-deck])))
 
   ;; next message of the expected kind from this player's channel; other
-  ;; messages are dropped. Every 1s poll runs the liveness check over the
+  ;; messages are dropped. Once a second the liveness check runs over the
   ;; whole table, so leavers abort at once and dropped players get their
   ;; grace window whether or not it is their turn.
-  ;; With a deadline (current-inexact-milliseconds), on-timeout makes the
-  ;; message once it passes, as if the player had sent it; on-seen answers a
-  ;; turn-seen with the deadline from then on. While the sole human in a
-  ;; solo-vs-bot match is disconnected, the turn clock pauses so random
-  ;; cards are not played while they are away.
-  (define receive-datum
-    (λ (player expected-tag (watched (list player))
-               #:deadline (first-deadline #f)
-               #:on-timeout (on-timeout #f)
-               #:on-seen (on-seen #f)
-               #:on-deadline-shift (on-deadline-shift #f))
-      (let* ((key (email-key (user-email player)))
-             (waiter (hash-ref *resume-waiters* key #f)))
-        (when waiter
-          (hash-remove! *resume-waiters* key)
-          (async-channel-put waiter #t)))
-      (let loop ((deadline first-deadline))
-        (let* ([tick-start (current-inexact-milliseconds)]
-               [message (sync/timeout 1 (user-comm player))])
-          (cond
-            [(and (not message) deadline (solo-human-disconnected? watched))
-             (let* ([elapsed (- (current-inexact-milliseconds) tick-start)]
-                    [shifted (+ deadline elapsed)])
-               (when on-deadline-shift (on-deadline-shift shifted))
-               (check-liveness! watched)
-               (loop shifted))]
-            [(and (not message) deadline (>= (current-inexact-milliseconds) deadline))
-             (on-timeout)]
-            [(not message)
-             (check-liveness! watched)
-             (loop deadline)]
-            [(and on-seen (pair? message) (eq? (car message) 'turn-seen))
-             (loop (on-seen deadline))]
-            [(and (pair? message) (equal? (car message) expected-tag))
-             message]
-            [else
-             (displayln (format "ignoring unexpected ~a from ~a"
-                                message (user-email player)))
-             (loop deadline)])))))
+  ;; Once the match's turn-deadline passes, on-timeout makes the message, as if
+  ;; the player had sent it; on-seen answers a turn-seen. While the sole human
+  ;; in a solo-vs-bot match is disconnected, the clock pauses so random cards
+  ;; are not played while they are away, and it stops for a vote.
+  (define (receive-datum player expected-tag players state
+                         #:on-timeout on-timeout
+                         #:on-seen (on-seen #f))
+    (let* ((key (email-key (user-email player)))
+           (waiter (hash-ref *resume-waiters* key #f)))
+      (when waiter
+        (hash-remove! *resume-waiters* key)
+        (async-channel-put waiter #t)))
+    (receive-from (λ () player) expected-tag players state
+                  #:on-timeout on-timeout #:on-seen on-seen))
+
+  ;; the same from whoever current-player says, as that can change on the way
+  (define (receive-from current-player expected-tag players state
+                        #:on-timeout on-timeout
+                        #:on-seen (on-seen #f))
+    (let loop ((checked (now-ms)))
+      (let* ((player (current-player))
+             (now (now-ms))
+             (check-at (+ checked 1000))
+             (paused? (solo-human-disconnected? players))
+             (deadline (and (not paused?) (match-state-turn-deadline state))))
+        (cond
+          ((and deadline (>= now deadline)) (on-timeout))
+          ((>= now check-at)
+           (check-liveness! players)
+           (let ((stopped (- (now-ms) (if paused? checked now)))
+                 (deadline (match-state-turn-deadline state)))
+             (when (and deadline (or paused? (> stopped 500)))
+               (set-match-state-turn-deadline! state (+ deadline stopped)))
+             (when (and (not paused?)
+                        (or (> stopped 500) (not (eq? player (current-player)))))
+               (announce-clock! players state (seat-of players (current-player)))))
+           (loop (now-ms)))
+          (else
+           (let ((message (sync/timeout (/ (- (min check-at (or deadline check-at)) now) 1000.0)
+                                        (user-comm player))))
+             (cond
+               ((not message) (loop checked))
+               ((and on-seen (pair? message) (eq? (car message) 'turn-seen))
+                (on-seen)
+                (loop checked))
+               ((and (pair? message) (equal? (car message) expected-tag))
+                message)
+               (else
+                (displayln (format "ignoring unexpected ~a from ~a"
+                                   message (user-email player)))
+                (loop checked)))))))))
 
   ;; runs the auction; first-seat opens. returns (cons winning-bid winner-index)
   (define perform-bidding
     (λ (players first-seat state)
       (start-bidding (λ (player-index min-bid)
-                       (let ((player (list-ref players player-index))
-                             (request `(request-bid ,min-bid)))
-                         (set-match-state-awaiting! state (cons player-index request))
-                         (send-datum-to-all players `(turn ,player-index))
-                         (send-datum player request)
-                         (caddr (receive-datum player 'put-bid players))))
+                       (let ((player (list-ref players player-index)))
+                         (ask-seat! players player-index state
+                                    `(request-bid ,min-bid) (bid-seconds))
+                         (caddr (receive-datum
+                                 player 'put-bid players state
+                                 #:on-timeout
+                                 (λ ()
+                                   (time-out! players player-index)
+                                   ;; only the opener is asked for the least bid
+                                   `(put-bid ,(user-email player)
+                                             ,(if (= min-bid +min-bid+) +min-bid+ 'pass)))))))
                      (λ (player-index bid-value)
-                       (set-match-state-awaiting! state #f)
+                       (stop-asking! state)
                        (unless (equal? bid-value 'pass)
                          (set-match-state-high-bid! state (cons bid-value player-index)))
                        (send-datum-to-all players
@@ -1300,14 +1468,33 @@
   ;; player index is the index of the player who won the bid and will choose the trump
   (define choose-trump-suit
     (λ (players player-index state)
-      (let* ((bidder (list-ref players player-index)))
-        (set-match-state-awaiting! state (cons player-index '(choose-trump)))
-        (send-datum bidder '(choose-trump))
+      (let ((bidder (list-ref players player-index))
+            (chosen-for-them? #f))
+        (ask-seat! players player-index state '(choose-trump) (trump-seconds) #:turn? #f)
         (let ([selected-trump-suit
-               (caddr (receive-datum bidder 'selected-trump players))])
-          (set-match-state-awaiting! state #f)
-          (send-datum-to-all players '(trump-selected))
+               (caddr (receive-datum
+                       bidder 'selected-trump players state
+                       #:on-timeout
+                       (λ ()
+                         (set! chosen-for-them? #t)
+                         (time-out! players player-index)
+                         `(selected-trump ,(user-email bidder)
+                                          ,(longest-suit (user-hand bidder))))))])
+          (stop-asking! state)
+          (set-match-state-trump-suit! state selected-trump-suit)
+          (for ((player players))
+            (send-datum player (if (eq? player bidder)
+                                   `(trump-selected ,selected-trump-suit)
+                                   '(trump-selected))))
+          (when (and chosen-for-them? (human? bidder)
+                     (< (or (user-protocol (user-email bidder)) 0) TRUMP-SUIT-PROTOCOL))
+            (send-datum bidder (snapshot-for bidder)))
           selected-trump-suit))))
+
+  ;; Clients before protocol 3 don't read the suit in the bidder's
+  ;; trump-selected, as they always chose it themselves. A snapshot is the only
+  ;; message that tells them.
+  (define TRUMP-SUIT-PROTOCOL 3)
 
   ;; one complete hand: deal 4, auction, concealed trump, deal 4 more, eight
   ;; tricks. first-seat opens the bidding and leads the first trick.
@@ -1327,58 +1514,35 @@
         (set-match-state-bid-result! state bid-result)
         (set-match-state-stage! state 'choosing-trump)
         (let ((trump-suit (choose-trump-suit players (cdr bid-result) state)))
-          (set-match-state-trump-suit! state trump-suit)
           (send-datum-to-all players `(bid-result ,bid-result))
           (distribute-cards-to-players players first-seat deck)
           (set-match-state-stage! state 'playing)
           (let* ((exposer #f) ; the seat that just called for the trump, until it plays
+                 (seen-by #f) ; the latest a turn-seen may move the deadline to, or #f
                  (points-won
                  (play-game (map user-hand players)
                             trump-suit
                             (λ (player-index cards-in-round game-state)
-                              (let* ((player (list-ref players player-index))
-                                     (request `(play-card . ((cards-played . ,cards-in-round)
-                                                             (game-state . ,game-state))))
-                                     (seconds (turn-seconds))
-                                     (asked (current-inexact-milliseconds))
-                                     (deadline (and (turn-timed? (user-email player))
-                                                    (+ asked (* 1000 seconds))))
-                                     (restarted? #f))
-                                ;; a card sent too late for the last turn must not
-                                ;; become this turn's play
-                                (drain-comm! player)
-                                (set-match-state-awaiting!
-                                 state (cons player-index request))
-                                (set-match-state-turn-deadline! state deadline)
-                                (send-datum-to-all players `(turn ,player-index))
-                                (when deadline
-                                  (send-datum-to-all players `(turn-timer ,player-index ,seconds)))
-                                (send-datum player request)
+                              (let ((player (list-ref players player-index))
+                                    (request `(play-card . ((cards-played . ,cards-in-round)
+                                                            (game-state . ,game-state))))
+                                    (seconds (turn-seconds)))
+                                (when (ask-seat! players player-index state request seconds)
+                                  (set! seen-by (+ (now-ms) (* 2000 seconds))))
                                 (caddr
                                  (receive-datum
-                                  player 'card-played players
-                                  #:deadline deadline
-                                  #:on-deadline-shift
-                                  (λ (shifted)
-                                    (set-match-state-turn-deadline! state shifted))
+                                  player 'card-played players state
                                   ;; The app shows a turn only once the cards before it
                                   ;; have landed, which can take seconds: its turn-seen
                                   ;; starts the clock again from there, once a turn and
                                   ;; never past twice the time from the request.
                                   #:on-seen
-                                  (λ (current)
-                                    (if (or restarted? (not current))
-                                        current
-                                        (let* ((now (current-inexact-milliseconds))
-                                               (restart (min (+ now (* 1000 seconds))
-                                                             (+ asked (* 2000 seconds)))))
-                                          (set! restarted? #t)
-                                          (set-match-state-turn-deadline! state restart)
-                                          (send-datum-to-all
-                                           players
-                                           `(turn-timer ,player-index
-                                                        ,(exact-ceiling (/ (- restart now) 1000))))
-                                          restart)))
+                                  (λ ()
+                                    (when (and seen-by (match-state-turn-deadline state))
+                                      (set-match-state-turn-deadline!
+                                       state (min (+ (now-ms) (* 1000 seconds)) seen-by))
+                                      (set! seen-by #f)
+                                      (announce-clock! players state player-index)))
                                   #:on-timeout
                                   (λ ()
                                     (let* ((options (legal-plays
@@ -1388,18 +1552,14 @@
                                                      (and (equal? exposer player-index)
                                                           trump-suit)))
                                            (card (list-ref options (random (length options)))))
-                                      (displayln (format "~a ran out of time: played the ~a of ~as for them"
-                                                         (user-email player)
-                                                         (card-name card) (card-suit card)))
-                                      (send-datum-to-all players `(timed-out ,player-index))
+                                      (time-out! players player-index)
                                       `(card-played ,(user-email player) ,card)))))))
                             ;; broadcast accepted plays only — clients
                             ;; render every played message they see
                             #:notify-play
                             (λ (player-index card)
                               (set! exposer (and (eq? card 'expose-trump) player-index))
-                              (set-match-state-awaiting! state #f)
-                              (set-match-state-turn-deadline! state #f)
+                              (stop-asking! state)
                               (note-play! state player-index card)
                               (unless (eq? card 'expose-trump)
                                 (let ((player (list-ref players player-index)))
@@ -1438,21 +1598,18 @@
   ;; botted, passing the deal button to the next human). The decider's
   ;; channel was drained *before* hand-result went out, so whatever
   ;; arrives now is a real click. Liveness gives dropped players their
-  ;; grace and routes abandonments through the replacement flow.
-  (define wait-for-next-hand
-    (λ (host members)
-      (let loop ()
-        (let* ([decider (acting-host members host)]
-               [message (sync/timeout 1 (user-comm decider))])
-          (cond
-            [(and (pair? message) (equal? (car message) 'next-hand))
-             (void)]
-            [else
-             (when message
-               (displayln (format "ignoring unexpected ~a from ~a at the gate"
-                                  message (user-email decider))))
-             (check-liveness! members)
-             (loop)])))))
+  ;; grace and routes abandonments through the replacement flow. The hand
+  ;; deals itself when NEXT-HAND-SECONDS run out; every client can show a deal
+  ;; it didn't ask for, so there is no app too old for this one.
+  (define (wait-for-next-hand host players state)
+    (define (decider) (acting-host players host))
+    (set-match-state-turn-deadline! state (+ (now-ms) (* 1000 (next-hand-seconds))))
+    (announce-clock! players state (seat-of players (decider)))
+    (receive-from decider 'next-hand players state
+                  #:on-timeout (λ ()
+                                 (displayln "nobody dealt the next hand: dealing it")
+                                 'dealt))
+    (void))
 
   ;; a match is over, won or abandoned: free the table name, the state
   ;; views, the resume row on disk, the bots, and any seat whose owner is
@@ -1493,7 +1650,7 @@
   ;; hand it was in: who sits where (and which seats are bots), the hand
   ;; number, the running game points, and the gathered deck the next hand
   ;; is shuffled from (#f before the first hand)
-  (define (live-snapshot room started hand evens odds members target deck)
+  (define (live-snapshot room started hand evens odds members target deck hands-won)
     `((room . ,room)
       (online . ,(online-game? room))
       (started . ,started)
@@ -1502,11 +1659,28 @@
       (odds . ,odds)
       (target . ,target)
       (members . ,(map (λ (m) (cons (user-email m) (bot-user? m))) members))
-      (deck . ,deck)))
+      (deck . ,deck)
+      (hands-won . ,hands-won)))
 
-  (define (paused-snapshot room started hand evens odds members target deck
+  ;; The hands won so far, for a match that starts at this hand: none yet, or
+  ;; what the row it was saved in says (#f if an older server wrote it).
+  (define (saved-hands-won room hand-number)
+    (let ((row (and (> hand-number 1)
+                    (findf (λ (row) (equal? (snap-ref row 'room) room))
+                           (load-live-matches)))))
+      (cond
+        ((= hand-number 1) (cons 0 0))
+        (row (snap-ref row 'hands-won))
+        (else #f))))
+
+  ;; as clients get it: ((evens . n) (odds . n)), by server seat, or #f
+  (define (hands-won-body hands-won)
+    (and hands-won
+         `((evens . ,(car hands-won)) (odds . ,(cdr hands-won)))))
+
+  (define (paused-snapshot room started hand evens odds members target deck hands-won
                            paused-at platform stage paused-hand humans-at-start)
-    (append (live-snapshot room started hand evens odds members target deck)
+    (append (live-snapshot room started hand evens odds members target deck hands-won)
             `((paused . #t)
               (paused-at . ,paused-at)
               (platform . ,platform)
@@ -1771,10 +1945,11 @@
                               #f #f #f #f '() 0 (fresh-seat-alist)
                               (fresh-seat-alist) #f #f '()
                               (and next-deck (valid-deck? next-deck) next-deck)
-                              #f))
+                              #f #f (saved-hands-won name first-hand)))
           (initial-humans (count human? members))
           (mode (if (online-game? name) 'online 'private)))
       (hash-set! *match-states* name state)
+      (for ((m members)) (hash-remove! *taken-over* (email-key (user-email m))))
       (with-handlers ((exn:solo-suspend?
                        (λ (e)
                          (let* ((email (exn:solo-suspend-email e))
@@ -1789,6 +1964,7 @@
                                        (match-state-odds state)
                                        members target
                                        (match-state-next-deck state)
+                                       (match-state-hands-won state)
                                        (current-seconds)
                                        (user-platform email)
                                        stage paused-hand initial-humans)))
@@ -1839,7 +2015,8 @@
         (let match-loop ((hand-number first-hand) (evens evens0) (odds odds0))
           (save-live-match! name (live-snapshot name started-at hand-number
                                                 evens odds members target
-                                                (match-state-next-deck state)))
+                                                (match-state-next-deck state)
+                                                (match-state-hands-won state)))
           (check-liveness! members)
           ;; the shared user structs carry live hands: empty them
           ;; and reset the state view for the new hand
@@ -1853,6 +2030,12 @@
                  (let* ((delta (hand-game-points bid-value made?))
                         (evens (if (even? bid-winner) (+ evens delta) evens))
                         (odds (if (odd? bid-winner) (+ odds delta) odds))
+                        (hands-won
+                         (match (match-state-hands-won state)
+                           [(cons e o) (if (eq? (even? bid-winner) (and made? #t))
+                                           (cons (add1 e) o)
+                                           (cons e (add1 o)))]
+                           [_ #f]))
                         (result-body `((hand . ,hand-number)
                                        (bidder . ,bid-winner)
                                        (bid . ,bid-value)
@@ -1860,7 +2043,9 @@
                                        (delta . ,delta)
                                        (evens . ,evens)
                                        (odds . ,odds)
-                                       (target . ,target))))
+                                       (target . ,target)
+                                       (hands-won . ,(hands-won-body hands-won)))))
+                   (set-match-state-hands-won! state hands-won)
                    (set-match-state-evens! state evens)
                    (set-match-state-odds! state odds)
                    (set-match-state-stage! state 'between-hands)
@@ -1872,7 +2057,8 @@
                                                          (add1 hand-number)
                                                          evens odds members
                                                          target
-                                                         (match-state-next-deck state)))
+                                                         (match-state-next-deck state)
+                                                         (match-state-hands-won state)))
                    ;; drain the deciding seat *before* the broadcast:
                    ;; a genuine next-hand can only be sent after
                    ;; hand-result lands, so anything in there is stale
@@ -1886,7 +2072,8 @@
                                               `(match-over ((winner . ,winner)
                                                             (evens . ,evens)
                                                             (odds . ,odds)
-                                                            (hands . ,hand-number))))
+                                                            (hands . ,hand-number)
+                                                            (hands-won . ,(hands-won-body hands-won)))))
                            ;; the books: who finished the match, who won
                            (record-match! name started-at hand-number winner
                                           evens odds (map user-email members)
@@ -1898,7 +2085,7 @@
                            (end-match! name members)
                            'game-started)]
                      [else
-                      (wait-for-next-hand host members)
+                      (wait-for-next-hand host members state)
                       (match-loop (add1 hand-number) evens odds)]))])))))))
 
   ;; boot-time recovery: every resume row becomes a running match again
@@ -1962,63 +2149,97 @@
                                      #:next-deck deck)))))])))
      (load-live-matches)))
 
-  ;; everything a reconnecting client needs to redraw mid-match; #f fields
-  ;; mean "not known/decided yet". Trump stays hidden from everyone but the
-  ;; bidder until the exposure. If the player has a suspended solo match,
-  ;; wake it transparently before building the snapshot.
+  ;; Answers a returning player's (rejoin <email>): sends them the snapshot and,
+  ;; when their table is voting on a lost seat, the question again. If the
+  ;; player has a suspended solo match, wake it transparently first.
+  ;; Returns the reply still to give.
   (define (rejoin-snapshot email)
     (unless (user-in-running-game? email)
       (resume-paused-match! email))
-    (let ((name (user-in-running-game? email)))
+    (let* ((state (starting-match-state email))
+           (player (and state
+                        (findf (λ (p) (email=? (user-email p) email))
+                               (match-state-players state)))))
       (cond
-        ((not name) '(no-running-game))
+        ((not player)
+         (if (hash-ref *taken-over* (email-key email) #f)
+             '(no-running-game replaced)
+             '(no-running-game)))
         (else
-         (let ((players (hash-ref *running-games* name))
-               (state (hash-ref *match-states* name #f)))
-           (cond
-             ((not state) '(no-running-game))
-             (else
-              (let* ((seat (index-where players
-                                        (λ (p) (email=? (user-email p) email))))
-                     (me (list-ref players seat))
-                     (bid-result (match-state-bid-result state))
-                     (exposed? (match-state-trump-exposed? state))
-                     (trump (match-state-trump-suit state))
-                     (awaiting (match-state-awaiting state)))
-                `(game-snapshot
-                  ((room . ,name)
-                   (members . ,(map user-email players))
-                   (your-seat . ,seat)
-                   (hand-number . ,(match-state-hand-number state))
-                   (evens . ,(match-state-evens state))
-                   (odds . ,(match-state-odds state))
-                   (target . ,(match-state-target state))
-                   (stage . ,(match-state-stage state))
-                   (high-bid . ,(match-state-high-bid state))
-                   (bid-result . ,bid-result)
-                   (trump . ,(and trump
-                                  (or exposed?
-                                      (and bid-result
-                                           (equal? seat (cdr bid-result))))
-                                  trump))
-                   (trump-exposed . ,exposed?)
-                   (your-hand . ,(user-hand me))
-                   (trick-leader . ,(match-state-trick-leader state))
-                   (trick . ,(map (λ (play) (cons (first play) (second play)))
-                                  (match-state-trick state)))
-                   (points . ,(match-state-points state))
-                   (tricks . ,(match-state-tricks-taken state))
-                   (last-result . ,(match-state-last-result state))
-                   (awaiting . ,(and awaiting (car awaiting)))
-                   ;; whole seconds left on the awaited card, when one is due
-                   (turn-ends-in . ,(let ((deadline (match-state-turn-deadline state)))
-                                      (and deadline
-                                           (max 0 (exact-ceiling
-                                                   (/ (- deadline (current-inexact-milliseconds))
-                                                      1000))))))
-                   (request . ,(and awaiting
-                                    (equal? seat (car awaiting))
-                                    (cdr awaiting))))))))))))))
+         (with-vote-lock
+          (λ ()
+            (let ((vote (match-state-vote state)))
+              (cond
+                ((not vote) (snapshot-for player))
+                ((email=? (second vote) email)
+                 ;; whoever walked out is out, whatever the others decide
+                 (if (third vote) '(no-running-game) (snapshot-for player)))
+                (else
+                 (send-datum player (snapshot-for player))
+                 (send-datum player `(seat-abandoned ,(first vote) ,(second vote)))
+                 '(done))))))))))
+
+  ;; the match a player is in; one that is just starting gets a moment to
+  (define (starting-match-state email)
+    (let loop ((tries 50))
+      (or (match-state-of email)
+          (and (user-in-running-game? email)
+               (> tries 0)
+               (begin (sleep 0.1)
+                      (loop (sub1 tries)))))))
+
+  ;; everything a client needs to redraw mid-match; #f fields mean "not
+  ;; known/decided yet". Trump stays hidden from everyone but the bidder until
+  ;; the exposure.
+  (define (snapshot-for player)
+    (let* ((email (user-email player))
+           (name (user-in-running-game? email))
+           (state (hash-ref *match-states* name))
+           (players (match-state-players state))
+           (seat (seat-of players player))
+           (bid-result (match-state-bid-result state))
+           (exposed? (match-state-trump-exposed? state))
+           (trump (match-state-trump-suit state))
+           (awaiting (match-state-awaiting state))
+           (between-hands? (eq? (match-state-stage state) 'between-hands))
+           (vote (match-state-vote state)))
+      `(game-snapshot
+        ((room . ,name)
+         (members . ,(map user-email players))
+         (your-seat . ,seat)
+         (hand-number . ,(match-state-hand-number state))
+         (evens . ,(match-state-evens state))
+         (odds . ,(match-state-odds state))
+         (target . ,(match-state-target state))
+         (hands-won . ,(hands-won-body (match-state-hands-won state)))
+         (stage . ,(match-state-stage state))
+         (high-bid . ,(match-state-high-bid state))
+         (bid-result . ,bid-result)
+         (trump . ,(and trump
+                        (or exposed?
+                            (and bid-result
+                                 (equal? seat (cdr bid-result))))
+                        trump))
+         (trump-exposed . ,exposed?)
+         (your-hand . ,(user-hand player))
+         (trick-leader . ,(match-state-trick-leader state))
+         (trick . ,(map (λ (play) (cons (first play) (second play)))
+                        (match-state-trick state)))
+         (points . ,(match-state-points state))
+         (tricks . ,(match-state-tricks-taken state))
+         (last-result . ,(match-state-last-result state))
+         (awaiting . ,(and awaiting (car awaiting)))
+         ;; whole seconds left on the awaited bid, trump or card, when one is
+         ;; due, and between hands until the next one deals itself
+         (turn-ends-in . ,(and (not between-hands?) (seconds-left state)))
+         (next-hand-in . ,(and between-hands? (seconds-left state)))
+         ;; the lost seat the table is voting on; its own player isn't asked
+         (vote . ,(and vote
+                       (not (equal? (first vote) seat))
+                       `((seat . ,(first vote)) (email . ,(second vote)))))
+         (request . ,(and awaiting
+                          (equal? seat (car awaiting))
+                          (cdr awaiting))))))))
 
 (require 'outbox)
 (require 'user)
@@ -2579,7 +2800,8 @@
 ;;
 ;; (rejoin <email>) => after reconnecting (connect-user with the same email
 ;;   rebinds the seat), fetch the full mid-match snapshot; replies
-;;   (game-snapshot <alist>) or (no-running-game)
+;;   (game-snapshot <alist>), (no-running-game), or (no-running-game
+;;   replaced) when a bot took the seat over while they were gone
 ;;
 ;; (emote <email> <emote-id>) => broadcast (emote-played <seat> <emote-id>)
 ;;   to the sender's table; ids outside the fixed vocabulary are dropped and
