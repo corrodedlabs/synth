@@ -25,6 +25,8 @@
         android:hardwareAccelerated="true"
         android:theme="@style/Theme.Synth"
         android:allowBackup="false">
+        <!-- CrashReports.kt starts Sentry, and only while the player has Diagnostics on. -->
+        <meta-data android:name="io.sentry.auto-init" android:value="false" />
         <meta-data
             android:name="io.sentry.dsn"
             android:value="https://7ea391e614316cd9031be6fbf2305841@o4512550811009024.ingest.de.sentry.io/4512550910427216" />

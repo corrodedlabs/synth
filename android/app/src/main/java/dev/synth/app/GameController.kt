@@ -479,6 +479,7 @@ class GameController(context: Context) : SessionCallbacks {
     fun toggleDiagnostics() {
         diagnostics = !diagnostics
         store.diagnostics = diagnostics
+        CrashReports.follow(app, diagnostics)
     }
 
     /** How fast cards move, which a report notes beside the frame rate. */

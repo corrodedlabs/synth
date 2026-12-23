@@ -104,6 +104,12 @@ real server, run any WebSocket listener and start a debug build with
 
 ## Crash reports
 
+Crashes, freezes and errors go to Sentry (`CrashReports.kt`), in release builds only and only while Diagnostics
+is on. The manifest turns off Sentry's own start; `SynthApp.onCreate` starts it, and the Diagnostics switch stops
+it at once and deletes what was waiting to go. No player ID or name goes in: `scrubPlayers` in `android/core`
+cuts them out of every text. Sentry's install ID is deleted at each launch and stripped from errors and traces,
+so nothing ties one run of the app to another.
+
 When the graphics driver fails, Apsis's `nm_fatal` logs why and calls `abort()`, so it counts as a crash, and
 Play shows the message with it. Release bundles carry the native libraries' function names for Play
 (`debugSymbolLevel`, checked by the workflow). To see how a phone records one, in a debug build:
