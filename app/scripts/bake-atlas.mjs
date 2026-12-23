@@ -2,8 +2,10 @@
 // the painted J of spades and inked 9s come along. Rerun it when the art changes, with the dev server up:
 //   npm run dev -- --port 5179
 //   node scripts/bake-atlas.mjs http://localhost:5179/ ../native/assets/cards.png
+// The inked card edges are drawn at random, so a full bake changes every card a little. To redraw some and
+// leave the rest of the image as it is, name them: ONLY=spades-J,hearts-9
 // The grid must match table_atlas_uv in native/src/table.c.
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { chromium } from "playwright";
 
 const [url = "http://localhost:5179/", out = "../native/assets/cards.png"] = process.argv.slice(2);
@@ -18,7 +20,9 @@ page.on("pageerror", (error) => {
 });
 await page.goto(url);
 
-const dataUrl = await page.evaluate(async () => {
+const only = process.env.ONLY?.split(",") ?? null;
+const existing = only && `data:image/png;base64,${readFileSync(out).toString("base64")}`;
+const dataUrl = await page.evaluate(async ([only, existing]) => {
   const { ZenCardTextures } = await import("/src/utils/ZenCardTextures.ts");
   const textures = new ZenCardTextures();
   await textures.waitForLoad();
@@ -34,6 +38,12 @@ const dataUrl = await page.evaluate(async () => {
   canvas.height = CELL_H * 6;
   const ctx = canvas.getContext("2d");
   ctx.imageSmoothingQuality = "high";
+  if (existing) {
+    const image = new Image();
+    image.src = existing;
+    await image.decode();
+    ctx.drawImage(image, 0, 0);
+  }
 
   const draw = (image, cell) => {
     const x = (cell % 6) * CELL_W;
@@ -73,12 +83,16 @@ const dataUrl = await page.evaluate(async () => {
     }
   };
   SUITS.forEach((suit, s) =>
-    RANKS.forEach((rank, r) => draw(textures.getCardTexture(suit, rank).image, s * 8 + r))
+    RANKS.forEach((rank, r) => {
+      if (!only || only.includes(`${suit}-${rank}`)) draw(textures.getCardTexture(suit, rank).image, s * 8 + r);
+    })
   );
-  draw(textures.getBackTexture().image, 32);
-  frameBack(32);
+  if (!only) {
+    draw(textures.getBackTexture().image, 32);
+    frameBack(32);
+  }
   return canvas.toDataURL("image/png");
-});
+}, [only, existing]);
 
 writeFileSync(out, Buffer.from(dataUrl.split(",")[1], "base64"));
 console.log(`wrote ${out}`);
