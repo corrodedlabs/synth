@@ -88,13 +88,10 @@
 (define +human-opponent-bonus+ 5)
 (define +standings-week-seconds+ (* 7 86400))
 
-;; Default/anonymous names are tracked privately for the player's own card,
-;; never shown as duplicate "player" rows on the public leaderboard.
+;; Default/anonymous names, and ones that can't be shown (names.rkt), are tracked
+;; privately for the player's own card, never shown as "Player" rows on the board.
 (define (unnamed-player? name)
-  (let ((clean (string-downcase (string-trim (format "~a" (or name ""))))))
-    (or (string=? clean "")
-        (string=? clean "player")
-        (string=? clean "guest"))))
+  (string=? "" (clean-player-name (display-player-name name))))
 
 ;; Present slugs like "asha" or "two-words" cleanly as "Asha" / "Two words",
 ;; while keeping mixed-case names intact.
@@ -603,23 +600,22 @@
            humans)))))))
 
 ;; Legacy ((name played won) ...) for older apps (v0.1-v0.4): excludes
-;; anonymous default "player"/"guest" names and 0-win entries.
+;; players without a name and 0-win entries.
 (define (leaderboard limit)
   (ask '()
        (λ (c)
-         (map (λ (row)
-                (list (shown-name (vector-ref row 0) (= 1 (vector-ref row 3)))
-                      (vector-ref row 1)
-                      (vector-ref row 2)))
-              (query-rows c
-                          "SELECT COALESCE(pn.name, p.name), p.played, p.won, COALESCE(pn.chosen, 0)
-                           FROM players p
-                           LEFT JOIN player_names pn ON pn.player_id = p.id
-                           WHERE p.won > 0
-                             AND LOWER(TRIM(COALESCE(pn.name, p.name))) NOT IN ('', 'player', 'guest')
-                           ORDER BY p.won DESC, p.played ASC, LOWER(COALESCE(pn.name, p.name)) ASC
-                           LIMIT $1"
-                          limit)))))
+         (define named
+           (filter (λ (row) (not (unnamed-player? (vector-ref row 0))))
+                   (query-rows c
+                               "SELECT COALESCE(pn.name, p.name), p.played, p.won, COALESCE(pn.chosen, 0)
+                                FROM players p
+                                LEFT JOIN player_names pn ON pn.player_id = p.id
+                                WHERE p.won > 0
+                                ORDER BY p.won DESC, p.played ASC, LOWER(COALESCE(pn.name, p.name)) ASC")))
+         (for/list ((row named) (_ (in-range limit)))
+           (list (shown-name (vector-ref row 0) (= 1 (vector-ref row 3)))
+                 (vector-ref row 1)
+                 (vector-ref row 2))))))
 
 (define (empty-standings window-sym display-name named?)
   `((window . ,window-sym)
@@ -1142,6 +1138,19 @@
       ;; badri: won r3 (seat 1, odds won) = 1 of 3
       (check-equal? (second rows) (list "Badri" 3 1))
       (check-false (findf (λ (r) (regexp-match? #rx"bot" (first r))) rows))))
+
+  (test-case "a name that can't be shown counts as none"
+    (define server "server-srv001@game.local")
+    (record-match! 'r1 500 1 'evens 2 0 (list server "bot-1" "bot-2" "bot-3") #:target 2)
+    (define board (standings server 'all))
+    (check-false (cdr (assq 'named (cdr (assq 'you board)))))
+    (check-equal? (cdr (assq 'rank (cdr (assq 'you board)))) 0)
+    (check-false (findf (λ (row) (member (cdr (assq 'name row)) '("Player" "Server"))) (cdr (assq 'rows board))))
+    (check-false (findf (λ (row) (member (car row) '("Player" "Server"))) (leaderboard 50)))
+    ;; a name that can be puts them on the board
+    (save-player-name! "srv001" "Sera")
+    (check-true (cdr (assq 'named (cdr (assq 'you (standings server 'all))))))
+    (check-not-false (assoc "Sera" (leaderboard 50))))
 
   (test-case "a chosen name is shown as written, and the letters in an email don't replace it"
     (define (row-of email)
