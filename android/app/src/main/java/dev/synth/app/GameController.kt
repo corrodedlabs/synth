@@ -62,6 +62,7 @@ private val SUIT_MARKS = Regex("[♠♥♦♣]\uFE0E? ?")
 const val TRUMP_REVEAL_MS = 2_300L
 // How long "Time's up" stays on the table, saying what the server did for us.
 const val TIMED_OUT_MS = 2_600L
+private const val TIMES_UP = "Time's up"
 // How long the note about an invite opened mid-game stays.
 const val INVITE_NOTE_MS = 6_000L
 // Longer than a connection attempt takes to give up (HANDSHAKE_MS).
@@ -640,8 +641,8 @@ class GameController(context: Context) : SessionCallbacks {
     // Said once what the server did for us shows.
     private fun sayDoneForUs(what: String) {
         playedForUs = false
-        showMoment(TableMoment("Time's up", what), TIMED_OUT_MS)
-        say("Time's up. $what.")
+        showMoment(TableMoment(TIMES_UP, what), TIMED_OUT_MS)
+        say("$TIMES_UP. $what.")
     }
 
     override fun emote(seat: PlayerIndex, emote: String) {
@@ -750,7 +751,8 @@ class GameController(context: Context) : SessionCallbacks {
                     sayDoneForUs((action.bid as? BidValue.Amount)?.let { "You opened the bidding at ${it.value}" } ?: "You passed")
                 }
             }
-            is GameAction.BidWon -> showMoment(
+            // This comes right after the trump, and mustn't cover the note that it was chosen for us.
+            is GameAction.BidWon -> if (moment?.title != TIMES_UP) showMoment(
                 TableMoment((if (action.playerIndex == 0) "You" else seatName(action.playerIndex)) + " won the bid at ${action.bid}"),
                 2_000,
             )
