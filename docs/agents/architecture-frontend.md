@@ -31,7 +31,8 @@ Server events drive a pure reducer; rendering reacts to dispatched actions
   toggle persisted in localStorage; `__game.sounds()` exposes attempt counters
 - `app/src/main.ts` — bootstrapping plus the `window.__game` debug bridge
   used by the Playwright suites
-- URL params: `?port=`/`?server=` (game server), `?join=<table>` (invite
+- URL params: `?port=`/`?server=` (game server; development server only,
+  see `net/serverUrl.ts`), `?join=<table>` (invite
   link), `?mock=1`, `?debug`
 - Invite links: `GameState.prepareJoinLink` asks the server `(room-status …)`
   through `checkTable` (`GameSession.ts`) on a socket of its own. The join

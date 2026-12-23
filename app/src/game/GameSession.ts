@@ -9,6 +9,7 @@ import {
   TableState,
 } from "../net/protocol";
 import { persistentPlayerKey } from "../net/playerKey";
+import { resolveServerUrl } from "../net/serverUrl";
 import { connectSocket, GameSocket, SocketError } from "../net/SocketService";
 import { memberDisplayName } from "../ui/PlayerProfile";
 import {
@@ -145,18 +146,12 @@ export function forgetActiveMatch() {
   rememberActiveMatch(null);
 }
 
-// Server endpoint resolution, most specific wins:
-// ?server=ws://… → ?port=9000 (localhost) → VITE_SERVER_URL (production build)
-// → ws://localhost:8081/test (dev default).
+// the page's game server: see serverUrl.ts, which keeps a link from choosing it on the live site
 function serverUrl(): string {
-  const params = new URLSearchParams(window.location.search);
-  const explicit = params.get("server");
-  if (explicit) return explicit;
-  const port = params.get("port");
-  if (port) return `ws://localhost:${port}/test`;
-  const configured = import.meta.env.VITE_SERVER_URL as string | undefined;
-  if (configured) return configured;
-  return "ws://localhost:8081/test";
+  return resolveServerUrl(window.location.search, {
+    dev: import.meta.env.DEV,
+    configured: import.meta.env.VITE_SERVER_URL as string | undefined,
+  });
 }
 
 export interface TableStatus {

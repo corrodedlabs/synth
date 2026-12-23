@@ -136,15 +136,22 @@ you remove it from the toml; prefer keeping one source).
 
 ## Server URL resolution (client)
 
-Most specific wins (`app/src/game/GameSession.ts`):
+`app/src/net/serverUrl.ts` decides. A built site (`npm run build`, so every
+Netlify deploy) talks only to `VITE_SERVER_URL`, or `ws://localhost:8081/test`
+if it was built without one. Links can't change that: the page sends the
+player's id and secret key to its server, so a link that chose the server could
+take over the player's seat.
 
-1. `?server=ws://host:port/path` query param (any environment)
-2. `?port=9000` → `ws://localhost:9000/test` (local dev convenience)
-3. `VITE_SERVER_URL` baked at build time (production)
-4. `ws://localhost:8081/test` (dev default)
+The development server (`npm run dev`, used by every browser test) also
+accepts, most specific first:
 
-So a Netlify deploy can still be pointed at a local or staging server with
-`?server=…` for debugging.
+1. `?server=ws://host:port/path`
+2. `?port=9000` → `ws://localhost:9000/test`
+3. `VITE_SERVER_URL`
+4. `ws://localhost:8081/test`
+
+To try a built site against another server, build it with that
+`VITE_SERVER_URL`, as in the rehearsal below.
 
 ## Local production rehearsal
 

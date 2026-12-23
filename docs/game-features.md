@@ -121,9 +121,10 @@ production-grade:
 
 ## Infrastructure & configuration
 
-- **Server URL resolution** — `?server=ws://…` beats `?port=…` (localhost)
-  beats `VITE_SERVER_URL` (production build) beats the dev default
-  `ws://localhost:8081/test`.
+- **Server URL resolution** — a built site uses only `VITE_SERVER_URL`, so a
+  link can't send a player's id and key elsewhere. On the development server
+  `?server=ws://…` beats `?port=…` (localhost) beats `VITE_SERVER_URL` beats
+  the default `ws://localhost:8081/test`.
 - **Bots follow the server port** — `racket server.rkt --port 9000` now works
   end-to-end: the in-process bots dial back into the right port (previously
   hardcoded to 8081 in `client.rkt`).
