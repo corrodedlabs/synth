@@ -457,7 +457,7 @@ private fun HomeTable(name: String, scale: Float) {
             Box(place(264, 92), contentAlignment = Alignment.Center) { BrushedEnso(false, Modifier.alpha(0.55f)) }
             Box(place(150, 164), contentAlignment = Alignment.Center) {
                 BrushedEnso(false)
-                Txt(initial(name).ifEmpty { "?" }, size = 19, weight = FontWeight.W600, color = Red, spacing = 0f)
+                Initial(initial(name).ifEmpty { "?" }, 48.dp, size = 19, color = Red)
             }
             if (atlas != null) {
                 // Jack of spades, ace of hearts, nine of diamonds, ten of clubs: the cards that carry the points.
@@ -1119,7 +1119,7 @@ private fun StandingsMonogram(name: String, size: Dp, isYou: Boolean) {
             .border(1.5.dp, accent, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
-        Txt(initial, size = if (size >= 34.dp) 18 else 15, weight = FontWeight.W600, color = accent)
+        Initial(initial, size, size = if (size >= 34.dp) 18 else 15, color = accent)
     }
 }
 
@@ -1305,7 +1305,7 @@ private fun TakenSeat(profile: PlayerProfile, tag: String?, away: Boolean, onKic
             if (profile.isBot) {
                 BasicText(profile.avatar, style = TextStyle(fontSize = 28.sp, color = Color.Black))
             } else {
-                Txt(profile.avatar, size = 26, weight = FontWeight.W600, color = accentColor(profile.accent), spacing = 0f)
+                Initial(profile.avatar, 72.dp, size = 26, color = accentColor(profile.accent))
             }
         }
         Txt(profile.displayName, size = 17, maxLines = 1)

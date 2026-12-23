@@ -785,7 +785,9 @@ private fun SeatMarker(controller: GameController, seat: Int, spot: Spot, landsc
     val partner = seat == 2
     val centreY = spot.y.dp
     val beside = cx + ring / 2 + 8.dp
-    val nameWidth = if (partner) (screenWidth - insetRight - 8.dp - beside).coerceAtMost(180.dp) else if (landscape) 72.dp else 96.dp
+    // Upright, the trump card is on the same line, in the corner.
+    val corner = if (!landscape && model.finalBid != null) 60.dp else 8.dp
+    val nameWidth = if (partner) (screenWidth - insetRight - corner - beside).coerceAtMost(180.dp) else if (landscape) 72.dp else 96.dp
     val nameX = if (partner) beside else cx.coerceIn(insetLeft + nameWidth / 2, screenWidth - insetRight - nameWidth / 2) - nameWidth / 2
     Txt(
         profile.displayName,
@@ -861,7 +863,7 @@ private fun SeatFace(profile: PlayerProfile, call: String?, won: Long?, landscap
     if (profile.isBot) {
         BasicText(profile.avatar, modifier, style = TextStyle(fontSize = (if (landscape) 19 else 23).sp, color = Color.Black))
     } else {
-        Txt(profile.avatar, modifier, size = if (landscape) 18 else 21, weight = FontWeight.W600, color = accentColor(profile.accent), spacing = 0f)
+        Initial(profile.avatar, if (landscape) LANDSCAPE_RING else PORTRAIT_RING, size = if (landscape) 18 else 21, color = accentColor(profile.accent), modifier = modifier)
     }
 }
 

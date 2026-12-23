@@ -47,6 +47,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
@@ -110,6 +111,14 @@ internal fun sans(
 // Arabic, Hindi, Malayalam and their neighbours join their letters, and letter spacing would pull them apart.
 private val JOINED = Regex("[\u0590-\u109F\u1780-\u1CFF\uA8E0-\uA8FF\uFB50-\uFEFF]")
 private fun spaced(text: String, spacing: Float): Float = if (JOINED.containsMatchIn(text)) 0f else spacing
+
+/** A player's initial, made smaller when it is a wide one, such as ക്ഷ, so it stays inside its [ring]. */
+@Composable
+internal fun Initial(text: String, ring: Dp, size: Int, color: Color, modifier: Modifier = Modifier) {
+    val width = rememberTextMeasurer().measure(text, serif(size, FontWeight.W600, spacing = 0f)).size.width
+    val room = with(LocalDensity.current) { ring.toPx() * 0.62f }
+    Txt(text, modifier, size = if (width > room) (size * room / width).toInt() else size, weight = FontWeight.W600, color = color, spacing = 0f)
+}
 
 @Composable
 internal fun SansTxt(
