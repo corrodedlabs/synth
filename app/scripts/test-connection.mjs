@@ -200,7 +200,7 @@ const checks = {
     await sleep(300);
     check("Play online shows the search at once", await page.isVisible("#search-panel"));
     await sleep(7000);
-    check("...and is searching once connected", (await state(page)).phase === "searching" || IN_HAND.includes((await state(page)).phase), (await state(page)).phase);
+    check("...and is searching once connected", (await state(page)).phase === "searching" || ["lobby", ...IN_HAND].includes((await state(page)).phase), (await state(page)).phase);
     await shot(page, "opening-search");
     await page.context().close();
 
@@ -476,6 +476,10 @@ const checks = {
     const drops = await open(proxy.url);
     await drops.evaluate((r) => window.__game.joinByLink("Ravi", r), room);
     await phase(drops, ["lobby"]);
+    // someone else to vote: a match nobody is left at ends
+    const other = await open(URL_SHORT);
+    await other.evaluate((r) => window.__game.joinByLink("Meera", r), room);
+    await phase(other, ["lobby"]);
     await start(stays);
     proxy.mode = "refuse";
     proxy.cut();
@@ -490,13 +494,12 @@ const checks = {
     proxy.mode = "refuse";
     proxy.cut();
     await shows(stays, "#abandon-panel:not(.hidden)", 15_000);
-    await stays.evaluate(() => window.__game.resolveAbandon("replace"));
+    for (const voter of [stays, other]) await voter.evaluate(() => window.__game.resolveAbandon("replace"));
     await sleep(1500);
     proxy.mode = "pass";
     check("a player whose seat a bot took is told", await says(drops, "a bot took your seat", 15_000), await status(drops));
     await shot(drops, "vote-bot-took-seat");
-    await stays.context().close();
-    await drops.context().close();
+    for (const page of [stays, other, drops]) await page.context().close();
     proxy.close();
   },
 

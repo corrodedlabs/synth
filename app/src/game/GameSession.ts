@@ -26,7 +26,7 @@ import {
   isLegalPlay,
 } from "./GameModel";
 import { GamePacingProfile } from "./GamePacing";
-import { claimPlaying, forgetLeft, leftMatch, rememberLeft, rememberLobby } from "./seatMemory";
+import { claimPlaying, forgetLeft, leftMatch, rememberLeft, rememberLobby, storedLobby } from "./seatMemory";
 
 export interface SessionCallbacks {
   readonly dispatch: (action: GameAction) => void;
@@ -860,7 +860,8 @@ export class GameSession {
       Effect.gen(this, function* () {
         yield* Effect.sleep(HEARTBEAT);
         const place = this.place();
-        if (place === "lobby") rememberLobby({ email: this.email, room: this.callbacks.getModel().roomName ?? "" });
+        // still waiting there: the first deal forgets the table before the screen has moved on
+        if (place === "lobby" && storedLobby()) rememberLobby({ email: this.email, room: this.callbacks.getModel().roomName ?? "" });
         if (this.callbacks.getModel().phase === "finished" || !socket.isOpen()) return;
         const quiet = Date.now() - socket.lastHeard();
         if (quiet < (place === "match" ? QUIET_IN_MATCH_MS : QUIET_MS)) return;

@@ -397,6 +397,18 @@ describe("a friends' table", () => {
     expect(FakeSocket.last.asked.at(-1)).toContain(`"${TABLE} (2)"`);
   });
 
+  it("is forgotten once the match starts, even before the deal has shown", async () => {
+    newSession("Asha", undefined, { presentDeal: () => 7_000 }).createRoom();
+    session.start();
+    await settle();
+    await say("room-created", `(room-members "${TABLE}" ("b@x" "c@x" "d@x" "${ME}") 2)`);
+    expect(lobbyToReopen()).not.toBeNull();
+    await say("(hand first (#s(card jack 7 club 3) #s(card seven 0 heart 0)))");
+    await settle(6_000); // a heartbeat passes
+    expect(saved.get("game28-active-match")).toBe(ME);
+    expect(lobbyToReopen()).toBeNull();
+  });
+
   it("isn't gone back to long after", () => {
     newSession();
     rememberLobby({ email: ME, room: TABLE }, Date.now() - 16 * 60_000);
