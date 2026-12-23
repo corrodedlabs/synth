@@ -320,14 +320,17 @@
   (define (user-protocol email)
     (hash-ref *user-protocols* (format "~a" email) #f))
 
-  ;; Apps before protocol 2 (Android 0.2 and older) can't show that the server
+  ;; Android apps before protocol 2 (0.2 and older) can't show that the server
   ;; played a card for them, and would go on offering the turn, so their
-  ;; players aren't timed. Everyone else is.
+  ;; players aren't timed. Everyone else is: the website says it speaks
+  ;; protocol 1, and has always been able to.
   (define TIMER-PROTOCOL 2)
 
   (define (turn-timed? email)
     (let ((version (user-protocol email)))
-      (or (not version) (>= version TIMER-PROTOCOL))))
+      (not (and (equal? (user-platform email) "android")
+                version
+                (< version TIMER-PROTOCOL)))))
 
   ;; first contact creates the user; the same email connecting again (a
   ;; refreshed page, a dropped link re-established) rebinds the existing
@@ -2461,8 +2464,9 @@
 ;;   the empty seats), or not-searching when it already started
 ;;
 ;; Installed apps go stale while this server auto-deploys, so an app states its protocol version when
-;; it connects, and anything older than this gets told to update. The web client always matches the
-;; server and doesn't take part. Raise this only when a change would break apps already installed.
+;; it connects, and anything older than this gets told to update. The website says
+;; version 1, so raising this above 1 needs a new number there first. Raise it only when a change would
+;; break apps already installed.
 (define (min-client-protocol)
   (let ([configured (getenv "MIN-CLIENT-PROTOCOL")])
     (or (and configured (string->number configured)) 1)))
