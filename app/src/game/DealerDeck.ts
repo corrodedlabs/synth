@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import * as TWEEN from "@tweenjs/tween.js";
+import { CARD_GEOMETRY, CARD_OUTLINE } from "./CardShape";
 import { objectScreenBounds, screenPointOnPlane } from "./TableLayout";
 import type { ResponsiveTableLayout, ScreenPoint, TableSeat } from "./TableLayout";
 
@@ -108,8 +109,6 @@ export class DealerDeck {
 
   constructor(scene: THREE.Scene, camera: THREE.PerspectiveCamera, backTexture?: THREE.Texture) {
     // Face down both ways up, so a turning packet never shows a face.
-    const geometry = new THREE.BoxGeometry(0.6, 0.9, 0.005);
-    const edgeGeometry = new THREE.PlaneGeometry(0.6 * 1.035, 0.9 * 1.035);
     // Unlit, like the cards themselves (see Card).
     this.backMaterial = new THREE.MeshBasicMaterial({
       map: backTexture ?? null,
@@ -121,10 +120,11 @@ export class DealerDeck {
     const edgeMaterial = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.52, 0.48, 0.43) });
     for (let index = 0; index < DECK_SIZE; index++) {
       const group = new THREE.Group();
-      const card = new THREE.Mesh(geometry, [side, side, side, side, this.backMaterial, this.backMaterial]);
+      const card = new THREE.Mesh(CARD_GEOMETRY, [side, this.backMaterial, this.backMaterial]);
       card.castShadow = true;
       card.rotation.x = -Math.PI / 2;
-      const edge = new THREE.Mesh(edgeGeometry, edgeMaterial);
+      const edge = new THREE.Mesh(CARD_OUTLINE, edgeMaterial);
+      edge.scale.setScalar(1.035);
       edge.rotation.x = -Math.PI / 2;
       edge.position.set(0, -0.003, 0.012);
       group.add(edge, card);

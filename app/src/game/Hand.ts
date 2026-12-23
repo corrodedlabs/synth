@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Card } from './Card';
+import { CARD_GEOMETRY } from './CardShape';
 import { objectScreenBounds, objectScreenHull, screenPointOnPlane } from './TableLayout';
 import type { ScreenPoint } from './TableLayout';
 
@@ -281,7 +282,7 @@ export class Hand {
     count: number,
     shadow?: { readonly light: THREE.Vector3; readonly planeY: number }
   ): { top: number; bottom: number; left: number; right: number } {
-    const outline = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.9, 0.005));
+    const outline = new THREE.Mesh(CARD_GEOMETRY);
     let top = Infinity;
     let bottom = -Infinity;
     let left = Infinity;
@@ -308,7 +309,6 @@ export class Hand {
       );
       top = Math.min(top, objectScreenBounds(slot, this.camera, canvas).top);
     }
-    outline.geometry.dispose();
     return { top, bottom, left, right };
   }
 
