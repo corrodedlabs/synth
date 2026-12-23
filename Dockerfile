@@ -16,7 +16,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends libsqlite3-0 sqlite3 \
     && rm -rf /var/lib/apt/lists/*
 
-COPY game.rkt client.rkt server.rkt listener.rkt storage.rkt rows.sh ./
+COPY game.rkt client.rkt server.rkt listener.rkt names.rkt storage.rkt rows.sh ./
 RUN raco make server.rkt
 
 EXPOSE 8080

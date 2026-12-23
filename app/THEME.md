@@ -54,7 +54,7 @@ This document defines the visual language for the 28 card game UI. Use this as a
 - **Art Style**: Black ink brush illustrations (sumi-e)
 - **Suit Symbols**: Simplified, brush-stroke versions of ♥ ♦ ♣ ♠
 - **Rank Display**: Hand-drawn calligraphy style numerals/letters
-- **Corners**: Slightly rounded (2-4px radius feel)
+- **Corners**: Rounded by 0.08 of the card's width, as on Android (`game/CardShape.ts`)
 - **No borders** — cards defined by shadow only
 
 ### Card Back

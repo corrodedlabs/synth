@@ -17,7 +17,8 @@ Server events drive a pure reducer; rendering reacts to dispatched actions
   its rejoin every ~3s — behind the reconnecting holding screen, not the
   start screen — until the snapshot restores or the match is gone),
   `GameState.ts` (dispatch → Three.js/DOM rendering), `Card.ts` (unlit, so its
-  colours are the art's own; dimming and the winner's gold are tints)/`Hand.ts`/
+  colours are the art's own, with dimming as a tint)/`CardShape.ts` (its size
+  and rounded corners, the same as Android's)/`Hand.ts`/
   `PlayArea.ts` (scene objects), `MockGameProgram.ts` (`?mock=1` offline mode)
 - `app/src/scene/SceneManager.ts` — draws a frame only when `DrawnState` sees
   the scene or camera differ from the last one, so nothing has to ask for a

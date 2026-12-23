@@ -69,6 +69,26 @@
   (list (string->number (cadr (string-split (bytes->string/latin-1 status))))
         (port->string in)))
 
+;; the same with a name in any script, as the apps send it: before connect-user
+(define (join-as email name #:key (key #f))
+  (define connection (connect-to-ws))
+  (ask connection `(set-name ,name) (λ (m) (or (eq? m 'invalid-request) ((tagged 'name-set) m))))
+  (connect-user connection email #:key key)
+  connection)
+
+;; everything that arrives until it has been quiet for a moment, oldest first
+(define (heard-by connection)
+  (let loop ((heard '()))
+    (define message (until connection (λ (_) #t) #:seconds 0.7))
+    (if (memq message '(nothing closed)) (reverse heard) (loop (cons message heard)))))
+
+;; the names these messages give a player, in order
+(define (names-in messages email #:own? (own? #f))
+  (define shown (if own? email (public-email email)))
+  (for*/list ((message messages) #:when ((tagged 'player-names) message)
+              (entry (cadr message)) #:when (equal? (car entry) shown))
+    (cadr entry)))
+
 ;; an event with what thunk returns
 (define (thread-result thunk)
   (define result (make-channel))
@@ -140,7 +160,7 @@
        (define connection (connect-to-ws))
        (check-equal? (connect-user connection (make-string 201 #\a)) '(error invalid-message))
        (check-equal? (connect-user connection 'short) 'user-connected)
-       (check-equal? (ask connection `(make-room short ,(make-string 201 #\a)))
+       (check-equal? (ask connection `(make-room short ,(make-string 401 #\a)))
                      '(error invalid-message))
        (check-equal? (ask connection `(make-room short (a list))) '(error invalid-message))
        (ws-close! connection))
@@ -504,6 +524,170 @@
        (send second-page '(leave-game reload-host))
        (until second-page (tagged 'game-aborted))
        (ws-close! second-page))
+
+     ;; --- names ---
+
+     (test-case "a name is shown as its player wrote it, and a rename keeps the seat"
+       (define-values (meera jose ravi)
+         (values (join-as "player-nam1@game.local" "മീര")
+                 (join-as "jos-nam2@game.local" "  Jose\u0301 ")
+                 (join "ravi-nam3@game.local")))
+       (check-equal? (ask meera '(make-room "player-nam1@game.local" "മീര's table #n1")) 'room-created)
+       (define-values (jose-heard ravi-heard)
+         (apply values
+                (for/list ((guest (list jose ravi)) (email '("jos-nam2@game.local" "ravi-nam3@game.local")))
+                  (send guest `(join-room "മീര's table #n1" ,email))
+                  (heard-by guest))))
+       (define heard (heard-by meera))
+       (check-equal? (names-in heard "jos-nam2@game.local") '("José"))
+       ;; an app that gives no name goes by its email's
+       (check-equal? (names-in heard "ravi-nam3@game.local") '("Ravi"))
+       (check-equal? (names-in heard "player-nam1@game.local" #:own? #t) '("മീര"))
+       ;; before the first message that needs it
+       (check-true (< (index-where heard (tagged 'player-names))
+                      (index-where heard (λ (m) (and ((tagged 'room-members) m)
+                                                     (string-contains? (format "~s" m) "jos-"))))))
+       (check-equal? (names-in jose-heard "player-nam1@game.local") '("മീര"))
+       ;; an app that never sent set-name hears of none
+       (check-not-false (findf (tagged 'room-members) ravi-heard))
+       (check-false (findf (tagged 'player-names 'name-set) ravi-heard))
+       ;; a rename: the name and nothing else
+       (check-equal? (ask jose '(set-name "जोसे") (tagged 'name-set)) '(name-set "जोसे"))
+       (define after (heard-by meera))
+       (check-equal? (names-in after "jos-nam2@game.local") '("जोसे"))
+       (check-equal? (length after) 1)
+       (check-equal? (heard-by ravi) '())
+       (for-each ws-close! (list meera jose ravi)))
+
+     (test-case "names are made fit to show, and arrive with every character as itself"
+       (define connection (join-as "player-fit1@game.local" "x"))
+       (define family "👨‍👩‍👧‍👦")
+       (for ((typed (list "അരുണ്‍" "ക്ഷേമ" "अनिल" "न्‍यू" "محمد علی" "می‌خواهم" "José" family "\U1FAE9"
+                          "a \"b\" \\u0041"
+                          "\u202Eevil\u2066 \u0007name" "" "   " "bot-7" "Server" "ＢＯＴ 3"
+                          (string-append "a" (make-string 10000 #\u0302))
+                          (make-string 5000 #\ക) (string-append* (make-list 30 family))))
+             (shown (list "അരുണ്‍" "ക്ഷേമ" "अनिल" "न्‍यू" "محمد علی" "می‌خواهم" "José" family "\U1FAE9"
+                          "a \"b\" \\u0041"
+                          "evil name" "" "" "" "" "" #f
+                          (make-string 20 #\ക) (string-append* (make-list 20 family)))))
+         (send connection `(set-name ,typed))
+         (define text
+           (sync/timeout 5 (thread-result
+                            (λ ()
+                              (let loop ()
+                                (define text (ws-recv connection))
+                                (if (string-prefix? text "(name-set ") text (loop)))))))
+         (define answer (cadr (read (open-input-string text))))
+         (cond
+           (shown
+            (check-equal? answer shown)
+            (check-equal? text (format "(name-set \"~a\")"
+                                       (string-replace (string-replace shown "\\" "\\\\") "\"" "\\\""))))
+           (else (check-true (<= 1 (string-length answer) 5)))))
+       (for ((message '((set-name) (set-name asha) (set-name 7) (set-name ("a")))))
+         (check-equal? (ask connection message) '(error invalid-message)))
+       (ws-close! connection))
+
+     (test-case "a rename during a match, and coming back under a new name, keep the player"
+       (save-row! 'name-room '(("asha-ren1@game.local" . #f) (b . #t) ("birju-ren2@game.local" . #f) (b . #t)))
+       (restore-live-matches!)
+       (define key (make-string 32 #\r))
+       (define asha (join-as "asha-ren1@game.local" "Asha" #:key key))
+       (define birju (join-as "birju-ren2@game.local" "Birju"))
+       (ask asha '(rejoin "asha-ren1@game.local") (tagged 'game-snapshot))
+       (define before (field (ask birju '(rejoin "birju-ren2@game.local") (tagged 'game-snapshot)) 'members))
+       (heard-by birju)
+       (check-equal? (ask asha '(set-name "ആശ") (tagged 'name-set)) '(name-set "ആശ"))
+       (check-equal? (names-in (heard-by birju) "asha-ren1@game.local") '("ആശ"))
+       ;; her app starts again: the letters in front of the email follow her name
+       (ws-close! asha)
+       (define again (join-as "player-ren1@game.local" "ആശ" #:key key))
+       (define snapshot (ask again '(rejoin "player-ren1@game.local") (tagged 'game-snapshot 'no-running-game)))
+       (check-equal? (field snapshot 'room) 'name-room)
+       (check-equal? (list-ref (field snapshot 'members) (field snapshot 'your-seat)) "player-ren1@game.local")
+       ;; also when her app says again who she is
+       (check-equal? (connect-user again "player-ren1@game.local" #:key key) 'user-reconnected)
+       (check-equal? (field (ask again '(rejoin "player-ren1@game.local") (tagged 'game-snapshot 'error)) 'members)
+                     (field snapshot 'members))
+       ;; to the others she is who she was
+       (check-equal? (field (ask birju '(rejoin "birju-ren2@game.local") (tagged 'game-snapshot)) 'members)
+                     before)
+       ;; and she can act
+       (check-equal? (ask again '(turn-seen "player-ren1@game.local") (λ (m) (or (equal? m '(done)) (answer? m))))
+                     '(done))
+       (check-equal? (ask again '(turn-seen "asha-ren2@game.local")) '(error not-your-player))
+       (send again '(leave-game "player-ren1@game.local"))
+       (until again (tagged 'game-aborted) #:seconds 3)
+       (send birju '(leave-game "birju-ren2@game.local"))
+       (until birju (tagged 'game-aborted) #:seconds 3)
+       (for-each ws-close! (list again birju)))
+
+     (test-case "names survive a restart, for players who aren't back yet too"
+       (ws-close! (join-as "player-res1@game.local" "മീര"))
+       (storage-stop!)
+       (storage-start! test-db)
+       ;; a row as every version has written it
+       (save-row! 'restart-room '(("player-res1@game.local" . #f) (b . #t) ("dev-res2@game.local" . #f) (b . #t)))
+       (restore-live-matches!)
+       (define dev (join-as "dev-res2@game.local" "Dev"))
+       (send dev '(rejoin "dev-res2@game.local"))
+       (check-equal? (names-in (heard-by dev) "player-res1@game.local") '("മീര"))
+       (send dev '(leave-game "dev-res2@game.local"))
+       (until dev (tagged 'game-aborted) #:seconds 3)
+       (ws-close! dev))
+
+     (test-case "a paused match is its player's under a new name too"
+       (save-row! 'renamed-pause '(("asha-pau1@game.local" . #f) (b . #t) (b . #t) (b . #t)) #:paused? #t)
+       (restore-live-matches!)
+       (define asha (join-as "player-pau1@game.local" "ആശ"))
+       (check-equal? (ask asha '(find-match "player-pau1@game.local")) '(error already-in-match))
+       (check-equal? (field (ask asha '(rejoin "player-pau1@game.local") (tagged 'game-snapshot 'no-running-game))
+                            'room)
+                     'renamed-pause)
+       (send asha '(leave-game "player-pau1@game.local"))
+       (until asha (tagged 'game-aborted))
+       (ws-close! asha))
+
+     (test-case "a name in any script shows in the standings"
+       (define meera (join-as "player-sta1@game.local" "മീര"))
+       (record-match! 'st 500 1 'evens 2 0 '("player-sta1@game.local" "bot-1" "bot-2" "bot-3") #:target 2)
+       (define board (ask meera '(get-standings "player-sta1@game.local" week) (tagged 'standings)))
+       (define mine (findf (λ (row) (cdr (assq 'is-you row))) (field board 'rows)))
+       (check-equal? (and mine (cdr (assq 'name mine))) "മീര")
+       (check-equal? (cdr (assq 'name (field board 'you))) "മീര")
+       (ws-close! meera))
+
+     (test-case "the search tells names too, and only a connection's own player is renamed"
+       (define key (make-string 32 #\s))
+       (define one (join-as "player-sea1@game.local" "അരുണ്‍" #:key key))
+       (define two (join-as "player-sea2@game.local" "محمد"))
+       (send one '(find-match "player-sea1@game.local"))
+       (send two '(find-match "player-sea2@game.local"))
+       (check-equal? (names-in (heard-by two) "player-sea1@game.local") '("അരുണ്‍"))
+       ;; another phone or tab of the same player takes over
+       (define one-again (join-as "player-sea1@game.local" "Arun" #:key key))
+       (check-equal? (ask one '(set-name "Gone") (tagged 'error 'name-set)) '(error user-not-connected))
+       (check-equal? (names-in (heard-by two) "player-sea1@game.local") '("Arun"))
+       (send one-again '(cancel-search "player-sea1@game.local"))
+       (send two '(cancel-search "player-sea2@game.local"))
+       (for-each ws-close! (list one one-again two)))
+
+     (test-case "a table's name in any script, and a link that spells it another way"
+       (define host (join-as "jos-tab1@game.local" "José"))
+       (define guest (join "asha-tab2@game.local"))
+       (send host '(make-room "jos-tab1@game.local" "\u202EJose\u0301's  table #t1"))
+       (check-equal? (until host (tagged 'table-name)) '(table-name "José's table #t1"))
+       (for ((link '("José's table #t1" "Jose\u0301's table #t1" "\u202EJose\u0301's  table #t1")))
+         (check-equal? (ask guest `(room-status ,link) (tagged 'room-status)) `(room-status ,link open 1 6)))
+       (check-equal? (ask guest '(join-room "Jose\u0301's table #t1" "asha-tab2@game.local")) 'room-joined)
+       (check-equal? (ask guest '(make-room "asha-tab2@game.local" "\u202E \u200D")) '(error invalid-message))
+       (for-each ws-close! (list host guest)))
+
+     (test-case "names stay out of the logs"
+       (define logged (get-output-string log))
+       (for ((name '("മീര" "ആശ" "José" "Asha" "asha-" "जोसे" "محمد" "Arun" "table #")))
+         (check-false (string-contains? logged name) name)))
 
      (stop))
 
