@@ -1692,23 +1692,28 @@ body {
   to { stroke-dashoffset: 0; }
 }
 
-.reduced-motion #kintsugi-hero *,
-.reduced-motion #result-panel.match #result-title,
-.reduced-motion #match-actions,
-.reduced-motion .ks-rank-coin,
-.reduced-motion .ks-rank-nums,
-.reduced-motion .ks-pts-gain,
-.reduced-motion .ks-rank-sub {
+.reduce-motion #result-panel.match,
+.reduce-motion #result-panel.match *,
+.reduce-motion #result-panel.match *::before,
+.reduce-motion #result-panel.match *::after {
   animation: none !important;
+}
+.reduce-motion #kintsugi-hero *,
+.reduce-motion #result-panel.match #result-title,
+.reduce-motion #match-actions,
+.reduce-motion .ks-rank-coin,
+.reduce-motion .ks-rank-nums,
+.reduce-motion .ks-pts-gain,
+.reduce-motion .ks-rank-sub {
   opacity: 1 !important;
 }
-.reduced-motion .ks-card-slot.left {
+.reduce-motion .ks-card-slot.left {
   transform: translate(-36px, -2px) rotate(-16deg) !important;
 }
-.reduced-motion .ks-card-slot.right {
+.reduce-motion .ks-card-slot.right {
   transform: translate(36px, 0px) rotate(15deg) !important;
 }
-.reduced-motion .ks-brush-path {
+.reduce-motion .ks-brush-path {
   stroke-dashoffset: 0 !important;
 }
 #bid-stakes {

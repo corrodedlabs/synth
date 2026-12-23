@@ -35,6 +35,8 @@ export default defineConfig({
     port: 5173
   },
   build: {
+    // Older phones than Vite aims at by itself since version 7.
+    target: ['es2020', 'edge88', 'firefox78', 'chrome87', 'safari14'],
     sourcemap: 'hidden',
     rollupOptions: {
       output: {

@@ -138,8 +138,8 @@ win. Keep these rare, so they keep their weight.
 
 | Property | Value |
 |----------|-------|
-| **Ambient Light** | Soft white, intensity 0.8-1.0 |
-| **Directional Light** | None or very subtle |
+| **Cards** | Unlit: the art's own colours, tinted only when dimmed or winning |
+| **Directional Light** | One, only to cast the cards' shadows |
 | **Shadows** | Soft shadow mapping, low intensity |
 | **Background** | Solid `#FAF8F5`, no gradient/fog |
 

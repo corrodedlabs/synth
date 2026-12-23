@@ -198,6 +198,13 @@ await host.waitForFunction(
 );
 check("standings panel opens with an answer", true);
 await host.click("#leaderboard-close");
+// Closed before the answer comes: it must not open again by itself.
+await host.evaluate(() => {
+  document.getElementById("standings-button").click();
+  document.getElementById("leaderboard-close").click();
+});
+await host.waitForTimeout(1500);
+check("closed standings stay closed when an answer comes", !(await host.isVisible("#leaderboard-panel")));
 
 // --- invite links: a shared URL drops a friend straight into the table ---
 await openTable(host, 6);

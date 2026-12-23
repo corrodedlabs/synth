@@ -2,9 +2,7 @@ import * as THREE from 'three';
 
 export class Lighting {
   private scene: THREE.Scene;
-  private ambientLight: THREE.AmbientLight | null = null;
   private directionalLight: THREE.DirectionalLight | null = null;
-  private hemisphereLight: THREE.HemisphereLight | null = null;
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
@@ -13,22 +11,14 @@ export class Lighting {
   }
 
   private setupLights() {
-    // Soft ambient fill - not too bright, allows shadows to have contrast
-    this.ambientLight = new THREE.AmbientLight(0xfff8f0, 0.5);
-    this.scene.add(this.ambientLight);
-
-    // Hemisphere light for natural sky/ground gradient
-    this.hemisphereLight = new THREE.HemisphereLight(0xffffff, 0xf0ebe0, 0.35);
-    this.scene.add(this.hemisphereLight);
-
-    // Main directional light - high above for soft, diffuse shadows
+    // The cards are unlit; the one light only throws their shadows, from high above
     this.directionalLight = new THREE.DirectionalLight(0xfffaf5, 0.5);
     this.directionalLight.position.set(0, 15, 2.5);
     this.directionalLight.castShadow = true;
     
     // Shadow configuration for soft, realistic shadows
-    this.directionalLight.shadow.mapSize.width = 4096;
-    this.directionalLight.shadow.mapSize.height = 4096;
+    this.directionalLight.shadow.mapSize.width = 1024;
+    this.directionalLight.shadow.mapSize.height = 1024;
     this.directionalLight.shadow.camera.near = 1;
     this.directionalLight.shadow.camera.far = 30;
     this.directionalLight.shadow.camera.left = -10;
