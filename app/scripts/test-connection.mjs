@@ -510,13 +510,14 @@ const checks = {
     const clock = (page) => page.evaluate(() => document.getElementById("status-line").dataset.clock ?? null);
     const watch = async (page, kind) => {
       const words = [];
-      let ticks = 0;
+      const seconds = new Set();
+      const before = await text(page, "#table-moment"); // keeps its last words, maybe of an earlier turn's end
       const end = Date.now() + 20_000;
       while (Date.now() < end) {
         const left = await clock(page);
-        if (left !== null && ++ticks === 3) await page.screenshot({ path: `${SHOTS}/clocks-${kind}-${width}x${height}.png` });
+        if (left !== null && !seconds.has(left) && seconds.add(left).size === 2) await page.screenshot({ path: `${SHOTS}/clocks-${kind}-${width}x${height}.png` });
         const moment = await text(page, "#table-moment");
-        if (moment.includes("Time's up")) {
+        if (moment !== before && moment.includes("Time's up")) {
           words.push(moment);
           await page.waitForTimeout(400);
           await page.screenshot({ path: `${SHOTS}/clocks-${kind}-done-${width}x${height}.png` });
@@ -524,7 +525,7 @@ const checks = {
         }
         await sleep(100);
       }
-      return { ticks, words: words.join() };
+      return { seconds: [...seconds], words: words.join() };
     };
     for (let round = 0; round < 6 && !(seen.bid && seen.trump); round++) {
       const page = await open(URL_SHORT);
@@ -545,8 +546,8 @@ const checks = {
       }
       await page.context().close();
     }
-    check("a bid counts down, and the server's is said", seen.bid?.ticks > 5 && /passed|opened/.test(seen.bid.words), seen.bid);
-    check("so does choosing the trump", seen.trump?.ticks > 5 && /is trump/.test(seen.trump.words), seen.trump);
+    check("a bid counts down, and the server's is said", seen.bid?.seconds.length > 1 && /passed|opened/.test(seen.bid.words), seen.bid);
+    check("so does choosing the trump", seen.trump?.seconds.length > 1 && /is trump/.test(seen.trump.words), seen.trump);
 
     const host = await open(URL_SHORT);
     await table(host, "Asha");
