@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GameAction, GameModel, gameReducer, initialGameModel } from "./GameModel";
 import { GameSession, SessionCallbacks } from "./GameSession";
+import { memberDisplayName } from "../ui/PlayerProfile";
 import { leftMatch, lobbyToReopen, playingInAnotherTab, rememberLeft, rememberLobby } from "./seatMemory";
 
 // A server that answers what every connection needs. A test says the rest with frame().
@@ -482,7 +483,7 @@ describe("names", () => {
     session.start();
     await settle();
     await say('(player-names (("b@x" "अनिल कुमार") ("c@x" "")))', snapshot(PLAYING));
-    expect(model.seatNames).toEqual(["Asha", "अनिल कुमार", expect.any(String), "Player"].map((name, seat) => (seat === 0 ? "asha" : name)));
+    expect(model.seatNames).toEqual(["Asha", "अनिल कुमार", expect.any(String), "Player"]);
     await say('(player-names (("b@x" "José 👨‍👩‍👧")))');
     expect(model.seatNames?.[1]).toBe("José 👨‍👩‍👧");
     await say('(seat-replaced 0 "b@x" ' + MEMBERS + ")");
@@ -498,6 +499,24 @@ describe("names", () => {
     model = initialGameModel;
     await inMatch();
     expect(model.seatNames?.[1]).toBe("b");
+  });
+
+  it("are ours as we typed them at a table of our own, before the server has told us any", async () => {
+    for (const name of ["Asha Rao", "محمد علي", "മീര"]) {
+      newSession(name).createRoom();
+      session.start();
+      await settle();
+      await say("room-created");
+      expect(model.members).toEqual([session.email]);
+      expect(memberDisplayName(session.email, model.members)).toBe(name);
+      actions = [];
+      session.rename(`${name} 2`);
+      await settle();
+      expect(memberDisplayName(session.email, model.members)).toBe(`${name} 2`);
+      expect(actions.map((action) => action._tag)).toEqual(["NamesChanged"]); // and it is drawn again
+      session.destroy();
+      model = initialGameModel;
+    }
   });
 
   it("change on the same connection, also in a match, and never the email", async () => {

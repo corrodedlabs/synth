@@ -57,7 +57,8 @@ Server events drive a pure reducer; rendering reacts to dispatched actions
   the seat back; two tabs must never reconnect against each other
 - **Names:** `memberDisplayName`/`playerProfile` (`ui/PlayerProfile.ts`) are the
   only way from a member's email to a name. They read what `(player-names …)`
-  has told this connection, and only without that the email's letters.
+  has told this connection, or `(name-set …)` for our own, and only without
+  that the email's letters.
   `GameSession` sends `(set-name …)` before every `connect-user` and on a
   rename (`rename()`, same connection and email, also in a match), and calls
   itself and its table by the `(name-set …)` answer. Count, cut and shorten
@@ -97,6 +98,8 @@ Server events drive a pure reducer; rendering reacts to dispatched actions
 - The bid panel shows who holds the bid, what the bid is worth (made/failed)
   and the numbers; a mouse click bids at once, a touch picks a higher bid
   first and asks for a second tap ("tap N again to bid")
+- Every card in the fan lies on its left neighbour, also a raised one: `Hand.ts`
+  keeps each in a layer of its own, and picking relies on it
 - Touch plays are two-step (first tap arms/raises the card, second commits);
   mouse clicks and drags play directly. Unplayable cards dim while the
   server waits on the player.

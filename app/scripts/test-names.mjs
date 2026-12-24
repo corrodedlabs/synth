@@ -83,6 +83,8 @@ await host.click("#create-button");
 await until(host, () => window.__game.state().phase === "lobby");
 const room = await host.evaluate(() => window.__game.state().roomName);
 check("the table is called after its host", room.startsWith(`${HOST}'s table #`), room);
+const alone = await texts(host, "#seat-list .player-display-name");
+check("alone at the table the host sees their own name as typed", alone[0] === HOST, alone);
 const link = await host.evaluate(() => window.__game.inviteLink());
 for (const name of NAMES.slice(1)) {
   const page = await open(name, link);
