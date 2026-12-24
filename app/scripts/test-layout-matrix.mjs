@@ -336,6 +336,7 @@ function measureScreen() {
       const scroller = parent.closest("#start-screen, #lobby-panel, #help-panel, #leaderboard-panel, #menu-panel, #arrange-panel, #room-list");
       if (!scroller) fault("text-off-screen", nameOf(parent), { text: node.nodeValue.trim().slice(0, 28), rect: box(rect) });
     }
+    if (parent.matches("#bid-label strong")) continue; // a long name is cut there on purpose, to one line
     const style = getComputedStyle(parent);
     if (
       style.overflowX !== "visible" && style.overflowX !== "auto" && style.overflowX !== "scroll" &&
@@ -354,6 +355,7 @@ function measureScreen() {
       const b = texts[j];
       if (a.parent === b.parent) continue;
       if (a.parent.contains(b.parent) || b.parent.contains(a.parent)) continue;
+      if (a.parent.parentElement === b.parent.parentElement && a.parent.matches("#bid-label strong")) continue; // its cut end
       // A popover is opaque, on top, and opened on purpose: it hides what's under it.
       const popover = (el) => el.closest("#menu-panel, #arrange-panel, #emote-strip");
       if (popover(a.parent) !== popover(b.parent)) continue;
