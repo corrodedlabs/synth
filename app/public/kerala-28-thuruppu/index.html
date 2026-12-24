@@ -106,6 +106,7 @@
       table { width: 100%; border-collapse: collapse; margin: 0.5rem 0 1rem; }
       th, td { text-align: left; padding: 0.5rem 0.75rem 0.5rem 0; border-bottom: 1px solid var(--line); vertical-align: top; }
       th { font-weight: 600; }
+      td [lang] { display: block; } /* under the term: a phone has no room for a column of its own */
       .example { background: var(--paper-lo); border-radius: 8px; padding: 0.9rem 1.1rem; margin: 1rem 0; }
       .example p:last-child { margin: 0; }
       footer { margin-top: 3rem; padding-top: 1.25rem; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; font-size: 1.05rem; }
@@ -137,17 +138,17 @@
       </p>
       <table>
         <thead>
-          <tr><th>Term</th><th>Malayalam</th><th>Meaning at the table</th></tr>
+          <tr><th>Term</th><th>Meaning at the table</th></tr>
         </thead>
         <tbody>
-          <tr><td><b>Irupathiyettu</b></td><td lang="ml">ഇരുപത്തിയെട്ട്</td><td>Twenty-Eight — named for the 28 card points across the four suits.</td></tr>
-          <tr><td><b>Cheettukali</b></td><td lang="ml">ചീട്ടുകളി</td><td>Card play; <i>28 Cheettukali</i> is the standard four-player partnership game.</td></tr>
-          <tr><td><b>Thuruppu</b></td><td lang="ml">തുറുപ്പ്</td><td>The secret trump suit placed face down by the winning bidder.</td></tr>
-          <tr><td><b>Gulan</b></td><td lang="ml">ഗുലാൻ</td><td>The Jack — highest rank in every suit and worth 3 points.</td></tr>
-          <tr><td><b>Thuruppu Gulan</b></td><td lang="ml">തുറുപ്പ് ഗുലാൻ</td><td>The Jack of trumps: unbeatable boss card of the hand (even used in everyday Malayalam slang for an ace up your sleeve).</td></tr>
-          <tr><td><b>Vettuka</b></td><td lang="ml">വെട്ടുക</td><td>To "cut" (ruff) a led suit by revealing or playing a trump when void in that suit.</td></tr>
-          <tr><td><b>Kunukku</b></td><td lang="ml">കുന്നുക്ക്</td><td>The penalty mark given when a team loses all its game points and drops below zero.</td></tr>
-          <tr><td><b>Thani</b></td><td lang="ml">തനി</td><td>A solo maximum call where one player promises to win all eight tricks single-handedly.</td></tr>
+          <tr><td><b>Irupathiyettu</b><span lang="ml">ഇരുപത്തിയെട്ട്</span></td><td>Twenty-Eight — named for the 28 card points across the four suits.</td></tr>
+          <tr><td><b>Cheettukali</b><span lang="ml">ചീട്ടുകളി</span></td><td>Card play; <i>28 Cheettukali</i> is the standard four-player partnership game.</td></tr>
+          <tr><td><b>Thuruppu</b><span lang="ml">തുറുപ്പ്</span></td><td>The secret trump suit placed face down by the winning bidder.</td></tr>
+          <tr><td><b>Gulan</b><span lang="ml">ഗുലാൻ</span></td><td>The Jack — highest rank in every suit and worth 3 points.</td></tr>
+          <tr><td><b>Thuruppu Gulan</b><span lang="ml">തുറുപ്പ് ഗുലാൻ</span></td><td>The Jack of trumps: unbeatable boss card of the hand (even used in everyday Malayalam slang for an ace up your sleeve).</td></tr>
+          <tr><td><b>Vettuka</b><span lang="ml">വെട്ടുക</span></td><td>To "cut" (ruff) a led suit by revealing or playing a trump when void in that suit.</td></tr>
+          <tr><td><b>Kunukku</b><span lang="ml">കുന്നുക്ക്</span></td><td>The penalty mark given when a team loses all its game points and drops below zero.</td></tr>
+          <tr><td><b>Thani</b><span lang="ml">തനി</span></td><td>A solo maximum call where one player promises to win all eight tricks single-handedly.</td></tr>
         </tbody>
       </table>
 
