@@ -5,7 +5,7 @@ import type { GamePacingProfile } from "../game/GamePacing";
 import { savePlayerName } from "../game/GameSession";
 import type { TableStatus } from "../game/GameSession";
 import type { StandingsData, StandingsRow, StandingsWindow, TableState } from "../net/protocol";
-import { lobbySeats, matchGoalNote, matchStandingsCard, scoreText, searchSeats, seatsNote, secondsShown, unavailableNote } from "./HudModel";
+import { lobbySeats, matchStandingsCard, scoreText, searchSeats, seatsNote, secondsShown, unavailableNote } from "./HudModel";
 import type { HandResultCopy } from "./HudModel";
 import { inSentence, limitName, monogram } from "./nameText";
 import { memberDisplayName, playerProfile } from "./PlayerProfile";
@@ -91,9 +91,10 @@ const SEAT_PLACES = ["here", "on your right", "opposite you", "on your left"] as
 
 const MODE_KEY = "game28-match-length";
 const MAX_BID = 28;
-// Bids from here on win and lose twice the game points.
-const BOLD_BID = 20;
-const stakesWords = (bid: number) => (bid >= BOLD_BID ? "made plus 2, failed minus 2" : "made plus 1, failed minus 1");
+// Bids from 20 on win and lose twice the game points.
+const stakesWords = (bid: number) => (bid >= 20 ? "made plus 2, failed minus 2" : "made plus 1, failed minus 1");
+// The most bids that go on one line on any screen; more go in two even rows where the window is narrow.
+const BIDS_IN_A_ROW = 7;
 // px between a seat's name and a prompt, and how far a call starts above its ring's middle.
 const PROMPT_CLEARANCE = 4;
 const SEAT_CALL_RISE = 21;
@@ -204,13 +205,11 @@ export class UiOverlay {
   private tableMomentDetail = element("table-moment-detail");
   private tableMomentHint = element("table-moment-hint");
   private bidPanel = element("bid-panel");
-  private bidMatch = element("bid-match");
   private bidLabel = element("bid-label");
   private bidRaise = element("bid-raise") as HTMLButtonElement;
   private bidPass = element("bid-pass") as HTMLButtonElement;
-  private bidStakes = element("bid-stakes");
-  // A touch picked a bid that a second touch on it confirms: the stakes line says so.
-  private bidConfirmHint = false;
+  // What the panel's line says until a touch picks a bid.
+  private bidToBeat: (string | Node)[] = [];
   // The bid picked, what the last press came from, and whether this prompt has been answered.
   private chosenBid = 16;
   private bidPointer = "";
@@ -366,12 +365,6 @@ export class UiOverlay {
       if (touched && bid !== this.chosenBid) this.chooseBid(bid, true);
       else this.answerBid(bid);
     });
-    this.bidChips.addEventListener("pointerover", (event) => {
-      if (event.pointerType !== "mouse") return;
-      const chip = (event.target as HTMLElement).closest<HTMLElement>("[data-bid]");
-      if (chip) this.showChosenBid(Number(chip.dataset.bid));
-    });
-    this.bidChips.addEventListener("pointerleave", () => this.showChosenBid(this.chosenBid));
     // The arrow keys walk the scale; Enter or Space bids.
     this.bidChips.addEventListener("keydown", (event) => {
       const chips = [...this.bidChips.querySelectorAll<HTMLButtonElement>("[data-bid]")];
@@ -1182,40 +1175,21 @@ export class UiOverlay {
   }
 
   // minBid is the lowest bid the server will accept; the opener must bid, so has no Pass. holder is whoever
-  // has the bid to beat. The stakes shown are words only: the server keeps the score.
-  showBidPanel(
-    minBid: number,
-    isOpening: boolean,
-    holder: { name: string; partner: boolean } | null,
-    match?: { us: number; them: number; target: number }
-  ) {
-    if (match) {
-      const us = document.createElement("strong");
-      us.className = "us";
-      us.textContent = scoreText(match.us);
-      const them = document.createElement("strong");
-      them.className = "them";
-      them.textContent = scoreText(match.them);
-      const goal = document.createElement("span");
-      const goalInfo = matchGoalNote(match.us, match.them, match.target);
-      goal.className = goalInfo.urgent ? "goal match-point" : "goal";
-      goal.textContent = goalInfo.text;
-      this.bidMatch.replaceChildren("You ", us, " · Them ", them, " · ", goal);
-      this.show(this.bidMatch);
-    } else {
-      this.hide(this.bidMatch);
-    }
+  // has the bid to beat.
+  showBidPanel(minBid: number, isOpening: boolean, holder: { name: string; partner: boolean } | null) {
     const toBeat = minBid - 1;
-    this.bidLabel.replaceChildren();
+    this.bidLabel.title = "";
     if (isOpening) {
-      this.bidLabel.textContent = "Opening bid";
+      this.bidToBeat = ["Opening bid"];
     } else if (holder) {
       const who = document.createElement("strong");
       who.textContent = holder.name;
-      this.bidLabel.append(who, ` holds ${toBeat}`);
+      const holds = document.createElement("span");
+      holds.textContent = ` holds ${toBeat}`;
+      this.bidToBeat = [who, holds];
       this.bidLabel.title = `${holder.name}${holder.partner ? ", your partner," : ""} holds ${toBeat}`;
     } else {
-      this.bidLabel.textContent = `Beat ${toBeat}`;
+      this.bidToBeat = [`Beat ${toBeat}`];
     }
     // #bid-raise is the lowest bid that's allowed; any higher one is a chip beside it
     this.bidChips.querySelectorAll(".bid-extra").forEach((chip) => chip.remove());
@@ -1223,9 +1197,6 @@ export class UiOverlay {
       chip.textContent = String(value);
       chip.dataset.bid = String(value);
       chip.setAttribute("aria-label", `Bid ${value}, ${stakesWords(value)}`);
-      chip.style.setProperty("--heat", String(Math.max(0, value - 19) / (MAX_BID - 19)));
-      chip.classList.toggle("safe", value < BOLD_BID);
-      chip.classList.toggle("doubles", value === BOLD_BID && minBid < BOLD_BID);
     };
     dress(this.bidRaise, minBid);
     for (let value = minBid + 1; value <= MAX_BID; value++) {
@@ -1235,6 +1206,9 @@ export class UiOverlay {
       dress(chip, value);
       this.bidChips.append(chip);
     }
+    const bids = MAX_BID - minBid + 1;
+    this.bidPanel.style.setProperty("--bids", String(bids));
+    this.bidPanel.style.setProperty("--bids-in-two-rows", String(bids > BIDS_IN_A_ROW ? Math.ceil(bids / 2) : bids));
     this.bidPass.classList.toggle("hidden", isOpening);
     this.bidAnswered = false;
     this.chooseBid(minBid);
@@ -1242,31 +1216,15 @@ export class UiOverlay {
     this.makeRoomForPrompt();
   }
 
-  // `touched`: picked by a touch, which a second touch on the same bid confirms.
+  // `touched`: picked by a touch, which a second touch on the same bid confirms. The line says so.
   private chooseBid(value: number, touched = false) {
     this.chosenBid = value;
-    this.bidConfirmHint = touched;
     for (const chip of this.bidChips.querySelectorAll<HTMLElement>("[data-bid]")) {
       const chosen = Number(chip.dataset.bid) === value;
       chip.setAttribute("aria-pressed", String(chosen));
       chip.tabIndex = chosen ? 0 : -1; // the arrow keys go to the others
     }
-    this.showChosenBid(value);
-  }
-
-  // The stakes show the bid picked, or the one under the mouse.
-  private showChosenBid(value: number) {
-    this.bidPanel.classList.toggle("bold", value >= BOLD_BID);
-    const stakes = document.createElement("span");
-    stakes.className = "bid-stakes-pill";
-    stakes.textContent = value >= BOLD_BID ? "±2 pts" : "±1 pt";
-    this.bidStakes.replaceChildren(stakes);
-    if (this.bidConfirmHint && value === this.chosenBid) {
-      const hint = document.createElement("span");
-      hint.className = "bid-confirm-hint";
-      hint.textContent = `Tap ${value} again`;
-      this.bidStakes.append(hint);
-    }
+    this.bidLabel.replaceChildren(...(touched ? [`Tap ${value} again`] : this.bidToBeat));
   }
 
   private answerBid(bid: number | "pass") {
@@ -1332,13 +1290,16 @@ export class UiOverlay {
         return label && name ? [{ label, name, ring }] : [];
       });
       for (const { label, name, ring } of sides) {
-        // The ring reaches further in than the name on some tables, so whichever does counts.
-        const across = [name, ring].flatMap((el) => (el ? [el.getBoundingClientRect()] : []));
-        const left = Math.min(...across.map((box) => box.left)) - PROMPT_CLEARANCE;
-        const right = Math.max(...across.map((box) => box.right)) + PROMPT_CLEARANCE;
-        if (right <= span.left || left >= span.right) continue;
-        const nameBottom = label.offsetTop - label.offsetHeight / 2 + name.offsetTop + name.offsetHeight;
-        sideLift = Math.max(sideLift, Math.ceil(nameBottom + PROMPT_CLEARANCE - promptTop));
+        // The ring reaches further in than the name on some tables, and their call further still. A prompt under
+        // either of the first two has to clear the name; one that only reaches the call has to clear that.
+        const call = label.querySelector<HTMLElement>(".seat-action.visible");
+        for (const [part, lowest] of [[ring, name], [name, name], [call, call]]) {
+          if (!part || !lowest) continue;
+          const { left, right } = part.getBoundingClientRect();
+          if (right + PROMPT_CLEARANCE <= span.left || left - PROMPT_CLEARANCE >= span.right) continue;
+          const bottom = label.offsetTop - label.offsetHeight / 2 + lowest.offsetTop + lowest.offsetHeight;
+          sideLift = Math.max(sideLift, Math.ceil(bottom + PROMPT_CLEARANCE - promptTop));
+        }
       }
       if (partner && marker) {
         const markerTop = partner.offsetTop - marker.offsetHeight / 2;
