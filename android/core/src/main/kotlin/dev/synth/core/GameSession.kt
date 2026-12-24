@@ -282,7 +282,7 @@ class GameSession(
     private var pendingJoinRoom: String? = null
     private var silentStandings = false
 
-    // what the players of this connection go by, as player-names told it
+    // what the players of this connection go by, as player-names told it, and ourselves from the start
     private var names: Map<String, String> = emptyMap()
     // what the server calls us, once it has said; a table waits for its answer, to be called the same
     private var nameHere: String? = null
@@ -489,7 +489,6 @@ class GameSession(
         nameHere = null
         namesAsked = 0
         tableWaits?.cancel()
-        callbacks.dispatch(GameAction.NamesChanged(names))
         resetHandState()
 
         val id = persistentPlayerId()
@@ -497,6 +496,7 @@ class GameSession(
         takeName(name)
         // a rejoining client must present exactly the email that holds the seat
         email = rejoinEmail ?: "${slugify(name)}-$id@game.local"
+        learnNames(mapOf(email to givenName))
         this.tableTarget = tableTarget ?: 6
 
         sessionJob = scope.launch { program() }
@@ -518,12 +518,23 @@ class GameSession(
         if (name.ifEmpty { NO_NAME } == displayName) return
         nameHere = null
         takeName(name)
+        learnNames(mapOf(email to givenName))
         if (socket != null) sendName()
+    }
+
+    // as the server has it: "" when there is none to show
+    private val givenName: String get() = if (isRealName(displayName)) displayName else ""
+
+    private fun learnNames(news: Map<String, String>) {
+        val known = names + news
+        if (known == names) return
+        names = known
+        callbacks.dispatch(GameAction.NamesChanged(names))
     }
 
     private fun sendName() {
         namesAsked++
-        send(ClientCommand.SetName(if (isRealName(displayName)) displayName else ""))
+        send(ClientCommand.SetName(givenName))
     }
 
     // Stops everything for good, keeping the stored match: for when the owner
@@ -858,10 +869,7 @@ class GameSession(
             is ServerEvent.EmotePlayed -> showEmote(event)
             is ServerEvent.TurnTimer -> startTurnClock(event.seat, event.seconds)
             is ServerEvent.NameSet -> nameAnswered(event.name)
-            is ServerEvent.PlayerNames -> {
-                names = names + event.names
-                callbacks.dispatch(GameAction.NamesChanged(names))
-            }
+            is ServerEvent.PlayerNames -> learnNames(event.names)
             else -> {
                 when (event) {
                     is ServerEvent.RoomMembers -> seatNow = event.members.indexOf(email).takeIf { it >= 0 }
@@ -883,6 +891,7 @@ class GameSession(
         if (namesAsked > 0) namesAsked--
         if (namesAsked > 0) return // edited again since: only the last answer counts
         nameHere = name
+        learnNames(mapOf(email to name))
         if (!inRoom) nameTable()
         if (tableWaits?.isActive == true) {
             tableWaits?.cancel()
