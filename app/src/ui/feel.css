@@ -822,14 +822,21 @@ body {
 
 /* -------------------------------------------------------- bid and trump */
 
-/* The bid is a decision, not a form. The scale runs from the safe end to the bold one: the low bids are
-   quiet ink, and every step past 19 carries more of the seal's red. What's chosen sits in a seal of its
-   own, in ink while it's safe and in red once it's bold, and pressing the seal bids it. */
+/* One line (who holds the bid, and Pass) over the numbers, in one row or in two even ones. The numbers alone
+   give it its width, so what the line says never changes its size. */
 #bid-panel {
+  --across: var(--bids-in-two-rows);
+  --chip: 44px;
+  --chip-gap: 4px;
+  --frame: 22px; /* its padding and border, both sides */
   bottom: max(310px, calc(30 * var(--vh) + 100px));
   z-index: 25;
-  width: min(680px, calc(100vw - 24px));
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
   box-sizing: border-box;
+  width: max(min(300px, calc(100vw - 8px)), calc(var(--across) * (var(--chip) + var(--chip-gap)) - var(--chip-gap) + var(--frame)));
   padding: 8px 10px 10px;
   background: rgba(253, 250, 243, 0.95);
   animation: prompt-in 200ms ease-out both;
@@ -843,151 +850,55 @@ body {
   from { opacity: 0; transform: translate(-50%, 10px); }
   to { opacity: 1; transform: translate(-50%, 0); }
 }
-.bid-match-pill {
-  display: inline-block;
-  margin: 0 auto 7px;
-  padding: 3px 10px;
-  border-radius: 999px;
-  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  font-variant-numeric: tabular-nums;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--ink-soft);
-  background: rgba(59, 47, 42, 0.055);
-  border: 1px solid rgba(59, 47, 42, 0.12);
-}
-.bid-match-pill.hidden {
-  display: none;
-}
-.bid-match-pill .us {
-  color: var(--red);
-  font-weight: 600;
-}
-.bid-match-pill .them {
-  color: var(--indigo);
-  font-weight: 600;
-}
-.bid-match-pill .goal.match-point {
-  color: var(--red);
-  font-weight: 600;
-}
-#bid-head {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 8px;
-}
-#bid-context {
+#bid-label {
+  display: flex;
+  flex: 1;
   min-width: 0;
-  text-align: left;
-  line-height: 1.15;
-}
-#bid-panel #bid-label {
-  font-size: 18px;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  min-height: 44px; /* the opener has no Pass beside it */
+  align-items: center;
+  font-size: 20px;
+  white-space: pre;
 }
 #bid-label strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-weight: 600;
-}
-#bid-stakes {
-  margin-top: 2px;
-  font-size: 14px;
-  color: var(--ink-soft);
-  white-space: nowrap;
-}
-#bid-stakes b {
-  font-weight: 600;
-  color: var(--ink);
-}
-#bid-panel.bold #bid-stakes b {
-  color: var(--red);
-}
-/* After a touch picks a bid: a second touch on it bids. */
-.bid-confirm-hint {
-  color: var(--red);
-  font-style: italic;
 }
 #bid-panel #bid-pass {
-  justify-self: end;
   min-width: 76px;
   min-height: 44px;
   margin: 0;
   padding: 0 16px;
   font-size: 20px;
-  background: transparent;
   border: 1.5px solid rgba(59, 47, 42, 0.45);
   border-radius: 22px;
 }
-#bid-panel #bid-pass.hidden {
-  display: none;
-}
-/* The scale. --heat runs from 0 at the safe end to 1 at 28. */
 #bid-chips {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  flex-basis: 100%;
+  grid-template-columns: repeat(var(--across), var(--chip));
   justify-content: center;
-  gap: 4px;
+  gap: var(--chip-gap);
 }
 #bid-panel .bid-chip {
-  --heat: 0;
-  --tone: color-mix(in srgb, var(--red) calc(var(--heat) * 100%), var(--ink));
-  position: relative;
-  width: 44px;
   height: 48px;
   margin: 0;
-  padding: 0 0 4px;
+  padding: 0;
   font-size: 22px;
+  font-variant-numeric: lining-nums tabular-nums;
   letter-spacing: 0;
-  color: var(--tone);
+  color: var(--ink);
   background: var(--paper);
-  border: 1.5px solid color-mix(in srgb, var(--tone) calc(35% + var(--heat) * 30%), transparent);
-  border-radius: 6px 8px 5px 7px;
+  border: 1.5px solid rgba(59, 47, 42, 0.35);
+  border-radius: 7px;
   transition: none;
 }
-#bid-panel .bid-chip.safe {
-  color: var(--ink-soft);
-}
-/* An ink foot under each bid, heavier the bolder it is. */
-#bid-panel .bid-chip::after {
-  content: "";
-  position: absolute;
-  left: 22%;
-  right: 22%;
-  bottom: 6px;
-  height: calc(1.5px + var(--heat) * 3.5px);
-  border-radius: 2px 3px 1px 3px;
-  background: currentColor;
-  opacity: 0.55;
-}
-/* Where the stakes double: a brush mark between 19 and 20. */
-#bid-panel .bid-chip.doubles {
-  margin-left: 9px;
-}
-#bid-panel .bid-chip.doubles::before {
-  content: "";
-  position: absolute;
-  left: -8px;
-  top: 8px;
-  bottom: 8px;
-  width: 2px;
-  border-radius: 1px;
-  background: var(--red);
-  opacity: 0.5;
-}
 #bid-panel .bid-chip:hover {
-  color: var(--tone);
   background: var(--paper-mid);
-  border-color: var(--tone);
+  border-color: var(--ink);
 }
 #bid-panel .bid-chip[aria-pressed="true"] {
   color: var(--paper);
-  background: var(--tone);
-  border-color: var(--tone);
-  transform: rotate(-3deg);
-}
-#bid-panel .bid-chip.safe[aria-pressed="true"] {
   background: var(--ink);
   border-color: var(--ink);
 }
@@ -1736,29 +1647,6 @@ body {
 }
 .reduce-motion .ks-brush-path {
   stroke-dashoffset: 0 !important;
-}
-#bid-stakes {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-}
-.bid-stakes-pill {
-  display: inline-block;
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  font-variant-numeric: tabular-nums;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--ink-soft);
-  background: rgba(59, 47, 42, 0.08);
-  border: 1px solid rgba(59, 47, 42, 0.2);
-}
-#bid-panel.bold .bid-stakes-pill {
-  color: var(--red);
-  background: rgba(163, 60, 46, 0.12);
-  border-color: rgba(163, 60, 46, 0.35);
 }
 #result-pts {
   display: inline-block;
@@ -2919,34 +2807,17 @@ body {
 /* -------------------------------------------------------------- phones */
 
 @media (max-width: 700px) {
-  /* Seven bids to a row wherever they stay a finger wide: the prompt has only the
-     gap over the hand, and the seal's row and two rows of bids fit it. */
+  /* Seven numbers across a phone, each a finger wide. */
   #bid-panel {
+    --chip-gap: 3px;
+    --frame: 14px;
+    --chip: min(48px, calc((100vw - 4px - var(--frame) + var(--chip-gap)) / var(--across) - var(--chip-gap)));
     bottom: calc(31 * var(--vh));
-    width: calc(100vw - 8px);
+    gap: 5px;
     padding: 5px 6px 7px;
   }
-  #bid-head {
-    gap: 6px;
-    margin-bottom: 6px;
-  }
-  #bid-panel #bid-label {
-    font-size: 16px;
-  }
-  #bid-stakes {
-    font-size: 13px;
-  }
-  #bid-panel #bid-pass {
-    min-width: 64px;
-    padding: 0 12px;
-  }
-  #bid-chips {
-    gap: 3px;
-  }
   #bid-panel .bid-chip {
-    width: clamp(40px, calc((100vw - 52px) / 7), 50px);
     height: 46px;
-    font-size: 21px;
   }
   #trump-panel {
     bottom: calc(32 * var(--vh));
@@ -3027,13 +2898,16 @@ body {
     left: calc(16px + env(safe-area-inset-left));
     right: calc(16px + env(safe-area-inset-right));
   }
-  /* Narrow but tall windows: the prompt stays between the calls at each side. */
-  #bid-panel {
-    width: min(680px, max(calc(100vw - 440px), min(420px, calc(100vw - 390px))));
-  }
   /* The fan is taller here, and its top card is what this asks about. */
   #expose-button {
     bottom: calc(34 * var(--vh) + 8px);
+  }
+}
+
+/* All the numbers in one row, where that stays between the calls at each side. */
+@media (min-width: 1082px), (min-width: 832px) and (max-height: 550px) and (orientation: landscape) {
+  #bid-panel {
+    --across: var(--bids);
   }
 }
 
@@ -3260,26 +3134,17 @@ body {
   }
   /* Under the partner's ring, between the calls at each side. */
   #bid-panel {
+    --chip: 40px;
+    --chip-gap: 3px;
+    --frame: 14px;
     top: calc(clamp(72px, 20 * var(--vh), 88px) + 38px);
     bottom: auto;
-    width: min(620px, calc(100vw - 252px));
+    gap: 4px;
     padding: 4px 6px 6px;
   }
-  .bid-match-pill {
-    margin-bottom: 4px;
-    padding: 2px 8px;
-    font-size: 11px;
-  }
-  #bid-head {
-    gap: 8px;
-    margin-bottom: 4px;
-  }
   #bid-panel #bid-label {
-    font-size: 16px;
-  }
-  #bid-stakes {
-    margin-top: 0;
-    font-size: 13px;
+    min-height: 40px;
+    font-size: 18px;
   }
   #bid-panel #bid-pass {
     min-width: 64px;
@@ -3287,13 +3152,9 @@ body {
     padding: 0 12px;
     font-size: 18px;
   }
-  #bid-panel #bid-chips {
-    gap: 3px;
-  }
   #bid-panel .bid-chip {
-    width: 40px;
     height: 42px;
-    font-size: 19px;
+    font-size: 20px;
   }
   #trump-panel {
     top: calc(clamp(72px, 20 * var(--vh), 88px) + 36px);
@@ -3716,30 +3577,27 @@ body {
     top: calc(var(--table-middle, 46%) - 16px);
   }
 }
-/* The smallest phones on their side: three rows of bids would reach the partner, or the hand. Eight to a
-   row keeps them to two, and every bid can still be tapped. */
-@media (max-height: 340px) and (orientation: landscape),
-  (max-width: 639px) and (max-height: 370px) and (orientation: landscape) {
-  #bid-panel #bid-chips {
+/* The lowest phones on their side: smaller numbers keep two rows off the partner and the hand. */
+@media (max-height: 340px) and (orientation: landscape) {
+  #bid-panel {
+    --chip: 36px;
+    --chip-gap: 2px;
+    --frame: 12px;
     gap: 2px;
+    padding: 3px 5px 4px;
   }
   #bid-panel .bid-chip {
-    width: 36px;
     height: 36px;
-    font-size: 17px;
-  }
-  #bid-panel .bid-chip.doubles {
-    margin-left: 6px;
-  }
-  #bid-panel .bid-chip.doubles::before {
-    left: -5px;
-  }
-  #bid-panel #bid-pass {
-    min-height: 40px;
+    font-size: 18px;
   }
 }
 /* Not enough width for the pips at their full size beside the contract. */
 @media (max-width: 300px) {
+  #bid-panel {
+    --chip-gap: 2px;
+    --frame: 10px;
+    padding: 5px 4px;
+  }
   #score-pips {
     gap: 3px 5px;
   }
@@ -3782,31 +3640,6 @@ body {
     bottom: auto;
   }
 }
-/* The lowest of them only has room over the hand for two rows of a phone's chips. */
-@media (min-width: 701px) and (min-height: 551px) and (max-height: 599px) {
-  #bid-panel {
-    width: min(420px, calc(100vw - 300px));
-    padding: 4px 6px 6px;
-  }
-  #bid-head {
-    margin-bottom: 4px;
-  }
-  #bid-panel #bid-label {
-    font-size: 16px;
-  }
-  #bid-stakes {
-    margin-top: 0;
-    font-size: 13px;
-  }
-  #bid-panel #bid-chips {
-    gap: 3px;
-  }
-  #bid-panel .bid-chip {
-    width: 40px;
-    height: 42px;
-    font-size: 19px;
-  }
-}
 /* The hand reaches down to the bottom bar here: the status keeps to the bottom of its row, and a little under it. */
 @media (min-width: 701px) and (min-height: 551px) and (max-height: 767px) {
   /* Under the fan it would lie on the hand's shadow, so it keeps to the side of the bar, as on a
@@ -3832,84 +3665,13 @@ body {
     top: calc(100% - max(310px, calc(30 * var(--vh) + 100px)) - var(--prompt-height, 148px) - 44px - var(--prompt-rise, 0px));
   }
 }
-/* A phone has no room for it. On its side, under 844 wide the chips take two rows, and wider than that
+/* A phone has no room for it. On its side, under 832 wide the numbers take two rows, and wider than that
    the panel still reaches the side seats; upright, the side seats rise to clear the panel, into its place. */
 @media (min-width: 701px) and (min-height: 551px) and (max-height: 767px),
   (max-height: 550px) and (orientation: landscape),
   (orientation: portrait) and (max-width: 599px) {
   #ui-layer:has(#bid-panel:not(.hidden)) #table-moment {
     display: none;
-  }
-}
-
-/* The cramped windows: too low for the seal's row over the scale. The seal goes, what's at stake joins the line
-   over the scale, and Pass ends it. The picked bid is the seal now: a touch picks, and a second touch bids. */
-@media (orientation: portrait) and (max-height: 520px),
-  (orientation: landscape) and (max-height: 340px) and (max-width: 799px),
-  (orientation: landscape) and (max-height: 400px) and (max-width: 599px),
-  (min-width: 701px) and (max-width: 767px) and (min-height: 551px) and (max-height: 699px),
-  (min-width: 701px) and (min-height: 551px) and (max-height: 599px) {
-  #bid-panel:not(.hidden) {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 3px;
-  }
-  #bid-head,
-  #bid-chips {
-    display: contents;
-  }
-  #bid-context {
-    display: flex;
-    flex-basis: 100%;
-    justify-content: center;
-    align-items: baseline;
-    gap: 8px;
-    margin-bottom: 1px;
-  }
-  #bid-panel #bid-label {
-    font-size: 16px;
-  }
-  #bid-stakes {
-    margin-top: 0;
-  }
-  #bid-panel .bid-chip {
-    order: 1;
-    width: 40px;
-    height: 40px;
-    padding-bottom: 3px;
-    font-size: 18px;
-  }
-  #bid-panel .bid-chip::after {
-    bottom: 5px;
-  }
-  #bid-panel #bid-pass {
-    order: 2;
-    min-width: 0;
-    min-height: 40px;
-    padding: 0 14px;
-    font-size: 18px;
-  }
-}
-@media (max-height: 340px) and (orientation: landscape),
-  (max-width: 639px) and (max-height: 370px) and (orientation: landscape) {
-  /* eight bids to a row, which keeps them to two */
-  #bid-panel:not(.hidden) {
-    gap: 2px;
-    padding: 3px 4px 4px;
-  }
-  #bid-panel .bid-chip {
-    width: 36px;
-    height: 36px;
-  }
-  #bid-panel .bid-chip.doubles {
-    margin-left: 4px;
-  }
-  #bid-panel .bid-chip.doubles::before {
-    left: -4px;
-  }
-  #bid-panel #bid-pass {
-    min-height: 40px;
   }
 }
 

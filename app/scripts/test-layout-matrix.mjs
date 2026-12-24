@@ -280,8 +280,9 @@ function measureScreen() {
   for (const el of controls) {
     const rect = el.getBoundingClientRect();
     if (scrolledOut(el, rect)) continue;
-    // The smallest phone on its side trades 4px of each bid chip for not covering the partner or the hand.
-    if (Math.min(rect.width, rect.height) < (H <= 340 && el.matches(".bid-chip") ? 36 : 40)) {
+    // The smallest phone on its side trades 4px of each bid chip for not covering the partner or the hand, and
+    // the narrowest upright for seven to a row.
+    if (Math.min(rect.width, rect.height) < ((H <= 340 || W <= 300) && el.matches(".bid-chip") ? 36 : 40)) {
       fault("small-target", nameOf(el), {
         width: Math.round(rect.width),
         height: Math.round(rect.height),

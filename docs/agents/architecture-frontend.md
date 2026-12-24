@@ -95,9 +95,13 @@ Server events drive a pure reducer; rendering reacts to dispatched actions
   to keep off names, the score and any message showing (`chooseInward`).
   Timing is `shuffleMs`/`dealRoundMs` in `GamePacing.ts`; the native table
   (`native/src/table.c`, `cmd_shuffle`) mirrors it
-- The bid panel shows who holds the bid, what the bid is worth (made/failed)
-  and the numbers; a mouse click bids at once, a touch picks a higher bid
-  first and asks for a second tap ("tap N again to bid")
+- The bid panel is one line (who holds the bid, and Pass, which the opener
+  doesn't have) over the numbers, and nothing else; what a number is worth is
+  only in its spoken label. A mouse click bids at once, a touch picks a higher
+  bid first and the line asks for a second tap ("Tap 24 again"). The numbers go
+  in one row, or in two even ones (`--across`), and they alone give the panel
+  its width, so what the line says never changes its size. The Android app's
+  panel looks the same
 - Every card in the fan lies on its left neighbour, also a raised one: `Hand.ts`
   keeps each in a layer of its own, and picking relies on it
 - Touch plays are two-step (first tap arms/raises the card, second commits);
