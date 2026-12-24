@@ -124,7 +124,7 @@ private val BRAND_HEIGHT = 420.dp      // below this, a portrait phone has its k
 private const val MAX_FONT_SCALE = 1.3f
 private val LOBBY_TIGHT = 400.dp       // a phone on its side shorter than this has to squeeze the lobby to fit
 private val SEARCH_REST = 300.dp       // the search screen's title, clock and buttons, beside its ring of seats in portrait
-private val STANDINGS_LOWEST = 300.dp  // less than this is left only by the keyboard, on a phone on its side
+private val STANDINGS_LOWEST = 300.dp  // less than this, left by the keyboard, has no room for a list under the name box
 private val LOBBY_REST = 216.dp        // the lobby's title, button and links, beside its ring of seats in portrait
 
 /**
@@ -757,9 +757,10 @@ private fun StandingsScreen(
     PaperScreen("Standings") {
         BoxWithConstraints(Modifier.fillMaxSize()) {
         val (_, height) = sizeNow()
-        // With the keyboard up on a phone on its side only the name box fits, so the whole panel scrolls, to where it is.
-        // Otherwise only the list does.
-        val typing = height < STANDINGS_LOWEST
+        val density = LocalDensity.current
+        // The keyboard can leave room for little more than the name box. Then the whole panel scrolls, to where that is.
+        // Otherwise only the list does. Large type fills the panel sooner.
+        val typing = height < STANDINGS_LOWEST * (if (WindowInsets.ime.getBottom(density) > 0) density.fontScale else 1f)
         Box(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = height), contentAlignment = Alignment.Center) {
         Panel(Modifier.fillMaxWidth(0.92f).widthIn(max = 460.dp).then(if (typing) Modifier else Modifier.heightIn(max = minOf(height, 660.dp))), padding = 18.dp) {
             Row(
