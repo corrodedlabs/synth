@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -1243,21 +1244,23 @@ private fun BoxScope.ResultStage(height: Dp, fullWash: Boolean = false, tight: B
     val tallest = height * 0.94f
     val margin = if (tight) 12.dp else 24.dp
     Box(Modifier.fillMaxSize().background(PaperLight.copy(alpha = targetAlpha * wash.value)))
-    Column(
-        // The padding is inside the scroller, which would otherwise cut the corners off a tilted seal.
-        Modifier
-            .align(Alignment.Center)
-            .heightIn(max = tallest)
-            .graphicsLayer {
-                if (fullWash && !reduce) {
-                    alpha = wash.value
-                    translationY = (1f - wash.value) * 16f * density
+    // Above the keyboard, where a player with no name types one: only the window gets shorter, not what is laid out in it.
+    Box(Modifier.fillMaxSize().imePadding(), contentAlignment = Alignment.Center) {
+        Column(
+            // The padding is inside the scroller, which would otherwise cut the corners off a tilted seal.
+            Modifier
+                .heightIn(max = tallest)
+                .graphicsLayer {
+                    if (fullWash && !reduce) {
+                        alpha = wash.value
+                        translationY = (1f - wash.value) * 16f * density
+                    }
                 }
-            }
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 18.dp, vertical = margin),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) { content(tallest - margin * 2) }
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 18.dp, vertical = margin),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) { content(tallest - margin * 2) }
+    }
 }
 
 /** Between hands: a huge seal, what happened, the points flying up to the score, and the host's deal button or a waiting note. */
