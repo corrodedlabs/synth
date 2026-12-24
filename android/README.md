@@ -18,7 +18,7 @@ You need Android SDK platform 36, NDK 27.1.12297006 and CMake 3.22.1, Java 21, a
 git submodule update --init apsis
 cd android
 ./gradlew :core:test              # the game core, no device needed
-./gradlew :app:testDebugUnitTest  # the connection, what the phone remembers, and Back; no device either
+./gradlew :app:testDebugUnitTest  # the connection, what the phone remembers, Back, and where the prompts go; no device either
 ./gradlew installDebug            # arm64 phones
 ./gradlew installDebug -Psynth.abis=x86_64   # an x86_64 emulator
 ```
@@ -39,6 +39,14 @@ line, a red one and a suit in each corner), because the table draws backs small 
 over a darker copy a little larger and nearer the player, so a pile shows its edges. The dealer's deck is
 `DECK_SCALE` × a played card; where it would crowd a seat on a narrow phone, `choose_inward` shrinks it a
 little (`deck_fit`) and `test_shuffle` checks that it stays clear at every size. The copied Java in `org/libsdl/app` must match the SDL version Apsis pins.
+
+## The bids and the trump cards
+
+`promptRoom` (`ui/PromptRoom.kt`) works out where they go from where the table draws the seats and the hand: between
+the side seats on a wide screen, and otherwise between the side seats' names and the hand. Where that leaves too
+little room, the side seats move up during the auction, and beside the partner in a split-screen window. Nothing else
+may set a size or a place for them. `PromptRoomTest` checks every size, with seats copied from the native table: update
+them when `table_layout` changes.
 
 ## Testing
 
