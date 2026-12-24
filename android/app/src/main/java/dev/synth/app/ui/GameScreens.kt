@@ -124,6 +124,7 @@ private val BRAND_HEIGHT = 420.dp      // below this, a portrait phone has its k
 private const val MAX_FONT_SCALE = 1.3f
 private val LOBBY_TIGHT = 400.dp       // a phone on its side shorter than this has to squeeze the lobby to fit
 private val SEARCH_REST = 300.dp       // the search screen's title, clock and buttons, beside its ring of seats in portrait
+private val STANDINGS_LOWEST = 300.dp  // less than this, left by the keyboard, has no room for a list under the name box
 private val LOBBY_REST = 216.dp        // the lobby's title, button and links, beside its ring of seats in portrait
 
 /**
@@ -754,7 +755,14 @@ private fun StandingsScreen(
 ) {
     ClosesOnBack(onClose)
     PaperScreen("Standings") {
-        Panel(Modifier.fillMaxWidth(0.92f).widthIn(max = 460.dp).heightIn(max = 660.dp), padding = 18.dp) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+        val (_, height) = sizeNow()
+        val density = LocalDensity.current
+        // The keyboard can leave room for little more than the name box. Then the whole panel scrolls, to where that is.
+        // Otherwise only the list does. Large type fills the panel sooner.
+        val typing = height < STANDINGS_LOWEST * (if (WindowInsets.ime.getBottom(density) > 0) density.fontScale else 1f)
+        Box(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = height), contentAlignment = Alignment.Center) {
+        Panel(Modifier.fillMaxWidth(0.92f).widthIn(max = 460.dp).then(if (typing) Modifier else Modifier.heightIn(max = minOf(height, 660.dp))), padding = 18.dp) {
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -768,12 +776,11 @@ private fun StandingsScreen(
                 YourStandingCard(data.you, onClaimName)
                 Spacer(Modifier.size(10.dp))
             }
+            val list = rememberScrollState()
             Column(
-                Modifier
-                    .weight(1f, fill = false)
+                (if (typing) Modifier else Modifier.weight(1f, fill = false).verticalScroll(list))
                     .fillMaxWidth()
-                    .alpha(if (loading && data != null) 0.55f else 1f)
-                    .verticalScroll(rememberScrollState()),
+                    .alpha(if (loading && data != null) 0.55f else 1f),
             ) {
                 when {
                     failed -> Column(
@@ -841,6 +848,8 @@ private fun StandingsScreen(
             )
             Spacer(Modifier.size(10.dp))
             PaperButton("Close", onClose, Modifier.testTag("standings-close"))
+        }
+        }
         }
     }
 }
@@ -982,30 +991,32 @@ internal fun InlineNameClaimRow(placeholder: String, onSave: (String) -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val fieldStyle = serif(16, align = TextAlign.Start)
-        Box(
-            Modifier
-                .weight(1f)
-                .height(36.dp)
-                .background(PaperLight, RoundedCornerShape(5.dp))
-                .border(1.dp, Ink.copy(alpha = 0.3f), RoundedCornerShape(5.dp))
-                .padding(horizontal = 10.dp),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            if (draft.isEmpty()) {
-                Txt(placeholder, size = 15, opacity = 0.48f, align = TextAlign.Start, maxLines = 1)
-            }
-            BasicTextField(
-                value = draft,
-                onValueChange = { draft = firstCharacters(it, NAME_LIMIT) },
-                modifier = Modifier.fillMaxWidth().semantics { contentDescription = placeholder },
-                singleLine = true,
-                textStyle = fieldStyle,
-                cursorBrush = SolidColor(Ink),
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { submit() }),
-            )
-        }
+        // The field is the whole box, so that all of it is scrolled into view above the keyboard.
+        BasicTextField(
+            value = draft,
+            onValueChange = { draft = firstCharacters(it, NAME_LIMIT) },
+            modifier = Modifier.weight(1f).semantics { contentDescription = placeholder },
+            singleLine = true,
+            textStyle = serif(16, align = TextAlign.Start),
+            cursorBrush = SolidColor(Ink),
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { submit() }),
+            decorationBox = { field ->
+                Box(
+                    Modifier
+                        .height(36.dp)
+                        .background(PaperLight, RoundedCornerShape(5.dp))
+                        .border(1.dp, Ink.copy(alpha = 0.3f), RoundedCornerShape(5.dp))
+                        .padding(horizontal = 10.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    if (draft.isEmpty()) {
+                        Txt(placeholder, Modifier.wordless(), size = 15, opacity = 0.48f, align = TextAlign.Start, maxLines = 1)
+                    }
+                    field()
+                }
+            },
+        )
         Box(
             Modifier
                 .height(36.dp)

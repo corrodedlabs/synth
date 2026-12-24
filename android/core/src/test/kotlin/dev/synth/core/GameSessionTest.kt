@@ -133,6 +133,8 @@ private class Harness(scope: CoroutineScope, val store: FakeStore = FakeStore())
 }
 
 private const val ME = "asha-abc123@game.local"
+// after a game: only our name is left, which belongs to the connection
+private val cleared = initialGameModel.copy(names = mapOf(ME to "Asha"))
 private const val HELLO = "(client-hello \"android\" 3)"
 private const val CONNECT = "(connect-user \"$ME\" \"none\" \"key1\")"
 private const val NAME = "(set-name \"Asha\")"
@@ -348,7 +350,7 @@ class GameSessionTest {
         assertEquals(ME, h.store.activeMatch)
         // seat 3 of the server is us, so view 1 is server seat 0
         assertEquals(listOf(ME, "bot-3", "bot-2", "bot-1"), h.state.seatMembers)
-        assertEquals(listOf("asha", "Tara", "Arjun", "Mira"), h.state.seatNames)
+        assertEquals(listOf("Asha", "Tara", "Arjun", "Mira"), h.state.seatNames)
         // the bid request waits for the deal to settle
         assertNull(h.state.pendingRequest)
         settle(h.profile.dealCompleteMs)
@@ -434,7 +436,7 @@ class GameSessionTest {
         settle(CONNECT_BEAT_MS)
         h.session.cancelSearch()
         assertEquals("(cancel-search \"$ME\")", h.socket.sent.last())
-        assertEquals(initialGameModel, h.state)
+        assertEquals(cleared, h.state)
         // bots-now and a second cancel go nowhere once we stopped
         val sent = h.socket.sent.size
         h.session.playBotsNow()
@@ -442,7 +444,7 @@ class GameSessionTest {
         assertEquals(sent, h.socket.sent.size)
         h.socket.receive("search-cancelled", "(search-status ((found . 1) (names) (seconds-left . 4)))")
         settle()
-        assertEquals(initialGameModel, h.state)
+        assertEquals(cleared, h.state)
 
         // and the same connection searches again
         h.session.findMatch("Asha")
@@ -1145,7 +1147,7 @@ class GameSessionTest {
         assertEquals("(leave-game \"$ME\")", socket.sent.last())
         assertTrue(socket.closed)
         assertNull(h.store.activeMatch)
-        assertEquals(initialGameModel, h.state)
+        assertEquals(cleared, h.state)
         assertEquals("You left the match.", h.statuses.last())
         settle(REJOIN_RETRY_MS * 3)
         assertEquals(1, h.sockets.size)
@@ -1341,7 +1343,7 @@ class GameSessionTest {
         val finished = h.socket
         h.session.goHome()
         assertTrue(finished.closed)
-        assertEquals(initialGameModel, h.state)
+        assertEquals(cleared, h.state)
         h.session.findMatch("Asha")
         settle()
         assertEquals(2, h.sockets.size)
@@ -1901,7 +1903,40 @@ class GameSessionTest {
         settle()
         settle(REJOIN_RETRY_MS)
         assertEquals(2, h.sockets.size)
-        assertEquals(emptyMap(), h.state.names)
+        assertEquals(mapOf(ME to "Asha"), h.state.names) // our own needs no telling
+    }
+
+    @Test
+    fun `we go by our name at our own table before the server tells anyone's`() = runTest {
+        for (typed in listOf("Asha", "عائشة", "മീര")) {
+            val h = harness()
+            h.session.createTable(typed)
+            settle(CONNECT_BEAT_MS)
+            assertEquals(typed, memberDisplayName(h.session.email, names = h.state.names))
+            h.socket.receive("room-created")
+            settle()
+            assertEquals(GamePhase.LOBBY, h.state.phase)
+            assertEquals(typed, memberDisplayName(h.session.email, h.state.members, h.state.names))
+        }
+    }
+
+    @Test
+    fun `we go by a new name as soon as it is given, and then as the server has it`() = runTest {
+        val h = harness()
+        h.session.showStandings("Asha")
+        settle(CONNECT_BEAT_MS)
+        h.socket.receive("(name-set \"Asha\")")
+        settle()
+        h.session.createTable("Zoë \u202E Ann")
+        assertEquals("Zoë \u202E Ann", h.state.names[ME])
+        h.socket.receive("(name-set \"Zoë Ann\")", "room-created")
+        settle()
+        assertEquals("Zoë Ann", memberDisplayName(ME, h.state.members, h.state.names))
+
+        val nameless = harness()
+        nameless.session.createTable("Guest")
+        settle(CONNECT_BEAT_MS)
+        assertEquals("Player", memberDisplayName(nameless.session.email, names = nameless.state.names))
     }
 }
 

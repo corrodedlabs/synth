@@ -52,7 +52,8 @@ them when `table_layout` changes.
 
 `app/scripts/test-android-match.mjs` plays a whole match between the app and a browser through a real
 server, with real taps, including a dropped socket and a trip to the background. With `SCENARIO=online`
-the two meet through Play online instead and play as partners. Its header shows how to run it.
+the two meet through Play online instead and play as partners. At the end it gives the phone's screen six sizes, some
+short, and checks that the result shows both its buttons at each. Its header shows how to run it.
 
 An emulator proves behaviour and not speed: it draws with a software GPU. It needs a software GPU flag,
 `-gpu swiftshader_indirect`, because `-gpu host` crashed at startup with `-no-window`. Timing belongs
@@ -166,7 +167,8 @@ of the trick. In the screens:
 
 Players' names come apart from their emails, in any script (`player-names`, `docs/agents/architecture-backend.md`).
 `GameModel.names` holds them for as long as the connection lasts, and `playerProfile` and `memberDisplayName` turn a
-member into a name everywhere, so pass them the names. The app sends its own with `set-name` ahead of
+member into a name everywhere, so pass them the names. The player's own is in there from the start, because the server
+names nobody to a host alone at a new table. The app sends its own with `set-name` ahead of
 `connect-user`, and again when it changes, without a new connection. The email keeps its random ID whatever the name:
 that is the player. A table is opened under the name the server answers with. `characters` (`Names.kt`) counts length
 as the server does. `scrubPlayers` takes names out of whatever goes to Sentry, so give it any new source of them.

@@ -1221,9 +1221,16 @@ private fun BoxScope.TrumpRevealOverlay(reveal: TrumpReveal, width: Dp, height: 
 
 // --- results ---
 
-/** A quiet wash over the table, and the result on it. Taps it doesn't take still reach what's underneath. */
+private val RESULT_BESIDE = 540.dp    // a short window this wide has the match result's medallion beside the words, not above
+private val RESULT_LOWEST = 300.dp    // the match result never gets flatter than this: it scrolls
+private val MEDALLION = 256.dp
+
+/**
+ * A quiet wash over the table, and the result on it, which gets the height there is before it has to scroll. Taps it
+ * doesn't take still reach what's underneath.
+ */
 @Composable
-private fun BoxScope.ResultStage(height: Dp, fullWash: Boolean = false, content: @Composable () -> Unit) {
+private fun BoxScope.ResultStage(height: Dp, fullWash: Boolean = false, tight: Boolean = height < SHORT_RESULT, content: @Composable (room: Dp) -> Unit) {
     val reduce = LocalReduceMotion.current
     val wash = remember(fullWash) { Animatable(if (reduce) 1f else 0f) }
     LaunchedEffect(fullWash, reduce) {
@@ -1233,12 +1240,14 @@ private fun BoxScope.ResultStage(height: Dp, fullWash: Boolean = false, content:
     }
     val density = LocalDensity.current.density
     val targetAlpha = if (fullWash) 0.96f else 0.76f
+    val tallest = height * 0.94f
+    val margin = if (tight) 12.dp else 24.dp
     Box(Modifier.fillMaxSize().background(PaperLight.copy(alpha = targetAlpha * wash.value)))
     Column(
         // The padding is inside the scroller, which would otherwise cut the corners off a tilted seal.
         Modifier
             .align(Alignment.Center)
-            .heightIn(max = height * 0.94f)
+            .heightIn(max = tallest)
             .graphicsLayer {
                 if (fullWash && !reduce) {
                     alpha = wash.value
@@ -1246,9 +1255,9 @@ private fun BoxScope.ResultStage(height: Dp, fullWash: Boolean = false, content:
                 }
             }
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 18.dp, vertical = if (height < SHORT_RESULT) 12.dp else 24.dp),
+            .padding(horizontal = 18.dp, vertical = margin),
         horizontalAlignment = Alignment.CenterHorizontally,
-    ) { content() }
+    ) { content(tallest - margin * 2) }
 }
 
 /** Between hands: a huge seal, what happened, the points flying up to the score, and the host's deal button or a waiting note. */
@@ -1383,7 +1392,8 @@ private fun BoxScope.MatchOverPanel(controller: GameController, width: Dp, heigh
     val model = controller.uiModel
     val won = model.matchWinner == MatchSide.US
     val thump = rememberThump()
-    val tight = height < SHORT_RESULT
+    val tight = height < SHORT_LANDSCAPE
+    val medallion = if (tight) 186.dp else MEDALLION
     val bustBadge = when {
         model.matchTarget > 0 && model.matchThem <= -model.matchTarget -> "THEY BUSTED"
         model.matchTarget > 0 && model.matchUs <= -model.matchTarget -> "BUSTED"
@@ -1460,7 +1470,7 @@ private fun BoxScope.MatchOverPanel(controller: GameController, width: Dp, heigh
                             .clickable(role = Role.Button) { controller.goHome() }
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                     ) {
-                        Txt("Home", size = 19, weight = FontWeight.W600, color = InkSoft)
+                        Txt("Home", size = 19, weight = FontWeight.W600, color = InkSoft, maxLines = 1)
                     }
                 }
             } else {
@@ -1490,34 +1500,25 @@ private fun BoxScope.MatchOverPanel(controller: GameController, width: Dp, heigh
         }
     }
 
-    ResultStage(height, fullWash = true) {
-        if (tight) {
+    ResultStage(height, fullWash = true, tight = tight) { room ->
+        if (tight && width > height && width >= RESULT_BESIDE) {
             Row(
                 Modifier.testTag("match-over").padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(18.dp),
             ) {
-                KintsugiHero(
-                    won = won,
-                    scoreText = scoreText,
-                    bustBadge = bustBadge,
-                    tight = true,
-                    onStamp = thump,
-                )
+                KintsugiHero(won, scoreText, bustBadge, medallion, onStamp = thump)
                 DetailsColumn(Alignment.Start)
             }
         } else {
             Column(
-                Modifier.testTag("match-over").widthIn(max = 350.dp),
+                Modifier.testTag("match-over").widthIn(max = 350.dp).heightIn(max = room.coerceAtLeast(RESULT_LOWEST)),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                KintsugiHero(
-                    won = won,
-                    scoreText = scoreText,
-                    bustBadge = bustBadge,
-                    tight = false,
-                    onStamp = thump,
-                )
+                // The words and buttons take what they need, and the medallion fits in the rest.
+                BoxWithConstraints(Modifier.weight(1f, fill = false)) {
+                    KintsugiHero(won, scoreText, bustBadge, minOf(medallion, sizeNow().height), onStamp = thump)
+                }
                 DetailsColumn(Alignment.CenterHorizontally)
             }
         }
@@ -1543,15 +1544,15 @@ private fun KintsugiHero(
     won: Boolean,
     scoreText: String,
     bustBadge: String?,
-    tight: Boolean,
+    heroSize: Dp,
     onStamp: () -> Unit,
 ) {
     val reduce = LocalReduceMotion.current
-    val heroSize = if (tight) 186.dp else 256.dp
-    val medallionSize = if (tight) 166.dp else 232.dp
-    val cardW = if (tight) 58.dp else 80.dp
-    val cardH = if (tight) 84.dp else 116.dp
-    val fanOffsetX = if (tight) 27f else 38f
+    val scale = heroSize / MEDALLION
+    val medallionSize = 232.dp * scale
+    val cardW = 80.dp * scale
+    val cardH = 116.dp * scale
+    val fanOffsetX = 38f * scale
 
     val discScale = remember(won) { Animatable(if (reduce) 1f else 1.38f) }
     val discAlpha = remember(won) { Animatable(if (reduce) 1f else 0f) }
@@ -1794,7 +1795,7 @@ private fun KintsugiHero(
         // Medallion Disc + Live-Swept Black Sumi-e Enso Marker + Score
         Box(
             Modifier
-                .padding(top = if (tight) 14.dp else 20.dp)
+                .padding(top = 20.dp * scale)
                 .size(medallionSize),
             contentAlignment = Alignment.Center,
         ) {
@@ -1871,7 +1872,7 @@ private fun KintsugiHero(
                     text = scoreText,
                     style = TextStyle(
                         fontFamily = Cormorant,
-                        fontSize = (if (tight) 30 else 40).sp,
+                        fontSize = (40 * scale).sp,
                         fontWeight = FontWeight.W600,
                         letterSpacing = 0.5.sp,
                         brush = scoreBrush,
@@ -1893,7 +1894,7 @@ private fun KintsugiHero(
                     ) {
                         SansTxt(
                             bustBadge,
-                            size = if (tight) 8 else 9,
+                            size = if (scale < 1f) 8 else 9,
                             weight = FontWeight.W700,
                             color = Color(0xFFF9DF9D),
                             spacing = 1.1f,
