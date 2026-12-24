@@ -109,8 +109,9 @@ suites, headless — on each push.
      hand must fit the screen, full hand played with real taps.
    - `test-prompt-clearance.mjs` — holds a real match on the bid and trump
      prompts and sweeps the window across about 480 sizes, in-between shapes
-     and media-query edges included: a prompt may not touch the hand, a seat or
-     the HUD. The full grid takes about 6 minutes, so CI passes `SIZES=` for a
+     and media-query edges included: a prompt may not touch the hand, a seat,
+     its bid or the HUD. The bid panel is measured opening the bidding, with a
+     bid to beat, and with two numbers left. The full grid takes 12 minutes or more, so CI passes `SIZES=` for a
      few of them.
    - `test-domain-move.mjs` — serves both names, respawnfi.com and
      28.corrodedlabs.com, from a local build: an old visitor's saved settings
@@ -129,7 +130,6 @@ suites, headless — on each push.
      and the result are checked too. One screenshot per distinct case goes to
      `OUT=` (default under `/tmp`). `SIZES=`, `HANDS=`, `PARALLEL=` narrow or
      widen the run; `MOMENTS=1` also shoots each kind of moment once per size.
-     The bid panel's overlaps are listed apart unless `STRICT=1`.
    - `test-restart.mjs` — proves a match survives a restart: the page
      auto-rejoins the restored match with its score carried. It starts and
      kills a game server of its own, on the port in the URL and a new
