@@ -1290,13 +1290,16 @@ export class UiOverlay {
         return label && name ? [{ label, name, ring }] : [];
       });
       for (const { label, name, ring } of sides) {
-        // The ring reaches further in than the name on some tables, so whichever does counts.
-        const across = [name, ring].flatMap((el) => (el ? [el.getBoundingClientRect()] : []));
-        const left = Math.min(...across.map((box) => box.left)) - PROMPT_CLEARANCE;
-        const right = Math.max(...across.map((box) => box.right)) + PROMPT_CLEARANCE;
-        if (right <= span.left || left >= span.right) continue;
-        const nameBottom = label.offsetTop - label.offsetHeight / 2 + name.offsetTop + name.offsetHeight;
-        sideLift = Math.max(sideLift, Math.ceil(nameBottom + PROMPT_CLEARANCE - promptTop));
+        // The ring reaches further in than the name on some tables, and their call further still. A prompt under
+        // either of the first two has to clear the name; one that only reaches the call has to clear that.
+        const call = label.querySelector<HTMLElement>(".seat-action.visible");
+        for (const [part, lowest] of [[ring, name], [name, name], [call, call]]) {
+          if (!part || !lowest) continue;
+          const { left, right } = part.getBoundingClientRect();
+          if (right + PROMPT_CLEARANCE <= span.left || left - PROMPT_CLEARANCE >= span.right) continue;
+          const bottom = label.offsetTop - label.offsetHeight / 2 + lowest.offsetTop + lowest.offsetHeight;
+          sideLift = Math.max(sideLift, Math.ceil(bottom + PROMPT_CLEARANCE - promptTop));
+        }
       }
       if (partner && marker) {
         const markerTop = partner.offsetTop - marker.offsetHeight / 2;
