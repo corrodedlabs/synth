@@ -111,8 +111,8 @@ suites, headless — on each push.
      prompts and sweeps the window across about 480 sizes, in-between shapes
      and media-query edges included: a prompt may not touch the hand, a seat,
      its bid or the HUD. The bid panel is measured opening the bidding, with a
-     bid to beat, and with two numbers left. The full grid takes 12 minutes or more, so CI passes `SIZES=` for a
-     few of them.
+     bid to beat, and with two numbers left. The full grid takes 12 minutes or
+     more, so CI passes `SIZES=` for a few of them.
    - `test-domain-move.mjs` — serves both names, respawnfi.com and
      28.corrodedlabs.com, from a local build: an old visitor's saved settings
      reach the new name on the way in, and don't overwrite settings already
