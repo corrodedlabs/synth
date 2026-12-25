@@ -430,7 +430,7 @@
         display: grid;
         min-height: 76px;
         width: 100%;
-        align-content: center;
+        align-content: start; /* the titles in a row line up, however many lines are under them */
         justify-items: start;
         gap: 3px;
         color: #3b2f2a;
@@ -499,6 +499,8 @@
       }
       .arrange-trump-icon {
         position: relative;
+        display: grid;
+        place-items: center;
         width: 25px;
         height: 27px;
         border: 1px solid currentColor;
@@ -997,7 +999,7 @@
           </button>
           <button id="arrange-trump" type="button" role="menuitemradio" aria-checked="false" data-arrangement-mode="trump" data-arrangement-preset="trump">
             <span class="arrange-choice-icon" aria-hidden="true"><span class="arrange-trump-icon">♠</span></span>
-            <span class="arrange-choice-copy"><strong>Trump first</strong><small>Available when known</small></span>
+            <span class="arrange-choice-copy"><strong>Trump first</strong><small></small></span>
             <span class="arrange-choice-check" aria-hidden="true">✓</span>
           </button>
           <button type="button" role="menuitemradio" aria-checked="true" data-arrangement-mode="deal" data-arrangement-preset="deal">

@@ -602,6 +602,8 @@ input {
   border: 1px solid rgba(59, 47, 42, 0.22);
   border-radius: 10px;
   box-shadow: 0 10px 26px rgba(59, 47, 42, 0.18);
+  /* off the hand it arranges, where it would lie on it (UiOverlay's keepOffCards) */
+  translate: 0 calc(-1 * var(--arrange-rise, 0px));
 }
 #arrange-panel::after {
   display: none;
@@ -3599,6 +3601,10 @@ input {
 }
 /* The lowest phones on their side: smaller numbers keep two rows off the partner and the hand. */
 @media (max-height: 340px) and (orientation: landscape) {
+  /* its rows alone reach down to the hand */
+  #arrange-panel .arrange-panel-heading {
+    display: none;
+  }
   #bid-panel {
     --chip: 36px;
     --chip-gap: 2px;

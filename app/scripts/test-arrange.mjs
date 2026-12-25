@@ -181,6 +181,29 @@ if (!mobile.withinViewport) {
 }
 await page.screenshot({ path: `${SHOTS}/02-arrange-mobile.png` });
 
+// The panel leaves every card it arranges in view, and the names of its choices line up.
+for (const [width, height] of [[1280, 800], [768, 1024], [844, 390], [568, 320], [390, 844], [320, 568]]) {
+  await page.setViewportSize({ width, height });
+  await page.waitForTimeout(500);
+  await page.click("#arrange-button");
+  await page.waitForTimeout(400);
+  const open = await page.evaluate(() => {
+    const panel = document.getElementById("arrange-panel").getBoundingClientRect();
+    const tops = [...document.querySelectorAll('[role="menuitemradio"] strong')].map((name) => name.getBoundingClientRect().top);
+    return {
+      onScreen: panel.left >= 0 && panel.top >= 0 && panel.right <= innerWidth && panel.bottom <= innerHeight,
+      covered: window.__game.handCardBounds().filter((card) =>
+        card.left < panel.right && card.right > panel.left && card.top < panel.bottom && card.bottom > panel.top).length,
+      lineUp: Math.abs(tops[0] - tops[1]) < 1 && Math.abs(tops[2] - tops[3]) < 1,
+    };
+  });
+  await page.keyboard.press("Escape");
+  if (!open.onScreen || open.covered > 0 || !open.lineUp) {
+    throw new Error(`The arrange panel at ${width}x${height}: ${JSON.stringify(open)}`);
+  }
+}
+await page.setViewportSize({ width: 390, height: 844 });
+
 // A separate touch-emulated mock table verifies that Custom ordering uses
 // the same safe mode on phones, without depending on mouse compatibility.
 const touchPage = await browser.newPage({

@@ -500,6 +500,7 @@ export class UiOverlay {
         return;
       }
       this.togglePopover(this.arrangePanel, this.arrangeButton);
+      this.keepOffCards();
     });
     this.arrangePanel
       .querySelectorAll<HTMLButtonElement>("[data-arrangement-preset]")
@@ -1335,6 +1336,11 @@ export class UiOverlay {
     const rise = (el: HTMLElement) =>
       fanTop === null ? 0 : Math.ceil(Math.max(0, el.offsetTop + el.offsetHeight + FAN_CLEARANCE - fanTop));
     this.uiLayer.style.setProperty("--expose-rise", `${rise(this.exposeButton)}px`);
+    // the arrange panel is at the left, where a wide window has room beside the hand
+    const panel = this.arrangePanel;
+    const handLeft = document.querySelector("#hand-cards button")?.getBoundingClientRect().left ?? Infinity;
+    const besideHand = panel.offsetLeft + panel.offsetWidth <= handLeft;
+    this.uiLayer.style.setProperty("--arrange-rise", `${besideHand ? 0 : Math.min(rise(panel), panel.offsetTop - 8)}px`);
     const ownCall = document.getElementById("seat-action-0");
     if (ownCall) this.uiLayer.style.setProperty("--own-call-rise", `${rise(ownCall)}px`);
   }
@@ -2144,9 +2150,8 @@ export class UiOverlay {
   setArrangeAvailable(available: boolean, trumpKnown: boolean) {
     this.arrangeButton.classList.toggle("hidden", !available);
     this.arrangeTrumpButton.disabled = !trumpKnown;
-    this.arrangeTrumpButton.title = trumpKnown
-      ? "Put the trump suit first"
-      : "Available when trump is known";
+    const note = this.arrangeTrumpButton.querySelector("small") as HTMLElement;
+    note.textContent = trumpKnown ? "Trump suit in front" : "Once trump is known";
     if (!available) {
       this.hide(this.arrangePanel);
       this.setArranging(false);
