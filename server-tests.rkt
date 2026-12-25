@@ -667,6 +667,7 @@
        (check-equal? (names-in (heard-by two) "player-sea1@game.local") '("അരുണ്‍"))
        ;; another phone or tab of the same player takes over
        (define one-again (join-as "player-sea1@game.local" "Arun" #:key key))
+       (check-equal? (ask one-again '(find-match "player-sea1@game.local")) '(error already-searching))
        (check-equal? (ask one '(set-name "Gone") (tagged 'error 'name-set)) '(error user-not-connected))
        (check-equal? (names-in (heard-by two) "player-sea1@game.local") '("Arun"))
        (send one-again '(cancel-search "player-sea1@game.local"))

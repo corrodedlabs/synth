@@ -2836,6 +2836,7 @@
   (hash-remove! *connection-platforms* connection)
   (hash-remove! *connection-protocols* connection)
   (hash-remove! *connection-players* connection)
+  (hash-remove! *waiting-connections* connection)
   (define users (users-with-connection connection))
   (with-seating-lock
    (λ ()
@@ -3208,7 +3209,9 @@
 ;;   made on the device: the first one an id arrives with is the id's for good
 ;;   (claim-player-id! in storage.rkt), and without it the answer is
 ;;   (error wrong-player-key). Bots' names are the server's own. An address
-;;   that tries very many ids gets (error too-many-players).
+;;   that tries very many ids gets (error too-many-players). While the player
+;;   has another open connection, that one goes on playing until this one sends a
+;;   message that plays (rejoin, find-match, join-room and so on): see take-over!.
 ;;
 ;; Players' emails go only to their owners: in every message below, anyone else
 ;; sees a stand-in (public-email), and kick-from-room takes that stand-in.
@@ -3257,8 +3260,8 @@
 ;; (leave-game <email>) => walk out of a running match: it aborts for the
 ;;   whole table at once (no reconnect grace)
 ;;
-;; (rejoin <email>) => after reconnecting (connect-user with the same email
-;;   rebinds the seat), fetch the full mid-match snapshot; replies
+;; (rejoin <email>) => after reconnecting (connect-user with the same email,
+;;   then this, rebinds the seat), fetch the full mid-match snapshot; replies
 ;;   (game-snapshot <alist>), (no-running-game), or (no-running-game
 ;;   replaced) when a bot took the seat over while they were gone
 ;;
@@ -3456,6 +3459,42 @@
   (record-session! here (user-platform here))
   (connect-new-user connection here pic-url))
 
+;; A player who is still connected elsewhere. The new connection may only want
+;; the standings, and an old one can arrive late, when the player is already in a
+;; match on the next. So it is theirs from here on, but nothing moves to it until
+;; it sends something only the one who is playing would (take-over!).
+;; connection -> (list email pic-url), as connect-user gave them
+(define *waiting-connections* (make-weak-hasheq))
+
+(define (waiting? connection)
+  (hash-has-key? *waiting-connections* connection))
+
+;; the player's user, when another open connection has it; under the seating lock
+(define (connected-elsewhere connection email)
+  (define u (find-user-by-id (email->player-id email)))
+  (and u
+       (not (eq? (user-connection u) connection))
+       (not (ws-conn-closed? (user-connection u)))
+       u))
+
+(define (take-over! connection message)
+  (when (and (waiting? connection)
+             (or (memq (car message) '(start-game add-bot-to-room))
+                 (let ((sender (message-sender message)))
+                   (and sender (same-player? connection sender)))))
+    (with-seating-lock
+     (λ ()
+       ;; another message of this connection's may have done it meanwhile
+       (match (hash-ref *waiting-connections* connection #f)
+         ((list email pic-url)
+          (seat-connection! connection email (email-here email) pic-url)
+          (hash-remove! *waiting-connections* connection))
+         (_ (void)))))
+    (use-name! connection)))
+
+(define (busy? email)
+  (or (in-a-match? email) (pair? (rooms-with-member email)) (and (find-searcher email) #t)))
+
 ;; connection -> the name its player gave, cleaned. It may come before the
 ;; player does, so that the first who hear of them hear it too.
 (define *connection-names* (make-weak-hasheq))
@@ -3500,10 +3539,23 @@
      (cond
        ((bot-name? email) (seat-connection! connection email email pic-url))
        (else
-        (begin0 (with-seating-lock
-                 (λ () (seat-connection! connection email (email-here email) pic-url)))
-                ;; not under the lock: it may read the database
-                (use-name! connection)))))
+        (define result
+          (with-seating-lock
+           (λ ()
+             (cond
+               ((connected-elsewhere connection email)
+                => (λ (u)
+                     (hash-set! *waiting-connections* connection (list email pic-url))
+                     (hash-set! *connection-players* connection (format "~a" (user-email u)))
+                     'user-reconnected))
+               (else
+                (hash-remove! *waiting-connections* connection)
+                (seat-connection! connection email (email-here email) pic-url))))))
+        ;; Not under the lock: it may read the database. A name from before the
+        ;; one they are playing under now waits too.
+        (unless (and (waiting? connection) (busy? (connection-player connection)))
+          (use-name! connection))
+        result)))
     ((refused) '(error wrong-player-key))
     ((invalid) '(error invalid-message))
     ((someone-else) '(error not-your-player))
@@ -3551,19 +3603,19 @@
   (with-handlers ((exn:fail? (λ (e)
                                (displayln (format "dispatch error: ~a" (error-text e)))
                                `(error ,(exn-message e)))))
-    (let ((text message)
-          (message (name-table connection
-                               (in-own-words (connection-player connection)
-                                             (read-message message)))))
+    (let ((text message) (message (read-message message)))
       (displayln (format "~a from ~a"
                          (if message
                              (message-type message)
                              (format "an unreadable message of ~a characters" (string-length text)))
                          (log-name (connection-player connection))))
-      (cond
-        ((not message) '(error invalid-message))
-        ((sender-error connection message) => values)
-        (else (answer-message connection message))))))
+      (when message (take-over! connection message))
+      (let ((message (name-table connection
+                                 (in-own-words (connection-player connection) message))))
+        (cond
+          ((not message) '(error invalid-message))
+          ((sender-error connection message) => values)
+          (else (answer-message connection message)))))))
 
 ;; does this message for a match carry the value the match will take from it?
 ;; Anything else would raise an error there, and end the game for the table. The

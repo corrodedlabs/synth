@@ -2165,6 +2165,8 @@
        (recv-until first-tab (λ (m) (eq? m 'room-joined)))
        (check-equal? (connect-user second-tab 'tab-guest) 'user-reconnected
                      "and nothing about it comes first here")
+       (send-msg second-tab '(join-room tab-room tab-guest))
+       (recv-until second-tab (λ (m) (eq? m 'room-joined)))
        (check-equal? (recv-until first-tab (tagged 'session-replaced)) '(session-replaced))
        (send-msg first-tab '(leave-room tab-room tab-guest))
        (check-equal? (recv-until first-tab (tagged 'error)) '(error user-not-connected))
@@ -2181,6 +2183,73 @@
                      'room-left)
        (ws-close! second-tab)
        (ws-close! host)
+       (sleep 0.5)))
+
+   ;; A connection that only looks at the standings takes nothing over. The
+   ;; Android app opens one when it starts, and on a slow link that one can
+   ;; arrive when the player is already playing on the next.
+   (test-begin
+     (let* ((me "asha-late01@game.local")
+            (player (online-player me #:mute '(request-bid)))
+            (playing (scripted-connection player)))
+       (define (heard tag) (filter (tagged tag) (unbox (scripted-events player))))
+       ;; what the app sends for the standings, all at once and then gone
+       (define (late-standings!)
+         (let ((late (connect-to-ws)))
+           (send-msg late '(client-hello android 2))
+           (send-msg late '(set-name ""))
+           (send-msg late `(connect-user ,me "none"))
+           (send-msg late `(get-standings ,me week))
+           (check-pred pair? (recv-until late (tagged 'standings)))
+           (ws-close! late)
+           (sleep 0.5)
+           (check-equal? (heard 'session-replaced) '())))
+       (send-msg playing '(set-name "Asha"))
+       (await player (λ (events) (findf (tagged 'name-set) events)) #:label 'late-named)
+
+       ;; waiting at a table
+       (send-msg playing `(make-room ,me late-room))
+       (await player (λ (events) (memq 'room-created events)) #:label 'late-table)
+       (late-standings!)
+       (send-msg playing '(add-bot-to-room late-room))
+       (await player (λ (events)
+                       (findf (λ (m) (and ((tagged 'room-members) m) (= (length (caddr m)) 2)))
+                              events))
+              #:label 'late-table-goes-on)
+
+       ;; searching
+       (putenv "SEARCH-WAIT-ALONE" "30")
+       (putenv "SEARCH-WAIT-RECENT" "30")
+       (send-msg playing `(find-match ,me))
+       (await player (λ (events) (findf (tagged 'search-status) events)) #:label 'late-searching)
+       (late-standings!)
+       (send-msg playing `(play-bots-now ,me))
+       (putenv "SEARCH-WAIT-ALONE" "1")
+       (putenv "SEARCH-WAIT-RECENT" "1")
+
+       ;; in a match, with a bid to make
+       (await player (λ (events) (findf (tagged 'request-bid) events)) #:label 'late-asked)
+       (late-standings!)
+       (check-equal? (heard 'player-disconnected) '())
+       (send-msg playing `(put-bid ,me 16))
+       (await player (λ (events) (findf (tagged 'bid-placed) events)) #:label 'late-bid)
+       (check-equal? (remove-duplicates
+                      (for*/list ((message (heard 'player-names)) (pair (cadr message))) (cadr pair)))
+                     '("Asha") "and the name given there changes nobody here")
+
+       ;; one that comes for the seat gets it
+       (let ((here (connect-to-ws)))
+         (connect-user here me)
+         (send-msg here `(rejoin ,me))
+         (check-pred pair? (recv-until here (tagged 'game-snapshot)))
+         (await player (λ (events) (findf (tagged 'session-replaced) events)) #:label 'late-taken-over)
+         (send-msg playing `(leave-game ,me))
+         (check-equal? (await player (λ (events) (findf (tagged 'error) events)) #:label 'late-refused)
+                       '(error user-not-connected))
+         (send-msg here `(leave-game ,me))
+         (recv-until here (tagged 'game-aborted) #:attempts 60)
+         (ws-close! here))
+       (close-scripted! player)
        (sleep 0.5)))
 
    ;; no real ids: in every message of every scenario above, the only player's

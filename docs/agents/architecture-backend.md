@@ -181,9 +181,13 @@ All communication uses s-expressions over WebSocket text frames:
   - `start-game` meanwhile answers `(start-game-failed room-not-ready (<away email> …))`. Without the last part, the
     table isn't full.
   - When the time runs out they have left: a guest's seat is free, a host's table closes. `leave-room` acts at once.
-- A newer connection takes over: the old one alone gets `(session-replaced)`. After that it can't act for the player
+- A newer connection takes over with its first message that plays (`rejoin`, `find-match`, `join-room` and so on: any
+  that `message-sender` lists, `start-game` or `add-bot-to-room`), not with `connect-user` alone. One that only asks for
+  the standings takes nothing over: the Android app opens one when it starts, and it can arrive late, when the player
+  is already in a match on the next. When the old connection has already closed, `connect-user` is enough.
+- The old one alone gets `(session-replaced)`. After that it can't act for the player
   (`(error user-not-connected)`), and its closing changes nothing. A client must not reconnect by itself on this
-  message, or two tabs would fight over the seat. Sending `connect-user` again takes the player back.
+  message, or two tabs would fight over the seat. A new connection that plays takes the player back.
 - The vote on a lost seat (friends' tables): `(seat-abandoned <seat> <email>)`, answered with `replace-with-bot` or
   `close-game`.
   - If the missing player returns first, the vote is called off with `(seat-replaced <seat> <their own email> <members>)`,
