@@ -226,7 +226,6 @@ export class UiOverlay {
   private resultDelta = element("result-delta");
   private resultPts = element("result-pts");
   private resultStandings = element("result-standings");
-  private resultHands = element("result-hands");
   private resultClaim = element("result-claim") as HTMLFormElement;
   private resultClaimInput = element("result-claim-input") as HTMLInputElement;
   private resultClaimSaved = element("result-claim-saved");
@@ -1438,7 +1437,6 @@ export class UiOverlay {
     this.resultPts.textContent = "";
     this.hide(this.resultPts);
     this.hide(this.resultStandings);
-    this.hide(this.resultHands);
     this.hide(this.resultClaim);
     this.hide(this.resultClaimSaved);
     this.hide(this.matchActions);
@@ -1484,8 +1482,6 @@ export class UiOverlay {
     this.hide(this.resultDetail);
     this.resultNote.textContent = "";
     this.hide(this.resultNote);
-    this.resultHands.innerHTML = "";
-    this.hide(this.resultHands);
 
     // Build Sumi-e Kintsugi Hero (3D flipping cards + lacquer disc + live-swept black Enso marker)
     const bustLabel =
