@@ -10,6 +10,7 @@ import type { HandResultCopy } from "./HudModel";
 import { inSentence, limitName, monogram } from "./nameText";
 import { memberDisplayName, playerProfile } from "./PlayerProfile";
 import type { PlayerProfile } from "./PlayerProfile";
+import { fitNames } from "./fitName";
 import { FocusKeeper } from "./FocusKeeper";
 import { suitGlyph } from "./ScoreHud";
 
@@ -226,7 +227,6 @@ export class UiOverlay {
   private resultDelta = element("result-delta");
   private resultPts = element("result-pts");
   private resultStandings = element("result-standings");
-  private resultHands = element("result-hands");
   private resultClaim = element("result-claim") as HTMLFormElement;
   private resultClaimInput = element("result-claim-input") as HTMLInputElement;
   private resultClaimSaved = element("result-claim-saved");
@@ -304,6 +304,7 @@ export class UiOverlay {
     // Next frame: the seats move to their new places in a listener of their own.
     window.addEventListener("resize", () =>
       requestAnimationFrame(() => {
+        fitNames(this.uiLayer);
         this.makeRoomForPrompt();
         this.keepOffCards();
       })
@@ -500,6 +501,7 @@ export class UiOverlay {
         return;
       }
       this.togglePopover(this.arrangePanel, this.arrangeButton);
+      this.keepOffCards();
     });
     this.arrangePanel
       .querySelectorAll<HTMLButtonElement>("[data-arrangement-preset]")
@@ -1007,6 +1009,7 @@ export class UiOverlay {
     this.leaveTableButton.textContent = model.isHost ? "Close table" : "Leave table";
 
     this.show(this.lobbyPanel);
+    fitNames(this.seatList);
     // the button pressed went with the old list
     if (wasInList) {
       const next = this.seatList.querySelector<HTMLElement>("button:not(.kick-button):not(:disabled)");
@@ -1335,6 +1338,11 @@ export class UiOverlay {
     const rise = (el: HTMLElement) =>
       fanTop === null ? 0 : Math.ceil(Math.max(0, el.offsetTop + el.offsetHeight + FAN_CLEARANCE - fanTop));
     this.uiLayer.style.setProperty("--expose-rise", `${rise(this.exposeButton)}px`);
+    // the arrange panel is at the left, where a wide window has room beside the hand
+    const panel = this.arrangePanel;
+    const handLeft = document.querySelector("#hand-cards button")?.getBoundingClientRect().left ?? Infinity;
+    const besideHand = panel.offsetLeft + panel.offsetWidth <= handLeft;
+    this.uiLayer.style.setProperty("--arrange-rise", `${besideHand ? 0 : Math.min(rise(panel), panel.offsetTop - 8)}px`);
     const ownCall = document.getElementById("seat-action-0");
     if (ownCall) this.uiLayer.style.setProperty("--own-call-rise", `${rise(ownCall)}px`);
   }
@@ -1432,7 +1440,6 @@ export class UiOverlay {
     this.resultPts.textContent = "";
     this.hide(this.resultPts);
     this.hide(this.resultStandings);
-    this.hide(this.resultHands);
     this.hide(this.resultClaim);
     this.hide(this.resultClaimSaved);
     this.hide(this.matchActions);
@@ -1478,8 +1485,6 @@ export class UiOverlay {
     this.hide(this.resultDetail);
     this.resultNote.textContent = "";
     this.hide(this.resultNote);
-    this.resultHands.innerHTML = "";
-    this.hide(this.resultHands);
 
     // Build Sumi-e Kintsugi Hero (3D flipping cards + lacquer disc + live-swept black Enso marker)
     const bustLabel =
@@ -1488,7 +1493,8 @@ export class UiOverlay {
         : target > 0 && ourGamePoints <= -target
           ? "BUSTED"
           : "";
-    const scoreStr = `${scoreText(ourGamePoints)} – ${scoreText(theirGamePoints)}`;
+    // a dash between them would read as another minus sign
+    const scoreStr = `${scoreText(ourGamePoints)} : ${scoreText(theirGamePoints)}`;
 
     const rays = document.createElement("div");
     rays.className = weWon ? "ks-rays" : "ks-rays hidden";
@@ -1528,6 +1534,7 @@ export class UiOverlay {
     overlay.className = "ks-score-overlay";
     const scoreEl = document.createElement("div");
     scoreEl.className = weWon ? "ks-score-text" : "ks-score-text loss";
+    scoreEl.classList.toggle("below-zero", ourGamePoints < 0 || theirGamePoints < 0);
     scoreEl.textContent = scoreStr;
     overlay.append(scoreEl);
     if (bustLabel) {
@@ -2142,9 +2149,8 @@ export class UiOverlay {
   setArrangeAvailable(available: boolean, trumpKnown: boolean) {
     this.arrangeButton.classList.toggle("hidden", !available);
     this.arrangeTrumpButton.disabled = !trumpKnown;
-    this.arrangeTrumpButton.title = trumpKnown
-      ? "Put the trump suit first"
-      : "Available when trump is known";
+    const note = this.arrangeTrumpButton.querySelector("small") as HTMLElement;
+    note.textContent = trumpKnown ? "Trump suit in front" : "Once trump is known";
     if (!available) {
       this.hide(this.arrangePanel);
       this.setArranging(false);

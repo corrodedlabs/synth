@@ -12,6 +12,7 @@
   --paper-mid: #f7f1e7;
   --paper-dark: #efe5d8;
   --line: rgba(59, 47, 42, 0.22);
+  --veil: rgba(247, 241, 231, 0.88); /* over the screen behind a dialog */
   --ring: 66px;
   --vh: 1vh;
 }
@@ -28,8 +29,12 @@
   initial-value: 360deg;
 }
 
-body {
-  font-variant-numeric: lining-nums;
+/* Numbers as tall as capitals, everywhere: in this font's own, 10 reads as I O. Buttons don't take it from the
+   page by themselves. font-variant-numeric is left for the places that need every digit as wide. */
+body,
+button,
+input {
+  font-feature-settings: "lnum";
 }
 
 #ui-layer :is(button, a, input, [tabindex]):focus-visible {
@@ -202,6 +207,7 @@ body {
 
 /* ------------------------------------------------------------- top bar */
 
+/* The sides are as wide as each other where there's room, so the score keeps over the partner and the hand. */
 #top-bar {
   position: absolute;
   top: calc(6px + env(safe-area-inset-top));
@@ -209,7 +215,7 @@ body {
   right: calc(12px + env(safe-area-inset-right));
   z-index: 47;
   display: grid;
-  grid-template-columns: 44px minmax(0, 1fr) 72px;
+  grid-template-columns: minmax(44px, 1fr) auto minmax(72px, 1fr);
   column-gap: 8px;
   align-items: start;
   pointer-events: none;
@@ -266,7 +272,7 @@ body {
   text-align: right;
   font-size: 15px;
   font-weight: 600;
-  font-variant-numeric: lining-nums tabular-nums;
+  font-variant-numeric: tabular-nums;
   color: var(--red);
 }
 .pip-row.them .pip-number {
@@ -277,7 +283,7 @@ body {
   grid-template-columns: auto minmax(64px, 1fr) auto;
   align-items: center;
   gap: 6px;
-  width: min(210px, 100%);
+  width: clamp(124px, calc(100vw - 184px), 206px); /* what the bar's sides leave it */
   color: var(--ink);
 }
 #hand-progress svg {
@@ -596,6 +602,8 @@ body {
   border: 1px solid rgba(59, 47, 42, 0.22);
   border-radius: 10px;
   box-shadow: 0 10px 26px rgba(59, 47, 42, 0.18);
+  /* off the hand it arranges, where it would lie on it (UiOverlay's keepOffCards) */
+  translate: 0 calc(-1 * var(--arrange-rise, 0px));
 }
 #arrange-panel::after {
   display: none;
@@ -685,22 +693,27 @@ body {
   transition-duration: 120ms;
 }
 
-/* A long name takes a second line, rather than losing its end or leaving the screen.
-   The side seats have little room; the partner has the width of the table. */
+/* A long name takes a second line, rather than losing its end or leaving the screen. It breaks between words:
+   fitNames (fitName.ts) makes a word that is too wide smaller. The padding is for the tall letters of some
+   scripts, which a line this close would cut. */
+#seat-list .player-display-name,
+.seat-name-label .player-display-name {
+  margin: -4px 0;
+  padding: 4px 0;
+  white-space: normal;
+}
+.seat-name-label .player-display-name {
+  line-height: 1.05;
+}
+/* The side seats have little room; the partner has the width of the table. */
 #seat-label-1 .player-copy,
 #seat-label-3 .player-copy {
   width: max-content;
   max-width: 120px;
 }
-#seat-label-1 .player-display-name,
-#seat-label-3 .player-display-name {
-  overflow: visible;
-  line-height: 1.05;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
 #seat-label-2 .player-copy {
-  max-width: min(260px, calc(100vw - 24px));
+  width: max-content;
+  text-align: left;
 }
 /* Where a prompt can't fit between the seats and the hand they make room, until it closes. */
 #seat-label-1,
@@ -886,7 +899,7 @@ body {
   margin: 0;
   padding: 0;
   font-size: 22px;
-  font-variant-numeric: lining-nums tabular-nums;
+  font-variant-numeric: tabular-nums;
   letter-spacing: 0;
   color: var(--ink);
   background: var(--paper);
@@ -1016,6 +1029,7 @@ body {
   border: none;
   box-shadow: none;
   display: grid;
+  grid-template-columns: minmax(0, auto); /* never wider than the panel */
   justify-items: center;
   gap: 10px;
   touch-action: pan-y;
@@ -1072,26 +1086,6 @@ body {
 }
 #result-panel.match #result-note {
   font-size: 19px;
-}
-#result-hands {
-  display: flex;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-#result-hands .hand-chip {
-  font-size: 16px;
-  padding: 2px 10px;
-  border-radius: 999px;
-  border: 1px solid rgba(59, 47, 42, 0.3);
-}
-#result-hands .hand-chip.gain {
-  color: var(--green);
-  border-color: rgba(47, 96, 53, 0.5);
-}
-#result-hands .hand-chip.loss {
-  color: var(--red);
-  border-color: rgba(163, 60, 46, 0.45);
 }
 #result-panel #next-hand {
   min-height: 46px;
@@ -1345,6 +1339,7 @@ body {
   font-weight: 700;
   letter-spacing: 0.5px;
   line-height: 1;
+  white-space: nowrap;
   padding-bottom: 4px;
   background: linear-gradient(180deg, #fff6da 0%, #e7bf6c 55%, #b8872f 100%);
   -webkit-background-clip: text;
@@ -1352,6 +1347,10 @@ body {
   filter: drop-shadow(0 2px 4px rgba(34, 14, 10, 0.45));
   opacity: 0;
   animation: ksScorePunch 340ms cubic-bezier(0.22, 1.2, 0.36, 1) 320ms forwards;
+}
+/* A minus sign takes the room a smaller size gives back: the score keeps inside the disc's gold edge. */
+.ks-score-text.below-zero {
+  font-size: 34px;
 }
 .ks-score-text.loss {
   background: linear-gradient(180deg, #f7efe2 0%, #d5c7b2 100%);
@@ -1512,7 +1511,6 @@ body {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 4px;
   margin-top: 10px;
   opacity: 0;
   animation: ksFadeUp 400ms cubic-bezier(0.22, 1, 0.36, 1) 680ms forwards;
@@ -1538,7 +1536,7 @@ body {
   filter: brightness(1.06);
 }
 #result-panel #go-home {
-  min-height: 36px;
+  min-height: 44px;
   margin: 0;
   padding: 4px 16px;
   font-size: 20px;
@@ -1903,6 +1901,7 @@ body {
   justify-items: center;
   flex: none;
   gap: 0;
+  margin-bottom: 8px;
   font-size: 14px;
   color: var(--ink-soft);
 }
@@ -1946,18 +1945,22 @@ body {
     max-width: min(330px, calc(100vw - 32px));
   }
 }
+/* The red line is the frame here: one round the box would lie on the ring above it. */
+#ui-layer #player-name:focus-visible {
+  outline: none;
+}
 #player-name:focus,
 #player-name.invalid {
   border-bottom-color: var(--red);
-  border-bottom-width: 2px;
+  box-shadow: 0 1.5px 0 var(--red);
 }
 #player-name.invalid::placeholder {
   color: var(--red);
   opacity: 0.85;
 }
-/* Clear of the frame round the box, which reaches 5px out from it, and of the button below. */
+/* Clear of the red line under the name, and of the button below. */
 #name-error {
-  margin: 11px 0 6px;
+  margin: 0 0 6px;
   font-size: 14px;
   color: var(--red);
   text-align: center;
@@ -2010,46 +2013,60 @@ body {
   cursor: default;
   opacity: 0.6;
 }
+/* The big buttons, cut from paper by hand. The rough edge is on a layer of its own, behind the words: on an
+   ordinary screen it would tear the letters too. */
 #play-online,
 #friends-button,
 #create-button,
-#start-game {
+#start-game,
+#search-bots-now {
+  --face: var(--red);
+  --edge: var(--red-dark);
+  --edge-height: 5px;
+  --tilt: -1.4deg;
   position: relative;
   width: 100%;
-  height: 72px;
+  height: 62px;
+  margin: 0;
   font: inherit;
-  font-size: 34px;
+  font-size: 28px;
   font-weight: 600;
   color: var(--paper);
-  background: var(--red);
+  background: none;
   border: none;
   border-radius: 12px 17px 11px 15px;
-  box-shadow: 0 5px 0 var(--red-dark);
-  filter: url(#rough);
-  transform: rotate(-1.4deg);
+  transform: rotate(var(--tilt));
   cursor: pointer;
 }
+#play-online::before,
+#friends-button::before,
+#create-button::before,
+#start-game::before,
+#search-bots-now::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--face);
+  border-radius: inherit;
+  box-shadow: 0 var(--edge-height) 0 var(--edge);
+  filter: url(#rough);
+}
 #play-online:active,
-#create-button:active {
-  transform: rotate(-1.4deg) translateY(4px);
-  box-shadow: 0 1px 0 var(--red-dark);
+#friends-button:active,
+#create-button:active,
+#search-bots-now:active:not(:disabled) {
+  --edge-height: 1px;
+  transform: rotate(var(--tilt)) translateY(4px);
 }
 /* Online is the headline; friends is just as easy to reach, in ink rather than red. */
-#friends-button {
-  background: var(--ink);
-  box-shadow: 0 5px 0 #241c18;
-  transform: rotate(1.1deg);
-}
-#friends-button:active {
-  transform: rotate(1.1deg) translateY(4px);
-  box-shadow: 0 1px 0 #241c18;
-}
-#play-online,
 #friends-button,
-#create-button {
-  height: 62px;
-  font-size: 28px;
-  margin: 0;
+#search-bots-now {
+  --face: var(--ink);
+  --edge: #241c18;
+}
+#friends-button {
+  --tilt: 1.1deg;
 }
 /* The drop shadow and the opposite tilts eat most of the column's gap, so give this pair its own. */
 #play-online + #friends-button {
@@ -2295,11 +2312,6 @@ body {
   gap: 5px;
   max-width: 100%;
 }
-#seat-list .player-display-name {
-  overflow: visible;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
 #seat-list .bot-tag {
   border: none;
   padding: 0;
@@ -2409,7 +2421,6 @@ body {
 }
 #start-game {
   height: 64px;
-  margin: 0;
   font-size: 29px;
 }
 /* The pulse is its own layer: the button itself stays still enough to press. */
@@ -2426,21 +2437,23 @@ body {
   from { transform: scale(1); opacity: 0.9; }
   to { transform: scale(1.12, 1.3); opacity: 0; }
 }
-#lobby-panel #start-game:hover:not(:disabled) {
-  background: #8d3226;
+#start-game:hover:not(:disabled) {
+  --face: #8d3226;
 }
-#lobby-panel #start-game:disabled {
+#start-game:disabled {
   color: var(--ink-soft);
   background: var(--paper);
   border: 1px dashed rgba(59, 47, 42, 0.4);
-  box-shadow: none;
-  filter: none;
-  opacity: 1;
   font-size: 24px;
   cursor: default;
 }
+#start-game:disabled::before {
+  display: none;
+}
+/* Clear of the button's lower edge and of the ring that pulses from it. */
 #lobby-hint {
   min-height: 20px;
+  margin-top: 8px;
   font-size: 16px;
   text-align: center;
   color: var(--ink-soft);
@@ -2614,7 +2627,7 @@ body {
   top: 50%;
   display: grid;
   justify-items: center;
-  width: 150px;
+  width: min(150px, calc(100% - 192px)); /* between what the side seats say */
   transform: translate(-50%, -50%);
   text-align: center;
 }
@@ -2648,25 +2661,9 @@ body {
   color: var(--ink-soft);
 }
 #search-bots-now {
-  position: relative;
-  width: 100%;
+  --tilt: -0.8deg;
   height: 60px;
-  margin: 0;
-  font: inherit;
   font-size: 27px;
-  font-weight: 600;
-  color: var(--paper);
-  background: var(--ink);
-  border: none;
-  border-radius: 12px 17px 11px 15px;
-  box-shadow: 0 5px 0 #241c18;
-  filter: url(#rough);
-  transform: rotate(-0.8deg);
-  cursor: pointer;
-}
-#search-bots-now:active:not(:disabled) {
-  transform: rotate(-0.8deg) translateY(4px);
-  box-shadow: 0 1px 0 #241c18;
 }
 #search-bots-now:disabled {
   opacity: 0.7;
@@ -2693,7 +2690,10 @@ body {
 }
 
 /* A short window, or a phone on its side: the table on the left, the rest beside it. */
-@media (max-height: 740px) and (min-width: 600px), (max-height: 550px) and (orientation: landscape) {
+/* On a scaled or zoomed screen a window can be a fraction of a pixel wider or taller than a whole number. One
+   layout ends at .49 and the next starts at .5, where innerWidth rounds too, so each window gets one of them,
+   and the one TableLayout picks. */
+@media (max-height: 740px) and (min-width: 599.5px), (max-height: 550.49px) and (orientation: landscape) {
   #search-panel {
     display: grid;
     grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
@@ -2764,7 +2764,7 @@ body {
   }
 }
 /* A short phone held upright: the seats come in closer. */
-@media (orientation: portrait) and (max-width: 599px) and (max-height: 739px) {
+@media (orientation: portrait) and (max-width: 599.49px) and (max-height: 739px) {
   #search-panel {
     padding-top: 6px;
   }
@@ -2807,7 +2807,7 @@ body {
 
 /* -------------------------------------------------------------- phones */
 
-@media (max-width: 700px) {
+@media (max-width: 700.49px) {
   /* Seven numbers across a phone, each a finger wide. */
   #bid-panel {
     --chip-gap: 3px;
@@ -2881,10 +2881,10 @@ body {
 
 /* Wider screens have room for the score on one line, which also keeps it clear
    of the partner's seat in short windows. */
-@media (min-width: 701px) {
+@media (min-width: 700.5px) {
   #top-bar {
     top: calc(10px + env(safe-area-inset-top));
-    grid-template-columns: 44px minmax(0, 1fr) 96px;
+    grid-template-columns: minmax(44px, 1fr) auto minmax(96px, 1fr);
   }
   #score-display {
     display: flex;
@@ -2907,7 +2907,7 @@ body {
 }
 
 /* All the numbers in one row, where that stays between the calls at each side. */
-@media (min-width: 1082px), (min-width: 832px) and (max-height: 550px) and (orientation: landscape) {
+@media (min-width: 1082px), (min-width: 832px) and (max-height: 550.49px) and (orientation: landscape) {
   #bid-panel {
     --across: var(--bids);
   }
@@ -2919,7 +2919,7 @@ body {
    it, so their card can lie just under the ring and read as theirs, rather than
    down in the middle of the trick under their name. (Phones held sideways set
    their own offsets below.) */
-@media (min-width: 701px) {
+@media (min-width: 700.5px) {
   #seat-label-2 .player-copy {
     top: calc(50% - 22px);
     left: calc(50% + 54px);
@@ -2941,22 +2941,14 @@ body {
   }
 }
 
-@media (max-width: 700px) {
+@media (max-width: 700.49px) {
   /* Held from below, so a long name wraps upwards, clear of the tag under it. */
   #seat-label-2 .player-copy {
     top: auto;
     bottom: 50%;
     left: calc(50% + 41px);
-    /* as wide as the name, up to the edge: "anywhere" would otherwise shrink it to one letter a line */
-    width: max-content;
     max-width: calc(50vw - 52px);
     transform: none;
-  }
-  #seat-label-2 .player-display-name {
-    overflow: visible;
-    line-height: 1.05;
-    white-space: normal;
-    overflow-wrap: anywhere;
   }
   #seat-label-2 .partner-tag {
     top: calc(50% + 3px);
@@ -2975,10 +2967,10 @@ body {
 
 /* -------------------------------------- short windows, phones held sideways */
 
-@media (max-height: 550px) and (orientation: landscape) {
+@media (max-height: 550.49px) and (orientation: landscape) {
   #top-bar {
     top: calc(4px + env(safe-area-inset-top));
-    grid-template-columns: 44px minmax(0, 1fr) 170px;
+    grid-template-columns: minmax(44px, 1fr) auto minmax(max-content, 1fr);
   }
   /* The cross has no room for it here: it goes between the partner and their card, so it is a phone's size. */
   #trick-outcome {
@@ -3020,6 +3012,7 @@ body {
   }
   #contract {
     grid-template-columns: auto auto;
+    justify-content: end;
     align-items: center;
     column-gap: 6px;
   }
@@ -3225,9 +3218,9 @@ body {
     width: min(620px, calc(100vw - 120px));
     padding: 10px 16px;
     gap: 2px 18px;
-    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-columns: auto minmax(0, auto);
     align-items: center;
-    align-content: center;
+    place-content: center;
     background: radial-gradient(closest-side, rgba(253, 250, 243, 0.97) 74%, rgba(253, 250, 243, 0));
   }
   #result-panel .seal.big {
@@ -3257,8 +3250,18 @@ body {
     font-size: 30px;
     padding: 7px 14px 9px;
   }
-  #result-title {
+  #result-title,
+  #result-panel.match #result-title {
     font-size: 30px;
+  }
+  /* side by side, so both keep on the screen under the box for a name */
+  #match-actions {
+    flex-direction: row;
+  }
+  #result-panel #play-again {
+    min-width: 0;
+    padding: 8px 20px;
+    white-space: nowrap;
   }
   #result-detail {
     font-size: 20px;
@@ -3278,7 +3281,7 @@ body {
 }
 
 /* The home page and lobby go side by side whenever a column won't fit. */
-@media (max-height: 740px) and (min-width: 600px), (max-height: 550px) and (orientation: landscape) {
+@media (max-height: 740px) and (min-width: 599.5px), (max-height: 550.49px) and (orientation: landscape) {
   /* The help button keeps the top right corner. */
   #start-screen {
     flex-direction: row;
@@ -3331,8 +3334,9 @@ body {
   #lobby-panel {
     display: grid;
     grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
-    column-gap: 24px;
+    /* what's beside the table sits a third of the way down, not all at the top */
+    grid-template-rows: minmax(min-content, 1fr) minmax(min-content, 2fr);
+    gap: 14px 24px;
     align-items: center;
     justify-items: center;
     padding: 6px 60px 8px 12px;
@@ -3381,7 +3385,7 @@ body {
     height: 56px;
     font-size: 26px;
   }
-  #lobby-panel #start-game:disabled {
+  #start-game:disabled {
     font-size: 21px;
   }
   /* The left of this page is all table: a message goes under the buttons instead. */
@@ -3404,6 +3408,11 @@ body {
   @media (max-height: 340px) {
     #lobby-hint {
       display: none;
+    }
+    /* the last button keeps above the message at the foot */
+    #lobby-panel {
+      grid-template-rows: auto minmax(0, 1fr);
+      row-gap: 10px;
     }
   }
   /* A long host's name takes the title to two lines, and the buttons under it reach the foot,
@@ -3432,7 +3441,7 @@ body {
   }
 }
 
-@media (orientation: portrait) and (max-width: 599px) and (max-height: 739px) {
+@media (orientation: portrait) and (max-width: 599.49px) and (max-height: 739px) {
   #home-tagline {
     display: none;
   }
@@ -3539,6 +3548,18 @@ body {
     font-size: 32px;
     padding: 7px 14px 9px;
   }
+  /* room for the box that asks for a name, with both buttons still on the screen under it */
+  #result-panel.match {
+    gap: 4px;
+    padding: 10px 8px;
+  }
+  #result-panel.match #result-title {
+    font-size: 38px;
+  }
+  #kintsugi-hero {
+    margin: -34px -26px;
+    transform: scale(0.72);
+  }
   #result-detail {
     font-size: 20px;
   }
@@ -3546,13 +3567,13 @@ body {
     font-size: 34px;
   }
 }
-@media (orientation: portrait) and (max-width: 599px) and (max-height: 640px) {
+@media (orientation: portrait) and (max-width: 599.49px) and (max-height: 640px) {
   #trump-panel .suit-card {
     width: 60px;
     font-size: 34px;
   }
 }
-@media (orientation: portrait) and (max-width: 599px) and (max-height: 600px) {
+@media (orientation: portrait) and (max-width: 599.49px) and (max-height: 600px) {
   #start-screen h1 {
     font-size: 52px;
   }
@@ -3582,6 +3603,10 @@ body {
 }
 /* The lowest phones on their side: smaller numbers keep two rows off the partner and the hand. */
 @media (max-height: 340px) and (orientation: landscape) {
+  /* its rows alone reach down to the hand */
+  #arrange-panel .arrange-panel-heading {
+    display: none;
+  }
   #bid-panel {
     --chip: 36px;
     --chip-gap: 2px;
@@ -3595,12 +3620,7 @@ body {
   }
 }
 /* Not enough width for the pips at their full size beside the contract. */
-@media (max-width: 300px) {
-  #bid-panel {
-    --chip-gap: 2px;
-    --frame: 10px;
-    padding: 5px 4px;
-  }
+@media (max-width: 340px) {
   #score-pips {
     gap: 3px 5px;
   }
@@ -3614,8 +3634,14 @@ body {
   .pip-number {
     min-width: 16px;
   }
+}
+@media (max-width: 300px) {
+  #bid-panel {
+    --chip-gap: 2px;
+    --frame: 10px;
+    padding: 5px 4px;
+  }
   #hand-progress {
-    width: 146px;
     gap: 4px;
   }
   .hp-num {
@@ -3636,7 +3662,7 @@ body {
 
 /* A low window that isn't a phone on its side. Counted up from the bottom the prompts would
    land on the partner, so they start under the partner's tag (a 112px seat line). */
-@media (min-width: 701px) and (min-height: 551px) and (max-height: 699px) {
+@media (min-width: 700.5px) and (min-height: 550.5px) and (max-height: 699px) {
   #bid-panel,
   #trump-panel {
     top: 212px;
@@ -3644,7 +3670,7 @@ body {
   }
 }
 /* The hand reaches down to the bottom bar here: the status keeps to the bottom of its row, and a little under it. */
-@media (min-width: 701px) and (min-height: 551px) and (max-height: 767px) {
+@media (min-width: 700.5px) and (min-height: 550.5px) and (max-height: 767.49px) {
   /* Under the fan it would lie on the hand's shadow, so it keeps to the side of the bar, as on a
      phone on its side. */
   #status-line {
@@ -3663,16 +3689,16 @@ body {
 
 /* Whoever opens the bidding gets the opening-hand cue with their prompt up. It goes above
    the prompt, or where there's no room above it, gives way. */
-@media (min-width: 701px) and (min-height: 768px) {
+@media (min-width: 700.5px) and (min-height: 767.5px) {
   #ui-layer:has(#bid-panel:not(.hidden)) #table-moment {
     top: calc(100% - max(310px, calc(30 * var(--vh) + 100px)) - var(--prompt-height, 148px) - 44px - var(--prompt-rise, 0px));
   }
 }
 /* A phone has no room for it. On its side, under 832 wide the numbers take two rows, and wider than that
    the panel still reaches the side seats; upright, the side seats rise to clear the panel, into its place. */
-@media (min-width: 701px) and (min-height: 551px) and (max-height: 767px),
-  (max-height: 550px) and (orientation: landscape),
-  (orientation: portrait) and (max-width: 599px) {
+@media (min-width: 700.5px) and (min-height: 550.5px) and (max-height: 767.49px),
+  (max-height: 550.49px) and (orientation: landscape),
+  (max-width: 700.49px) {
   #ui-layer:has(#bid-panel:not(.hidden)) #table-moment {
     display: none;
   }
@@ -3720,7 +3746,15 @@ html.reduce-motion #trick-outcome {
 }
 
 /* These open over the home screen, whose red button would otherwise show through,
-   and over the table's own bars. A long list scrolls; the way out stays on screen. */
+   and over the table's own bars: all of that fades. A long list scrolls; the way out stays on screen. */
+#ui-layer:has(#help-panel:not(.hidden), #leaderboard-panel:not(.hidden))::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 48;
+  background: var(--veil);
+  pointer-events: auto;
+}
 #leaderboard-panel {
   z-index: 48;
   display: flex;
@@ -3842,7 +3876,7 @@ html.reduce-motion #trick-outcome {
   display: flex;
   align-items: baseline;
   gap: 3px;
-  font-variant-numeric: lining-nums tabular-nums;
+  font-variant-numeric: tabular-nums;
 }
 .standings-points-num {
   font-size: 22px;
@@ -3906,7 +3940,7 @@ html.reduce-motion #trick-outcome {
   font-weight: 600;
   color: rgba(59, 47, 42, 0.55);
   border-radius: 50%;
-  font-variant-numeric: lining-nums tabular-nums;
+  font-variant-numeric: tabular-nums;
 }
 .standings-rank.rank-1 {
   background: rgba(133, 104, 50, 0.16);
@@ -4042,7 +4076,7 @@ html.reduce-motion #trick-outcome {
   left: auto;
   right: calc(50% + 48px);
 }
-@media (max-width: 700px) {
+@media (max-width: 700.49px) {
   .seat-name-label[data-turn]::after {
     left: calc(50% + 36px);
   }
@@ -4051,7 +4085,7 @@ html.reduce-motion #trick-outcome {
     right: calc(50% + 36px);
   }
 }
-@media (max-height: 550px) and (orientation: landscape) {
+@media (max-height: 550.49px) and (orientation: landscape) {
   .seat-name-label[data-turn]::after {
     left: calc(50% + 34px);
   }

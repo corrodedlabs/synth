@@ -645,3 +645,15 @@ describe("time limits and hands won", () => {
     expect(said("timedOut")).toEqual([["timedOut", 0]]);
   });
 });
+
+describe("the end of the auction", () => {
+  it("lights nobody, once the bid is won", async () => {
+    newSession().rejoin();
+    session.start();
+    await settle();
+    await say(snapshot("(stage . bidding)"), "(turn 0)");
+    expect(model.activePlayer).toBe(1);
+    await say("(bid-placed 0 pass)", "(bid-result (17 . 1))");
+    expect(model).toMatchObject({ finalBid: 17, activePlayer: null });
+  });
+});

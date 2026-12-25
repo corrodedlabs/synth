@@ -20,6 +20,7 @@ import {
 } from "../ui/HudModel";
 import { Announcer } from "../ui/Announcer";
 import { HandButtons } from "../ui/HandButtons";
+import { fitNames } from "../ui/fitName";
 import { inSentence } from "../ui/nameText";
 import { playerProfile } from "../ui/PlayerProfile";
 import { contractWords, handCardName, newsOf, tableWords, whyNot } from "../ui/spoken";
@@ -396,10 +397,10 @@ export class GameState {
   }
 
   // Where a message of this size can sit on the table with nothing under it:
-  // in the middle of the trick's cross, between the trick and the hand, between
+  // in the middle of the trick's cross, between the trick (or, without one, the side seats) and the hand, between
   // the partner and their card, or else beside the cross on the side nearest
-  // `side` (the trick's winner). It keeps off every card's lane (a winning card
-  // grows a little), the fan (raised cards included) and the seats, with the
+  // `side` (the trick's winner). While there are cards on the table it keeps off every card's lane (a winning
+  // card grows a little), and always off the fan (raised cards included) and the seats, with the
   // calls they make. Null when nowhere is free.
   private freeTableSpot(width: number, height: number, side: PlayerIndex | null = null): ScreenPoint | null {
     // A prompt up takes its own place (and the stylesheet already seats a message clear of it).
@@ -410,8 +411,13 @@ export class GameState {
     const canvas = this.sceneManager.domElement;
     const slots = this.playArea.slotScreenBounds(canvas, this.tableLayout.tableCardScale * 1.12);
     const fan = this.hand.fanScreenExtent(canvas, 8);
-    const blocked: Array<{ left: number; top: number; right: number; bottom: number }> = [...slots];
+    // Between the deal and the first lead the middle is free: a deal's note goes once a card is played.
+    const cardsDown = this.playArea.tableCards().length > 0;
+    const blocked: Array<{ left: number; top: number; right: number; bottom: number }> = cardsDown ? [...slots] : [];
+    const reveal = document.getElementById("expose-button")?.getBoundingClientRect();
+    if (reveal && reveal.width > 0) blocked.push(reveal);
     let partnerBottom = 0;
+    let sidesBottom = 0;
     for (const seat of [1, 2, 3] as const) {
       const label = document.getElementById(`seat-label-${seat}`);
       if (!label?.classList.contains("visible")) continue;
@@ -420,6 +426,7 @@ export class GameState {
         if (rect.width === 0) continue;
         blocked.push(rect);
         if (seat === 2) partnerBottom = Math.max(partnerBottom, rect.bottom);
+        else sidesBottom = Math.max(sidesBottom, rect.bottom);
       }
       // In the auction a call (a bid's seal, "Pass") and the turn word sit beside the ring, on the
       // table's side. Once cards are down a side seat's turn word goes under its name.
@@ -455,6 +462,7 @@ export class GameState {
     const rightGap = { x: (column.right + slots[1].left) / 2, y: (slots[1].top + slots[1].bottom) / 2 };
     const candidates: ScreenPoint[] = [
       { x: centreX, y: middleY },
+      ...(cardsDown ? [] : [{ x: centreX, y: (sidesBottom + fan.top) / 2 }]),
       { x: centreX, y: (slots[0].bottom + fan.top) / 2 },
       { x: centreX, y: (partnerBottom + slots[2].top) / 2 },
       ...(side === 3 ? [leftGap, rightGap] : [rightGap, leftGap]),
@@ -564,6 +572,7 @@ export class GameState {
       label.classList.add("visible");
     }
     this.positionSeatAnchors();
+    fitNames(document);
     this.setActiveSeat(this.model.activePlayer);
   }
 
@@ -580,6 +589,7 @@ export class GameState {
       if (avatar) avatar.textContent = profile.avatar;
     }
     this.positionSeatAnchors();
+    fitNames(document);
     this.setActiveSeat(this.model.activePlayer);
     this.syncHud();
   }
@@ -1527,9 +1537,11 @@ export class GameState {
         // Play online seated us: no lobby, the deal is on its way
         if (this.model.online) this.ui.searchFound();
         else this.ui.updateLobby(this.model, this.session?.email ?? "");
+        this.syncHud(); // the score has a circle for every point this table plays to
         break;
 
       case "MembersChanged":
+        this.syncHud();
         // mid-match this is a seat replacement, not a lobby change
         if (this.model.phase === "lobby" && !this.model.online) {
           this.ui.updateLobby(this.model, this.session?.email ?? "");

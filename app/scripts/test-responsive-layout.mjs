@@ -37,7 +37,7 @@ await page.goto(URL);
 await page.waitForSelector("#play-online", { state: "visible", timeout: 15000 });
 await page.fill("#player-name", `Responsive-${Date.now().toString(36).slice(-5)}`);
 await page.click("#friends-button");
-await page.click('.mode-card[data-target="6"]');
+await page.click('.mode-card[data-target="2"]');
 await page.click("#create-button");
 await page.waitForSelector("#lobby-panel:not(.hidden)", { timeout: 15000 });
 for (let count = 2; count <= 4; count++) {
@@ -79,6 +79,15 @@ await page.setViewportSize({ width: 1280, height: 800 });
 
 await page.click("#start-game");
 await page.waitForSelector("#table-moment.visible", { timeout: 15000 });
+const score = await page.evaluate(() => ({
+  target: window.__game.state().matchTarget,
+  circles: ["pips-us", "pips-them"].map((id) => document.querySelectorAll(`#${id} .pip`).length),
+}));
+check(
+  "from the first deal the score has a circle for each point the match is played to",
+  score.target === 2 && score.circles.every((count) => count === 2),
+  score
+);
 const dealAnnouncement = await page.evaluate(() => {
   const panel = document.getElementById("table-moment")?.getBoundingClientRect();
   const overlaps = (first, second) =>
@@ -149,7 +158,8 @@ async function checkBidPanelAtEverySize() {
         seats,
         chips: [...panel.querySelectorAll(".bid-chip")].filter((chip) => chip.getClientRects().length).map(box),
         hand: window.__game.handCardBounds(),
-        pageWidth: document.scrollingElement.scrollWidth,
+        // on a scaled screen the window itself is a fraction of a pixel off the size asked for
+        sidewaysBy: document.scrollingElement.scrollWidth - innerWidth,
       };
     });
     const overlaps = (first, second) =>
@@ -184,7 +194,7 @@ async function checkBidPanelAtEverySize() {
       prompt.chips.length > 0 && prompt.chips.every((chip) => chip.right - chip.left >= finger && chip.bottom - chip.top >= finger),
       prompt.chips
     );
-    check(`${name}: the page has no sideways scroll`, prompt.pageWidth <= viewport.width, prompt.pageWidth);
+    check(`${name}: the page has no sideways scroll`, prompt.sidewaysBy <= 0, prompt.sidewaysBy);
     await page.screenshot({ path: `${SHOTS}/${viewport.width}x${viewport.height}-bid.png` });
   }
   await page.setViewportSize({ width: 1280, height: 800 });

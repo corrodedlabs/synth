@@ -1179,22 +1179,9 @@ async function walkOver() {
   await page.waitForSelector("#go-home:not(.hidden)", { timeout: 15_000 });
   await page.waitForTimeout(2500);
   await sweep(page, "match-over");
-  // A long match leaves a chip for every hand.
-  await page.evaluate(() => {
-    const row = document.getElementById("result-hands");
-    row.replaceChildren(
-      ...[1, 2, -2, 1, 1, -4, 2, 2, 1, -2, 1, 2, 1, -2, 1, 2].map((swing) => {
-        const chip = document.createElement("span");
-        chip.className = `hand-chip ${swing > 0 ? "gain" : "loss"}`;
-        chip.textContent = swing > 0 ? `+${swing}` : `−${-swing}`;
-        return chip;
-      })
-    );
-    row.classList.remove("hidden");
-    document.getElementById("result-note").textContent = "Set: bhagyalakshmi-reddy bid 24 and took 19";
-    document.getElementById("result-detail").textContent = "first to 6 · 16 hands played";
-  });
-  await sweep(page, "match-over-long");
+  // Someone without a name is asked for one here: the tallest result there is.
+  await page.evaluate(() => document.getElementById("result-claim").classList.remove("hidden"));
+  await sweep(page, "match-over-claim");
   await context.close();
   table.all.forEach((player) => player.close());
 }

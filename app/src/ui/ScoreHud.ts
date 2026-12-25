@@ -1,3 +1,4 @@
+import { fitNames } from "./fitName";
 import type { Suit } from "../game/GameModel";
 import { bidOwnerLabel, handProgress, lineFraction, pipRow, scoreText, type PipRow } from "./HudModel";
 
@@ -93,7 +94,11 @@ export class ScoreHud {
 
     this.contract.classList.toggle("empty", !hasBid);
     this.seal.textContent = view.bid === null ? "" : String(view.bid);
-    this.whose.textContent = bidOwnerLabel(view.bidder, view.bidderName);
+    const whose = bidOwnerLabel(view.bidder, view.bidderName);
+    if (this.whose.textContent !== whose) {
+      this.whose.textContent = whose;
+      fitNames(document);
+    }
     this.whose.classList.toggle("ours", hasBid && bidIsOurs);
     this.renderTrump(view.trump);
   }

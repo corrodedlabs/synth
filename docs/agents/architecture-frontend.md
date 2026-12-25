@@ -102,6 +102,11 @@ Server events drive a pure reducer; rendering reacts to dispatched actions
   in one row, or in two even ones (`--across`), and they alone give the panel
   its width, so what the line says never changes its size. The Android app's
   panel looks the same
+- **Styles** are in `ui/feel.css`, over the ones in `index.html`. Three rules hold everywhere: numbers are of one
+  height (`lnum`, set once for `body`, `button` and `input`; add `tabular-nums` only where a number changes in
+  place). A name breaks between words, never inside one: call `fitNames` (`ui/fitName.ts`) after putting names in
+  the page. And two layouts that take turns meet at .49 and .5 (`max-width: 700.49px`, `min-width: 700.5px`), so a
+  window a fraction of a pixel wide isn't left between them
 - Every card in the fan lies on its left neighbour, also a raised one: `Hand.ts`
   keeps each in a layer of its own, and picking relies on it
 - Touch plays are two-step (first tap arms/raises the card, second commits);
