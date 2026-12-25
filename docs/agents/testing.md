@@ -100,7 +100,8 @@ suites, headless — on each push.
      bid, the trump or a card for minutes, past the server's time limits. Start
      their servers with `BID-SECONDS`, `TRUMP-SECONDS`, `TURN-SECONDS` and
      `NEXT-HAND-SECONDS` at `3600`.
-   - `test-arrange.mjs` — LOCAL ONLY: sorting and placing the hand's cards.
+   - `test-arrange.mjs` — LOCAL ONLY: sorting and placing the hand's cards, with
+     every card in view beside the panel at six sizes.
    - `test-android-match.mjs` — LOCAL ONLY: a match between the Android app on
      an emulator and a page. Its header says how to start it.
    - `test-responsive-layout.mjs` — LOCAL ONLY: one frozen table at wide,
