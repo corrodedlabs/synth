@@ -33,6 +33,14 @@ class NamesTest {
     }
 
     @Test
+    fun `a table's number is kept apart from its player's name`() {
+        assertEquals("Bartholomew Longname" to "'s table #k7x", tableNameParts("Bartholomew Longname's table #k7x"))
+        assertEquals("മീര" to "'s table #k7x", tableNameParts("മീര's table #k7x"))
+        assertEquals("A's table #1" to "'s table #k7x", tableNameParts("A's table #1's table #k7x"))
+        assertEquals("lobby" to "", tableNameParts("lobby"))
+    }
+
+    @Test
     fun `players go by the names the server gave, and by their email's letters without one`() {
         val members = listOf("player-a1b2c3@game.local", "asha-d4e5f6@game.local", "bot-1", "jos-g7h8i9@game.local")
         val names = mapOf("player-a1b2c3@game.local" to "മീര", "asha-d4e5f6@game.local" to "", "jos-g7h8i9@game.local" to "Mira")
