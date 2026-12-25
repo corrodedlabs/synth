@@ -14,6 +14,7 @@ static const char *const RANKS[8] = {"J", "9", "A", "10", "K", "Q", "8", "7"};
 #define PLANE_Y 0.2f       /* the trick's height */
 #define HAND_Y 0.3f
 #define LEGAL_LIFT 0.07f   /* the cards you can play stand a little proud of the fan */
+#define RAISED_LIFT 0.22f  /* and the one a first tap raised stands higher */
 #define FLIGHT_ARC 0.32f   /* how high a played card rises on its way to the table */
 #define LAND_SECONDS 0.16f
 #define LAND_SQUASH 0.05f
@@ -43,7 +44,10 @@ void table_card_name(int index, char out[16])
 
 #define HUD_BAND 64.0f     /* the score along the top, with some air */
 #define SCORE_ENDS 59.0f   /* and where its last line does */
+#define SCORE_CLEAR 12.0f  /* between that and the partner's ring */
 #define PARTNER_RING 66.0f /* as PlayOverlay.kt draws it upright */
+#define SEAT_HALF 35.0f    /* a side seat's ring, or a short name below it, to either side of its centre */
+#define REVEAL_BAND 60.0f  /* Reveal trump, just above a raised card: 44 high, with 8 above and below */
 
 /* bake-atlas.mjs writes the same grid: six across, with a gutter so mips don't pick up a neighbour. */
 void table_atlas_uv(int cell, float uv[4])
@@ -63,14 +67,16 @@ TableLayout table_layout(float width, float height)
     TableLayout l;
     if (short_landscape) {
         float marker = compact ? 60 : 64, side_x = marker / 2 + 18, top_y = clampf(height * 0.2f, 72, 88);
-        float side_y = height * 0.52f, inset = side_x + marker / 2 + 32;
+        float side_y = height * 0.52f;
+        /* One trick in the middle of the table, and not a card beside each player far apart. */
+        float reach = clampf(width * 0.09f, 62, 80);
         l = (TableLayout){
             .seats = {{0, 0}, {width - side_x, side_y}, {width / 2, top_y}, {side_x, side_y}},
-            .played = {{width / 2, height * 0.633f}, {width - inset, side_y}, {width / 2, top_y + 105}, {inset, side_y}},
+            .played = {{width / 2, height * 0.633f}, {width / 2 + reach, side_y}, {width / 2, top_y + 105}, {width / 2 - reach, side_y}},
             .hand_center = {width / 2, height * 0.825f},
             .hand_width_scale = clampf(width / 1100, 0.58f, 0.78f),
             .hand_card_scale = 0.68f,
-            .table_card_scale = 0.62f,
+            .table_card_scale = 0.95f,
             .marker = marker,
         };
     } else if (compact) {
@@ -110,6 +116,8 @@ TableLayout table_layout(float width, float height)
             .marker = marker,
         };
     }
+    /* The cards of a short window are small, and shadows as far below them as on the web would lie beside them. */
+    l.shadow_y = height <= 550 ? -0.25f : -0.4f;
     return l;
 }
 
@@ -200,7 +208,7 @@ static void arrange_hand(Table *t, float seconds)
         fan_slot(t, i, t->hand_count, &p, &rx, &rz);
         TableCard *c = &t->cards[t->hand[i]];
         if (c->armed)
-            p.y += 0.22f;
+            p.y += RAISED_LIFT;
         else if (t->legal[t->hand[i]])
             p.y += LEGAL_LIFT;
         if (c->state == CARD_DEALING) {
@@ -267,36 +275,58 @@ static float fan_top(const Table *t)
     return best;
 }
 
+/* The highest a card of ours gets when it's raised, however many are left. */
+static float raised_top(const Table *t)
+{
+    float best = 1e9f;
+    for (int count = 1; count <= TABLE_MAX_HAND; count++) {
+        for (int i = 0; i < count; i++) {
+            TablePose pose = {.scale = t->layout.hand_card_scale};
+            fan_slot(t, i, count, &pose.position, &pose.rx, &pose.rz);
+            pose.position.y += RAISED_LIFT;
+            float top, bottom;
+            pose_span(t, &pose, &top, &bottom);
+            best = top < best ? top : best;
+        }
+    }
+    return best;
+}
+
 /* GameState.ts's layTrick: the trick is a cross between the partner and our fan, laid out from what is on
  * screen. The partner's card lies just under their ring, ours just above the fan, and the side seats sit
  * with their cards level with the middle of the two. So each card lies in front of whoever threw it, and the
- * partner's never sits down by ours. Needs the camera and the hand's centre. */
+ * partner's never sits down by ours. In a short window the side seats go up as far as Reveal trump needs, which
+ * PlayOverlay.kt puts just above the hand. Needs the camera and the hand's centre. */
 static void fit_trick(Table *t)
 {
     TableLayout base = t->layout;
     float fan = fan_top(t);
+    base.raised_top = raised_top(t);
     /* A card's size on screen depends on where it lies, so settle it twice. */
     for (int pass = 0; pass < 2; pass++) {
-        float top_half = lane_half(t, 2), our_half = lane_half(t, 0);
+        float top_half = lane_half(t, 2), our_half = lane_half(t, 0), side_half = lane_half(t, 1);
         float top_y = base.seats[2].y + base.marker / 2 + (top_half * 0.3f > 8 ? top_half * 0.3f : 8) + top_half;
         float ours = fan - (our_half * 0.3f > 12 ? our_half * 0.3f : 12) - our_half;
         float bottom_y = base.played[0].y < ours ? base.played[0].y : ours;
-        float middle = (top_y + bottom_y) / 2;
+        float side_y = fminf((top_y + bottom_y) / 2, base.raised_top - REVEAL_BAND - side_half);
         t->layout = base;
-        t->layout.seats[1].y = t->layout.seats[3].y = middle;
-        t->layout.played[1].y = t->layout.played[3].y = middle;
+        t->layout.seats[1].y = t->layout.seats[3].y = side_y;
+        t->layout.played[1].y = t->layout.played[3].y = side_y;
         t->layout.played[2].y = top_y;
         t->layout.played[0].y = bottom_y;
     }
 }
 
-/* Upright, the score is centred above the partner, and what is above the score (the camera's cutout) pushes it
- * down. They move down too when it would reach them. fit_trick makes the rest follow. */
-static void clear_score(TableLayout *l, float width, float height, float top)
+/* What the camera's cutout takes. Upright, the score is centred above the partner, and a cutout above the score
+ * pushes it down. They move down too when it would come near them, and fit_trick makes the rest follow. On a phone
+ * on its side, both side seats move in from the cutout, so that the table is the same on the left and the right. */
+static void clear_cutout(TableLayout *l, float width, float height, float top, float side)
 {
-    float lowest = top + SCORE_ENDS + PARTNER_RING / 2;
+    float lowest = top + SCORE_ENDS + SCORE_CLEAR + PARTNER_RING / 2;
     if (width <= height && l->seats[2].y < lowest)
         l->seats[2].y = lowest;
+    l->seats[3].x = fmaxf(l->seats[3].x, side + SEAT_HALF);
+    l->seats[1].x = width - l->seats[3].x;
 }
 
 /* A bare table for asking where things go in a view this size, in CSS pixels. free() it. */
@@ -313,12 +343,12 @@ static Table *measuring_table(float width, float height)
     return t;
 }
 
-TableLayout table_fitted_layout(float width, float height, float top)
+TableLayout table_fitted_layout(float width, float height, float top, float side)
 {
     Table *t = measuring_table(width, height);
     if (!t)
         return table_layout(width, height);
-    clear_score(&t->layout, width, height, top);
+    clear_cutout(&t->layout, width, height, top, side);
     fit_trick(t);
     TableLayout l = t->layout;
     free(t);
@@ -355,7 +385,7 @@ static void relayout(Table *t)
     update_camera(t);
     vec3 hc = screen_on_plane(t, t->layout.hand_center, HAND_Y);
     t->hand_center = hc;
-    clear_score(&t->layout, t->css_w, t->css_h, t->top);
+    clear_cutout(&t->layout, t->css_w, t->css_h, t->top, t->side);
     fit_trick(t);
     for (int i = 0; i < 4; i++)
         t->played[i] = screen_on_plane(t, t->layout.played[i], PLANE_Y);
@@ -1016,9 +1046,10 @@ void table_command(Table *t, const char *text)
             t->collect_ms = atoi(c);
             t->stagger_ms = atoi(d);
         }
-    } else if (!strcmp(word, "top")) {
-        char *top = strtok_r(NULL, " ", &save);
+    } else if (!strcmp(word, "cutout")) {
+        char *top = strtok_r(NULL, " ", &save), *side = strtok_r(NULL, " ", &save);
         t->top = top ? fmaxf(0, (float)atof(top)) : 0;
+        t->side = side ? fmaxf(0, (float)atof(side)) : 0;
         relayout(t);
     } else if (!strcmp(word, "motion")) {
         char *on = strtok_r(NULL, " ", &save);
@@ -1117,13 +1148,11 @@ mat4 table_card_matrix(const Table *t, const TablePose *pose, float width, float
     return m4_mul(t->view_proj, world);
 }
 
-/* Lighting.ts's light sits at (0, 15, 2.5) and Table.ts's shadow plane at y = -0.4. */
-#define SHADOW_PLANE_Y -0.4f
-#define LIGHT_SLOPE (2.5f / 15.0f)
+#define LIGHT_SLOPE (2.5f / 15.0f)  /* Lighting.ts's light sits at (0, 15, 2.5) */
 
-static vec3 cast_point(vec3 p)
+static vec3 cast_point(vec3 p, float plane_y)
 {
-    return v3(p.x, SHADOW_PLANE_Y, p.z - (p.y - SHADOW_PLANE_Y) * LIGHT_SLOPE);
+    return v3(p.x, plane_y, p.z - (p.y - plane_y) * LIGHT_SLOPE);
 }
 
 /* A direction has no height of its own to lose, only the slant the light gives it. */
@@ -1133,19 +1162,19 @@ static vec3 cast_vector(vec3 v)
 }
 
 /* A shadow's corner, measured where it shows: the part further up lies hidden under its card. */
-static vec3 shadow_corner(const TablePose *pose, vec3 *x, vec3 *y)
+static vec3 shadow_corner(const TablePose *pose, float plane_y, vec3 *x, vec3 *y)
 {
     float m[16];
     card_world(pose, CARD_W, CARD_H, m);
     *x = cast_vector(v3(m[0], m[1], m[2]));
     *y = cast_vector(v3(m[4], m[5], m[6]));
-    return v3_sub(cast_point(pose->position), v3_add(v3_scale(*x, 0.5f), v3_scale(*y, 0.5f)));
+    return v3_sub(cast_point(pose->position, plane_y), v3_add(v3_scale(*x, 0.5f), v3_scale(*y, 0.5f)));
 }
 
 TableShadow table_card_shadow(const Table *t, const TablePose *pose, const TablePose *covering, bool in_fan, float softness)
 {
     vec3 x, y;
-    vec3 corner = shadow_corner(pose, &x, &y);
+    vec3 corner = shadow_corner(pose, t->layout.shadow_y, &x, &y);
     /* The cards of a fan turn apart, which would open a wedge between their shadows. Upright sides meet exactly. */
     if (in_fan) {
         float h = CARD_H * pose->scale;
@@ -1156,7 +1185,7 @@ TableShadow table_card_shadow(const Table *t, const TablePose *pose, const Table
 
     if (covering) {
         vec3 nx, ny;
-        vec3 gap = v3_sub(shadow_corner(covering, &nx, &ny), corner);
+        vec3 gap = v3_sub(shadow_corner(covering, t->layout.shadow_y, &nx, &ny), corner);
         /* How far along the bottom edge the next card's upright side comes. */
         float reach = (gap.x * along.z - gap.z * along.x) / (across.x * along.z - across.z * along.x);
         /* A card flying in can be anywhere, and then it isn't covering this one. The little extra closes the

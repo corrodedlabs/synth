@@ -163,10 +163,9 @@ private val Suit.ink: Color get() = if (this == Suit.HEARTS || this == Suit.DIAM
  * side seats sit level with the middle of the trick, which the table fits to the cards' size on screen. Seat 0 is
  * our card, except on a phone on its side, where our call shows a little above it.
  */
-private fun seatSpots(width: Float, height: Float, top: Float): List<Spot> {
-    val l = TableBridge.layout(width, height, top)
-    val ours = if (height <= 550 && width > height) height * 0.56f else l[7]
-    return listOf(Spot(l[6], ours), Spot(l[0], l[1]), Spot(l[2], l[3]), Spot(l[4], l[5]))
+private fun seatSpots(table: FloatArray, width: Dp, height: Dp): List<Spot> {
+    val ours = if (height <= SHORT_LANDSCAPE && width > height) height.value * 0.56f else table[7]
+    return listOf(Spot(table[6], ours), Spot(table[0], table[1]), Spot(table[2], table[3]), Spot(table[4], table[5]))
 }
 
 /**
@@ -213,8 +212,13 @@ internal fun PlayOverlay(controller: GameController, helpOpen: Boolean = false, 
         // the handle itself: dropping it the caption bar's full height would push it into the partner's seat.
         val handle = if (WindowInsets.captionBar.asPaddingValues().calculateTopPadding() > 0.dp) HANDLE_CLEARANCE else 0.dp
         val aboveScore = (inset.calculateTopPadding() + handle).value
-        val seated = remember(width, height, aboveScore) { seatSpots(width.value, height.value, aboveScore) }
-        LaunchedEffect(aboveScore) { controller.keepFreeAboveScore(aboveScore) }
+        val insetLeft = inset.calculateLeftPadding(LayoutDirection.Ltr)
+        val insetRight = inset.calculateRightPadding(LayoutDirection.Ltr)
+        val beside = maxOf(insetLeft, insetRight).value
+        val table = remember(width, height, aboveScore, beside) { TableBridge.layout(width.value, height.value, aboveScore, beside) }
+        val seated = remember(table) { seatSpots(table, width, height) }
+        val raisedTop = table[8].dp
+        LaunchedEffect(aboveScore, beside) { controller.keepClearOfCutout(aboveScore, beside) }
         val showingResult = model.phase == GamePhase.HAND_FINISHED || model.phase == GamePhase.FINISHED
         var popover by remember { mutableStateOf(Popover.NONE) }
         val toggle = { which: Popover -> popover = if (popover == which) Popover.NONE else which }
@@ -228,8 +232,6 @@ internal fun PlayOverlay(controller: GameController, helpOpen: Boolean = false, 
             }
         }
 
-        val insetLeft = inset.calculateLeftPadding(LayoutDirection.Ltr)
-        val insetRight = inset.calculateRightPadding(LayoutDirection.Ltr)
         val safe = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.displayCutout)
 
         // For the auction, the seats give way to the prompts where there is too little room for both.
@@ -359,7 +361,7 @@ internal fun PlayOverlay(controller: GameController, helpOpen: Boolean = false, 
                 // Our own note would land on the prompt, which already says where the bid stands.
                 if (note.seat != 0 || pending == null) {
                     key(note.seat, note.text) {
-                        BidNoteAt(note.text, spots[note.seat], note.seat, ring, landscape, width, height, insetLeft, insetRight, onLand = controller::thump)
+                        BidNoteAt(note.text, spots[note.seat], note.seat, ring, landscape, width, height, onLand = controller::thump)
                     }
                 }
             }
@@ -741,7 +743,7 @@ private fun SeatMarker(controller: GameController, seat: Int, spot: Spot, ring: 
     val profile = playerProfile(member, model.members, model.names)
     val active = model.activePlayer == seat
     val small = ring < PORTRAIT_RING
-    val cx = seatCentre(spot, ring, screenWidth, insetLeft, insetRight)
+    val cx = spot.x.dp
     val top = spot.y.dp - ring / 2
 
     Box(
@@ -2148,8 +2150,8 @@ private val NOTE_HEIGHT = 42.dp
  * clear of it (promptRoom).
  */
 @Composable
-private fun BidNoteAt(text: String, spot: Spot, seat: Int, ring: Dp, landscape: Boolean, screenWidth: Dp, screenHeight: Dp, insetLeft: Dp, insetRight: Dp, onLand: () -> Unit) {
-    val centre = seatCentre(spot, ring, screenWidth, insetLeft, insetRight)
+private fun BidNoteAt(text: String, spot: Spot, seat: Int, ring: Dp, landscape: Boolean, screenWidth: Dp, screenHeight: Dp, onLand: () -> Unit) {
+    val centre = spot.x.dp
     val (x, y) = when {
         seat == 0 && landscape -> spot.x.dp - NOTE_WIDTH / 2 to spot.y.dp - 4.dp
         // Just above the fan, where our own bid panel was.

@@ -48,6 +48,14 @@ little room, the side seats move up during the auction, and beside the partner i
 may set a size or a place for them. `PromptRoomTest` checks every size, with seats copied from the native table: update
 them when `table_layout` changes.
 
+## The table on a phone on its side
+
+`table_layout`'s `short_landscape` branch brings the four played cards together in the middle, unlike the website's copy
+of the layout, which leaves each beside its player. Both side seats move in by the larger of the left and right cutouts,
+so the camera hole makes no difference between the two sides (the `cutout` command). At every size `fit_trick` keeps the
+others' cards off a band just above a raised card of the hand (`raised_top`): there go **Reveal trump**, the play hints
+and, a little lower, the vote on a player who left. Only our own played card lies there. `test_sideways_trick` checks it.
+
 ## Testing
 
 `app/scripts/test-android-match.mjs` plays a whole match between the app and a browser through a real
