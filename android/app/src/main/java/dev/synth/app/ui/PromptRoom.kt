@@ -30,7 +30,7 @@ private val PANEL_WIDEST = 660.dp
 private val CLEAR = 8.dp                // between a prompt and anything beside it
 private val CROWDED_EDGE = 36.dp        // a side seat's centre from the screen's edge while three share a row
 
-/** Where the table draws each seat, in dp. */
+/** Where the table draws each seat, in dp: clear of a cutout already. */
 internal data class Spot(val x: Float, val y: Float)
 
 /**
@@ -74,9 +74,6 @@ private fun fitsOneRow(bids: Int, width: Dp) =
 /** The panel's height with every bid still open, so that nothing moves as the bids go up. */
 private fun panelHeight(rows: Int, bidHeight: Dp) = BID_PADDING * 2 + BID_HEADER + (BID_GAP + bidHeight) * rows
 
-internal fun seatCentre(spot: Spot, ring: Dp, screenWidth: Dp, insetLeft: Dp, insetRight: Dp): Dp =
-    spot.x.dp.coerceIn(insetLeft + ring / 2 + 2.dp, screenWidth - insetRight - ring / 2 - 2.dp)
-
 /** From a side seat's centre to where the space beside their call begins. */
 internal fun callReach(ring: Dp, fontScale: Float): Dp = ring / 2 + NOTE_GAP + (SEAL_TEXT * fontScale).dp + SEAL_PADDING + CLEAR
 
@@ -103,10 +100,7 @@ internal fun promptRoom(
 
     // Sideways, the prompts go between the side seats and their calls, from the partner down to the hand.
     val call = callReach(ring, fontScale)
-    val between = minOf(
-        centre - seatCentre(spots[3], ring, width, insetLeft, insetRight) - call,
-        seatCentre(spots[1], ring, width, insetLeft, insetRight) - call - centre,
-    ) * 2
+    val between = minOf(centre - spots[3].x.dp, spots[1].x.dp - centre) * 2 - call * 2
     if (landscape && fitsOneRow((bids + 1) / 2, between)) {
         val top = partnerY + ring / 2 + CLEAR
         val rows = if (fitsOneRow(bids, between)) 1 else 2

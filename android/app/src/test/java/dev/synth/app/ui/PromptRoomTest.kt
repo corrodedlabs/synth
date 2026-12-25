@@ -20,18 +20,22 @@ class PromptRoomTest {
         Window(600, 960, 52f, 367.5f, 150f, 672.3f),
         Window(800, 1280, 100f, 457.5f, 138f, 1013.7f),
         Window(670, 740, 52f, 296.6f, 118.4f, 509.2f),
-        Window(412, 440, 52f, 219.4f, 118f, 302.1f),
-        Window(640, 360, 48f, 176.3f, 72f, 263.9f),
-        Window(915, 412, 50f, 200.6f, 82.4f, 302f),
-        Window(800, 360, 50f, 177.3f, 72f, 263.9f),
-        Window(932, 430, 50f, 208.4f, 86f, 315.2f),
+        Window(412, 440, 52f, 204.4f, 118f, 302.1f),
+        Window(640, 360, 48f, 164.9f, 72f, 263.9f),
+        Window(915, 412, 50f, 196.9f, 82.4f, 302f),
+        Window(800, 360, 50f, 164.9f, 72f, 263.9f),
+        Window(932, 430, 50f, 208f, 86f, 315.2f),
         Window(960, 600, 115.2f, 281.4f, 112f, 428.6f),
         Window(1280, 800, 153.6f, 338.5f, 112f, 556.3f),
-        Window(450, 400, 48f, 194.3f, 80f, 293.2f),
+        Window(450, 400, 48f, 189.5f, 80f, 293.2f),
         Window(320, 568, 52f, 261.4f, 118f, 403.9f),
-        // a Pixel 8 with its camera hole, both ways
-        Window(411, 914, 52f, 349.3f, 146.3f, 653.9f, top = 50),
-        Window(914, 411, 50f, 200.3f, 82.3f, 301.6f, left = 50),
+        // with a camera hole: a Pixel 8 both ways, a small phone, a foldable, and phones on their side
+        Window(411, 914, 52f, 353.3f, 154f, 653.6f, top = 50),
+        Window(914, 411, 85f, 196.3f, 82.2f, 301.3f, left = 50),
+        Window(360, 640, 52f, 281.8f, 154f, 455.2f, top = 50),
+        Window(670, 740, 52f, 315.4f, 154f, 509.2f, top = 50),
+        Window(832, 384, 82f, 179.7f, 76.8f, 281.5f, left = 47),
+        Window(640, 360, 82f, 164.9f, 72f, 263.9f, left = 47),
     )
 
     private class Box(val left: Dp, val top: Dp, val right: Dp, val bottom: Dp) {
@@ -57,7 +61,7 @@ class PromptRoomTest {
         val panel = Box(room.centre - room.width / 2, room.top, room.centre + room.width / 2, room.bottom)
         assertTrue(room.bottom + 7.9.dp <= window.fanTop.dp, "$where: the hand")
         for (seat in 1..3) {
-            val x = seatCentre(seats[seat], ring, window.width.dp, window.left.dp, 0.dp)
+            val x = seats[seat].x.dp
             val y = seats[seat].y.dp
             val name = if (seat == 2) 0.dp else 4.dp + (19 * text).dp
             val drawn = Box(x - ring / 2, y - ring / 2, x + ring / 2, y + ring / 2 + name)

@@ -21,7 +21,8 @@
  *   trick <seat>                           show the winner, then sweep to them; -1 just clears
  *   clear                                  the trick disappears at once
  *   pacing <travel> <reveal> <collect> <stagger>   milliseconds
- *   top <dp>                               kept free above the score, for the camera's cutout; 0 to begin with
+ *   cutout <top> <side>                    what the camera's cutout takes, in dp: above the score, and the larger of
+ *                                          the left and the right; 0 to begin with
  *   motion <0|1>                           0: reduced motion, so cards are at once where they belong
  *   density <scale>                        pixels per dp, when the phone's display size changes; main.c's
  *   sound <name>, mute <0|1>               handled by sound.c, not here
@@ -80,6 +81,8 @@ typedef struct {
     TablePoint hand_center;
     float hand_width_scale, hand_card_scale, table_card_scale;
     float marker;          /* the width of a seat's ring; the partner's card lies just under theirs */
+    float shadow_y;        /* the height the cards' shadows fall at */
+    float raised_top;      /* the highest a raised card of the hand reaches; only once fitted */
 } TableLayout;
 
 typedef void TableEventFn(void *user, const char *line);
@@ -121,7 +124,7 @@ typedef struct {
     double backs_at, backs_until;  /* the show runs between these; nothing is drawn outside them */
 
     float css_w, css_h;    /* the view in CSS pixels */
-    float top;             /* and what is kept free at the top of it */
+    float top, side;       /* and what is kept free at the top of it, and on the left and right */
     float view_w, view_h;  /* in real ones */
     TableLayout layout;
     vec3 camera;
@@ -149,9 +152,9 @@ void table_init(Table *t);
 /* The layout from the window's size alone, before the trick is fitted to what's on screen. */
 TableLayout table_layout(float width, float height);
 /* What the table really uses: table_layout with the trick laid out between the partner's ring and the top of
- * a full fan (GameState.ts's layTrick), which moves the side seats too. Kotlin draws the seats from this. `top` is
- * what is kept free above the score, as in the command. */
-TableLayout table_fitted_layout(float width, float height, float top);
+ * a full fan (GameState.ts's layTrick), which moves the side seats too. Kotlin draws the seats from this. `top` and
+ * `side` are what the cutout takes, as in the command. */
+TableLayout table_fitted_layout(float width, float height, float top, float side);
 /* Where a resting fan of `count` cards lies in a view this size: left, top, right and bottom of each, in the same
  * units as the view, in the fan's order. A later card covers the right of the one before it. Returns how many. A
  * screen reader finds the cards here. */

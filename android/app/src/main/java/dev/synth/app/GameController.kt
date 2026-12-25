@@ -309,7 +309,7 @@ class GameController(context: Context) : SessionCallbacks {
     fun resync() {
         command("mute ${if (muted) 1 else 0}")
         sendPacing()
-        command("top $aboveScore")
+        command(cutout)
         command("reset")
         // a new native table has no set-aside deck to deal the second packets from
         deckWaiting = false
@@ -849,12 +849,12 @@ class GameController(context: Context) : SessionCallbacks {
         handler.postDelayed({ if (moment === value) moment = null }, milliseconds)
     }
 
-    private var aboveScore = 0f
+    private var cutout = "cutout 0 0"
 
-    /** In dp, for the cutout: the table moves the partner and their card down when the score needs it. */
-    fun keepFreeAboveScore(dp: Float) {
-        aboveScore = dp
-        command("top $dp")
+    /** What the camera's cutout takes, in dp: the table keeps its seats clear of it, and of the score it pushes down. */
+    fun keepClearOfCutout(aboveScore: Float, beside: Float) {
+        cutout = "cutout $aboveScore $beside"
+        command(cutout)
     }
 
     private fun sendPacing() {

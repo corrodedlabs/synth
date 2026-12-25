@@ -147,6 +147,7 @@ private val SHORT_RESULT = 420.dp     // below this, a phone on its side, the re
 private const val SIDEWAYS_FAN_TOP = 0.74f // a phone on its side: where the fan starts, as a fraction of the height
 private val HANDLE_CLEARANCE = 16.dp  // below a tablet's window handle
 private const val BIDDING_HAND = 4     // the auction is over the first four cards
+private const val FULL_HAND = 8
 
 // A text presentation selector keeps the suits in ink rather than emoji colours.
 internal val Suit.glyph: String
@@ -163,10 +164,9 @@ private val Suit.ink: Color get() = if (this == Suit.HEARTS || this == Suit.DIAM
  * side seats sit level with the middle of the trick, which the table fits to the cards' size on screen. Seat 0 is
  * our card, except on a phone on its side, where our call shows a little above it.
  */
-private fun seatSpots(width: Float, height: Float, top: Float): List<Spot> {
-    val l = TableBridge.layout(width, height, top)
-    val ours = if (height <= 550 && width > height) height * 0.56f else l[7]
-    return listOf(Spot(l[6], ours), Spot(l[0], l[1]), Spot(l[2], l[3]), Spot(l[4], l[5]))
+private fun seatSpots(table: FloatArray, width: Dp, height: Dp): List<Spot> {
+    val ours = if (height <= SHORT_LANDSCAPE && width > height) height.value * 0.56f else table[7]
+    return listOf(Spot(table[6], ours), Spot(table[0], table[1]), Spot(table[2], table[3]), Spot(table[4], table[5]))
 }
 
 /**
@@ -176,9 +176,6 @@ private fun seatSpots(width: Float, height: Float, top: Float): List<Spot> {
  */
 private fun fanTopFromBottom(width: Dp, height: Dp): Float =
     if (width > 700.dp) 0.31f else 0.3f + 0.06f * maxOf(0f, width / height - 0.55f)
-
-/** On a phone on its side, the prompts start below the partner's ring. The height is table_layout's top seat. */
-private fun sidewaysPromptTop(height: Dp): Dp = (height * 0.2f).coerceIn(72.dp, 88.dp) + 50.dp
 
 /** promptRoom for this window, from where the table lays the seats and the hand. */
 @Composable
@@ -213,8 +210,13 @@ internal fun PlayOverlay(controller: GameController, helpOpen: Boolean = false, 
         // the handle itself: dropping it the caption bar's full height would push it into the partner's seat.
         val handle = if (WindowInsets.captionBar.asPaddingValues().calculateTopPadding() > 0.dp) HANDLE_CLEARANCE else 0.dp
         val aboveScore = (inset.calculateTopPadding() + handle).value
-        val seated = remember(width, height, aboveScore) { seatSpots(width.value, height.value, aboveScore) }
-        LaunchedEffect(aboveScore) { controller.keepFreeAboveScore(aboveScore) }
+        val insetLeft = inset.calculateLeftPadding(LayoutDirection.Ltr)
+        val insetRight = inset.calculateRightPadding(LayoutDirection.Ltr)
+        val beside = maxOf(insetLeft, insetRight).value
+        val table = remember(width, height, aboveScore, beside) { TableBridge.layout(width.value, height.value, aboveScore, beside) }
+        val seated = remember(table) { seatSpots(table, width, height) }
+        val raisedTop = table[8].dp
+        LaunchedEffect(aboveScore, beside) { controller.keepClearOfCutout(aboveScore, beside) }
         val showingResult = model.phase == GamePhase.HAND_FINISHED || model.phase == GamePhase.FINISHED
         var popover by remember { mutableStateOf(Popover.NONE) }
         val toggle = { which: Popover -> popover = if (popover == which) Popover.NONE else which }
@@ -228,14 +230,18 @@ internal fun PlayOverlay(controller: GameController, helpOpen: Boolean = false, 
             }
         }
 
-        val insetLeft = inset.calculateLeftPadding(LayoutDirection.Ltr)
-        val insetRight = inset.calculateRightPadding(LayoutDirection.Ltr)
         val safe = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.displayCutout)
 
         // For the auction, the seats give way to the prompts where there is too little room for both.
         val room = rememberPromptRoom(width, height, seated, aboveScore.dp, insetLeft, insetRight)
         val auction = model.phase == GamePhase.BIDDING || model.phase == GamePhase.CHOOSING_TRUMP
         val aside by animateFloatAsState(if (auction) 1f else 0f, if (LocalReduceMotion.current) snap() else tween(360), label = "seats-aside")
+        // The left of the hand: where the words beside it have to end.
+        val held = model.hand.size.takeIf { it > 0 } ?: FULL_HAND
+        val handLeft = remember(width, height, held) { TableBridge.fan(width.value, height.value, held)[0].dp }
+        // One place for them all hand long: where a full one leaves room.
+        val fullLeft = remember(width, height) { TableBridge.fan(width.value, height.value, FULL_HAND)[0].dp }
+        val wordsAbove = landscape && fullLeft - insetLeft < WORDS_FROM + WORDS_BESIDE
         val spots = room.seats(seated, aside, width, insetLeft, insetRight)
         val ring = if (landscape || room.crowded) LANDSCAPE_RING else PORTRAIT_RING
 
@@ -258,51 +264,34 @@ internal fun PlayOverlay(controller: GameController, helpOpen: Boolean = false, 
         if (hudAlpha > 0.01f) {
             Box(safe.alpha(hudAlpha)) {
                 TopBar(model, landscape, width < 360.dp, Modifier.align(Alignment.TopCenter).padding(top = handle), menuOpen = popover == Popover.MENU || helpOpen, onMenu = { toggle(Popover.MENU) })
-                BottomBar(controller, landscape, Modifier.align(Alignment.BottomCenter), sortOpen = popover == Popover.SORT, emoteOpen = popover == Popover.EMOTE, onSort = { toggle(Popover.SORT) }, onEmote = { toggle(Popover.EMOTE) })
+                BottomBar(controller, if (landscape) handLeft - insetLeft else null, wordsAbove, Modifier.align(Alignment.BottomCenter), sortOpen = popover == Popover.SORT, emoteOpen = popover == Popover.EMOTE, onSort = { toggle(Popover.SORT) }, onEmote = { toggle(Popover.EMOTE) })
             }
         }
 
-        // In portrait the prompts sit just above the fan, where the player is already looking. A landscape
-        // fan leaves no room there. A phone on its side has none between the seats either, so they hang from
-        // the top, below the partner's ring. A tablet's taller table has its middle free: they sit there,
-        // level with the side seats, as they do on the web.
+        // Just above the hand, where our own card goes once it's played: no raised card reaches it, and the table keeps the
+        // others' cards off it (fit_trick in native/src/table.c).
         val roomy = landscape && height > SHORT_LANDSCAPE
-        val promptTop = when {
-            roomy -> spots[1].y.dp - 60.dp
-            landscape -> sidewaysPromptTop(height)
-            else -> null
-        }
-        val promptPlace = if (promptTop != null) {
-            Modifier.align(Alignment.TopCenter).padding(top = promptTop)
-        } else {
-            Modifier.align(Alignment.BottomCenter).padding(bottom = height * fanTopFromBottom(width, height))
-        }
+        val aboveHand = Modifier.align(Alignment.BottomCenter).padding(bottom = height - raisedTop + 8.dp)
         if (controller.canExpose) {
             PaperButton(
                 "Reveal trump",
                 { controller.exposeTrump() },
-                // In landscape the prompts' place is over the trick, so this one waits beside the fan. On a phone
-                // on its side the fan reaches that far, so it goes above the reactions, clear of the last card.
-                (when {
-                    roomy -> Modifier.align(Alignment.BottomEnd).padding(end = 72.dp + insetRight, bottom = 14.dp)
-                    landscape -> Modifier.align(Alignment.BottomEnd).padding(end = 12.dp + insetRight, bottom = 60.dp)
-                    else -> promptPlace
-                }).testTag("expose-button"),
-                fill = PaperLight.copy(alpha = 0.92f),
+                aboveHand.testTag("expose-button"),
+                fill = Red,
+                color = PaperLight,
                 spacing = 0.6f,
                 horizontal = 22.dp,
             )
         }
         controller.playHint?.takeIf { model.phase == GamePhase.PLAYING }?.let { hint ->
-            val hintPlace = if (promptTop != null) {
-                Modifier.align(Alignment.TopCenter).padding(top = promptTop)
-            } else {
-                Modifier.align(Alignment.BottomCenter).padding(
-                    bottom = height * fanTopFromBottom(width, height) + if (controller.canExpose) 52.dp else 8.dp
-                )
+            val place = when {
+                !controller.canExpose -> aboveHand
+                // The others' cards lie just above the button here, so it goes beside it.
+                landscape && !roomy -> Modifier.align(Alignment.BottomStart).padding(start = width / 2 + 82.dp, bottom = height - raisedTop + 12.dp)
+                else -> aboveHand.padding(bottom = 52.dp)
             }
             Box(
-                hintPlace
+                place
                     .unread()
                     .testTag("play-hint")
                     .background(Ink.copy(alpha = 0.9f), RoundedCornerShape(999.dp))
@@ -348,6 +337,8 @@ internal fun PlayOverlay(controller: GameController, helpOpen: Boolean = false, 
             val top = when {
                 // On a tablet the gap between the partner's card and yours, level with the side seats, is free.
                 roomy && model.phase == GamePhase.PLAYING -> spots[1].y.dp - 20.dp
+                // On a phone on its side the trick takes the middle, so they go above the partner, beside the score.
+                landscape && !roomy && width >= 600.dp -> aboveScore.dp + 5.dp
                 landscape -> height * 0.24f
                 pending != null || model.phase == GamePhase.BIDDING || model.phase == GamePhase.CHOOSING_TRUMP -> height * 0.30f
                 else -> height * 0.62f
@@ -359,7 +350,7 @@ internal fun PlayOverlay(controller: GameController, helpOpen: Boolean = false, 
                 // Our own note would land on the prompt, which already says where the bid stands.
                 if (note.seat != 0 || pending == null) {
                     key(note.seat, note.text) {
-                        BidNoteAt(note.text, spots[note.seat], note.seat, ring, landscape, width, height, insetLeft, insetRight, onLand = controller::thump)
+                        BidNoteAt(note.text, spots[note.seat], note.seat, ring, landscape, width, height, onLand = controller::thump)
                     }
                 }
             }
@@ -369,7 +360,17 @@ internal fun PlayOverlay(controller: GameController, helpOpen: Boolean = false, 
         }
 
         controller.abandonedName?.let { name ->
-            AbandonPanel(name, controller, Modifier.align(Alignment.TopCenter).padding(top = height * 0.06f).width(minOf(width * 0.86f, 420.dp)))
+            // Where our own card goes, so the others' and the score stay in sight: on one line where the window is short,
+            // between the side seats' names, or in a small window as wide as that and close to the hand.
+            val line = height <= SHORT_LANDSCAPE || landscape
+            val betweenNames = width - (seated[3].x.dp + 56.dp) * 2
+            val cramped = line && betweenNames < 370.dp
+            AbandonPanel(
+                name, controller, line,
+                Modifier.align(Alignment.BottomCenter)
+                    .padding(bottom = height - raisedTop - if (cramped) 12.dp else 0.dp)
+                    .widthIn(max = if (cramped) width - 16.dp else if (line) betweenNames else minOf(width * 0.86f, 420.dp)),
+            )
         }
         }
 
@@ -562,15 +563,25 @@ private fun secondsLeft(deadline: Long?): Int? {
 @Composable
 private fun turnClock(deadline: Long?): Int? = secondsLeft(deadline)?.takeIf { it <= TURN_CLOCK_SECONDS }
 
+/** Under a player's name, where "choosing trump" doesn't fit: the line at the bottom says it in full. */
+private fun seatWord(phase: GamePhase): String = if (phase == GamePhase.CHOOSING_TRUMP) "choosing…" else turnWord(phase) + "…"
+
 private fun turnWord(phase: GamePhase): String = when (phase) {
     GamePhase.BIDDING -> "bidding"
     GamePhase.CHOOSING_TRUMP -> "choosing trump"
     else -> "playing"
 }
 
-/** The tools for the hand either side of whose turn it is. The result cards speak for themselves, so the turn is quiet then. */
+private val WORDS_FROM = 72.dp     // past the edge, the sort button and a gap either side of the words
+private val WORDS_BESIDE = 112.dp  // what "Your turn · 10" needs beside the hand
+
+/**
+ * The tools for the hand either side of whose turn it is. The result cards speak for themselves, so the turn is quiet
+ * then. In landscape the hand comes down to here, from [handLeft] on, so the words keep beside it: next to the tools, or
+ * above them where that is too narrow ([above]).
+ */
 @Composable
-private fun BottomBar(controller: GameController, landscape: Boolean, modifier: Modifier, sortOpen: Boolean, emoteOpen: Boolean, onSort: () -> Unit, onEmote: () -> Unit) {
+private fun BottomBar(controller: GameController, handLeft: Dp?, above: Boolean, modifier: Modifier, sortOpen: Boolean, emoteOpen: Boolean, onSort: () -> Unit, onEmote: () -> Unit) {
     val model = controller.uiModel
     val pending = model.pendingRequest
     val clock = if (pending != null) turnClock(controller.turnDeadline) else null
@@ -591,34 +602,38 @@ private fun BottomBar(controller: GameController, landscape: Boolean, modifier: 
         controller.statusText == "Dealing…" && model.hand.isNotEmpty() -> ""
         else -> controller.statusText
     }
-    Row(modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(44.dp)) {
-            if (controller.canArrange) {
-                RoundButton(onSort, "Sort your hand", "sort", sortOpen) { SortIcon() }
+    val words = @Composable { widest: Dp ->
+        FlowRow(Modifier.widthIn(max = widest), itemVerticalAlignment = Alignment.CenterVertically) {
+            Txt(
+                status,
+                Modifier.testTag("status"),
+                size = if (yourTurn) 20 else 15,
+                weight = if (yourTurn) FontWeight.W600 else FontWeight.W400,
+                color = if (yourTurn) Green else Ink,
+                opacity = if (yourTurn) 1f else 0.75f,
+                align = if (handLeft != null) TextAlign.Start else TextAlign.Center,
+                maxLines = if (above) 3 else 2,
+            )
+            if (clock != null) {
+                Txt(" · $clock", Modifier.testTag("turn-clock"), size = 20, weight = FontWeight.W600, color = Red)
             }
         }
-        // In landscape the fan comes down to here, so the words keep beside it.
-        Box(Modifier.weight(1f).padding(horizontal = 8.dp), contentAlignment = if (landscape) Alignment.CenterStart else Alignment.Center) {
-            if (status.isNotEmpty()) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Txt(
-                        status,
-                        Modifier.testTag("status").widthIn(max = if (landscape) 150.dp else 280.dp),
-                        size = if (yourTurn) 20 else 15,
-                        weight = if (yourTurn) FontWeight.W600 else FontWeight.W400,
-                        color = if (yourTurn) Green else Ink,
-                        opacity = if (yourTurn) 1f else 0.75f,
-                        maxLines = 2,
-                    )
-                    if (clock != null) {
-                        Txt(" · $clock", Modifier.testTag("turn-clock"), size = 20, weight = FontWeight.W600, color = Red)
-                    }
+    }
+    Column(modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 14.dp)) {
+        if (above && handLeft != null && status.isNotEmpty()) words(handLeft - 12.dp - 8.dp)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(44.dp)) {
+                if (controller.canArrange) {
+                    RoundButton(onSort, "Sort your hand", "sort", sortOpen) { SortIcon() }
                 }
             }
-        }
-        Box(Modifier.size(44.dp)) {
-            if (model.phase != GamePhase.FINISHED) {
-                RoundButton(onEmote, "Send a reaction", "emote", emoteOpen) { BasicText("🙂", Modifier.wordless(), style = TextStyle(fontSize = 20.sp, color = Color.Black)) }
+            Box(Modifier.weight(1f).padding(horizontal = 8.dp), contentAlignment = if (handLeft != null) Alignment.CenterStart else Alignment.Center) {
+                if (!above && status.isNotEmpty()) words(handLeft?.let { minOf(it - WORDS_FROM, 150.dp) } ?: 280.dp)
+            }
+            Box(Modifier.size(44.dp)) {
+                if (model.phase != GamePhase.FINISHED) {
+                    RoundButton(onEmote, "Send a reaction", "emote", emoteOpen) { BasicText("🙂", Modifier.wordless(), style = TextStyle(fontSize = 20.sp, color = Color.Black)) }
+                }
             }
         }
     }
@@ -741,7 +756,7 @@ private fun SeatMarker(controller: GameController, seat: Int, spot: Spot, ring: 
     val profile = playerProfile(member, model.members, model.names)
     val active = model.activePlayer == seat
     val small = ring < PORTRAIT_RING
-    val cx = seatCentre(spot, ring, screenWidth, insetLeft, insetRight)
+    val cx = spot.x.dp
     val top = spot.y.dp - ring / 2
 
     Box(
@@ -779,7 +794,9 @@ private fun SeatMarker(controller: GameController, seat: Int, spot: Spot, ring: 
     // Upright, the trump card is on the same line, in the corner.
     val corner = if (!landscape && model.finalBid != null) 60.dp else 8.dp
     val partnerEnds = crowd?.let { it.x.dp - callReach(ring, LocalDensity.current.fontScale) } ?: (screenWidth - insetRight - corner)
-    val nameWidth = if (partner) (partnerEnds - beside).coerceIn(0.dp, 180.dp) else if (small) 72.dp else 96.dp
+    // The side seats' names spread as far as the screen's edge lets them.
+    val toEdge = minOf(cx - insetLeft, screenWidth - insetRight - cx)
+    val nameWidth = if (partner) (partnerEnds - beside).coerceIn(0.dp, 180.dp) else ((toEdge - 4.dp) * 2).coerceIn(if (small) 72.dp else 96.dp, 140.dp)
     val nameX = if (partner) beside else cx.coerceIn(insetLeft + nameWidth / 2, screenWidth - insetRight - nameWidth / 2) - nameWidth / 2
     Txt(
         profile.displayName,
@@ -808,7 +825,7 @@ private fun SeatMarker(controller: GameController, seat: Int, spot: Spot, ring: 
         // A call takes over from this when it lands, beside the ring.
         val turnWidth = 110.dp
         Txt(
-            turnWord(model.phase) + "…",
+            seatWord(model.phase),
             if (partner) {
                 Modifier.absoluteOffset(cx - ring / 2 - 8.dp - turnWidth, centreY - 10.dp).width(turnWidth).unread()
             } else {
@@ -2090,14 +2107,27 @@ private fun HandChip(swing: Int) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AbandonPanel(name: String, controller: GameController, modifier: Modifier) {
-    Panel(modifier, fill = PaperLight, padding = 14.dp, entering = true) {
-        Txt("$name abandoned the match.", Modifier.readFirst(), size = 19, opacity = 0.85f)
-        Spacer(Modifier.size(10.dp))
-        // Side by side when they both fit, and one over the other on a narrow phone.
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            PaperButton("Replace with a bot", { controller.resolveAbandon(AbandonChoice.REPLACE) }, Modifier.testTag("abandon-replace"), size = 17, horizontal = 10.dp)
-            PaperButton("End the match", { controller.resolveAbandon(AbandonChoice.CLOSE) }, Modifier.testTag("abandon-close"), size = 17, color = Red, horizontal = 10.dp)
+private fun AbandonPanel(name: String, controller: GameController, line: Boolean, modifier: Modifier) {
+    val size = if (line) 16 else 17
+    val beside = if (line) 8.dp else 10.dp
+    val said = @Composable { Txt("$name abandoned the match.", Modifier.readFirst(), size = size, opacity = 0.85f) }
+    val answers = @Composable {
+        PaperButton("Replace with a bot", { controller.resolveAbandon(AbandonChoice.REPLACE) }, Modifier.testTag("abandon-replace"), size = size, horizontal = beside)
+        PaperButton("End the match", { controller.resolveAbandon(AbandonChoice.CLOSE) }, Modifier.testTag("abandon-close"), size = size, color = Red, horizontal = beside)
+    }
+    if (line) {
+        Panel(modifier, fill = PaperLight, padding = 4.dp, entering = true) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f, fill = false).padding(start = 8.dp)) { said() }
+                answers()
+            }
+        }
+    } else {
+        Panel(modifier, fill = PaperLight, padding = 8.dp, entering = true) {
+            said()
+            Spacer(Modifier.size(6.dp))
+            // Side by side when they both fit, and one over the other on a narrow phone.
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(8.dp)) { answers() }
         }
     }
 }
@@ -2148,8 +2178,8 @@ private val NOTE_HEIGHT = 42.dp
  * clear of it (promptRoom).
  */
 @Composable
-private fun BidNoteAt(text: String, spot: Spot, seat: Int, ring: Dp, landscape: Boolean, screenWidth: Dp, screenHeight: Dp, insetLeft: Dp, insetRight: Dp, onLand: () -> Unit) {
-    val centre = seatCentre(spot, ring, screenWidth, insetLeft, insetRight)
+private fun BidNoteAt(text: String, spot: Spot, seat: Int, ring: Dp, landscape: Boolean, screenWidth: Dp, screenHeight: Dp, onLand: () -> Unit) {
+    val centre = spot.x.dp
     val (x, y) = when {
         seat == 0 && landscape -> spot.x.dp - NOTE_WIDTH / 2 to spot.y.dp - 4.dp
         // Just above the fan, where our own bid panel was.

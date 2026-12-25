@@ -65,16 +65,17 @@ static void test_trick_fit(void)
     static const float sizes[][2] = {{360, 640}, {390, 844}, {430, 932}, {844, 390}, {1280, 800}, {673, 841}, {700, 700}};
     for (size_t i = 0; i < sizeof sizes / sizeof *sizes; i++) {
         float w = sizes[i][0], h = sizes[i][1];
-        TableLayout base = table_layout(w, h), l = table_fitted_layout(w, h, 0);
+        TableLayout base = table_layout(w, h), l = table_fitted_layout(w, h, 0, 0);
         float ring = l.seats[2].y, partner = l.played[2].y, ours = l.played[0].y;
         CHECK(partner - ring < ours - partner);
         CHECK(partner > ring + l.marker / 2);
         CHECK(partner < base.played[2].y);
         CHECK(ours <= base.played[0].y);
-        float middle = (partner + ours) / 2;
+        /* level with the middle, or in a short window a little above it: Reveal trump goes under them */
+        float middle = (partner + ours) / 2, level = l.seats[1].y;
+        CHECK(h > 500 ? fabsf(level - middle) < 0.01f : level <= middle + 0.01f && level > middle - 20);
         for (int seat = 1; seat <= 3; seat += 2) {
-            CHECK(fabsf(l.seats[seat].y - middle) < 0.01f);
-            CHECK(fabsf(l.played[seat].y - middle) < 0.01f);
+            CHECK(l.seats[seat].y == level && l.played[seat].y == level);
             CHECK(l.seats[seat].x == base.seats[seat].x && l.played[seat].x == base.played[seat].x);
         }
         CHECK(l.seats[2].x == base.seats[2].x && l.seats[2].y == base.seats[2].y);
@@ -96,6 +97,88 @@ static void test_trick_fit(void)
     }
 }
 
+/* Left, top, right and bottom of a card that is on the table, in CSS pixels. */
+static void card_box(const Table *t, const char *name, float b[4])
+{
+    TablePose pose;
+    TablePoint q[4];
+    CHECK(table_pose(t, table_card_index(name), &pose));
+    table_card_corners(t, &pose, q);
+    float density = t->view_w / t->css_w;
+    b[0] = b[1] = 1e9f;
+    b[2] = b[3] = -1e9f;
+    for (int i = 0; i < 4; i++) {
+        b[0] = fminf(b[0], q[i].x / density);
+        b[1] = fminf(b[1], q[i].y / density);
+        b[2] = fmaxf(b[2], q[i].x / density);
+        b[3] = fmaxf(b[3], q[i].y / density);
+    }
+}
+
+static bool apart(const float a[4], const float b[4], float gap)
+{
+    return a[2] + gap <= b[0] || b[2] + gap <= a[0] || a[3] + gap <= b[1] || b[3] + gap <= a[1];
+}
+
+/* A phone on its side shows one trick: four cards round the middle, big enough to read, clear of each other, the
+ * rings, the hand and Reveal trump, and each still on its player's side. */
+static void test_sideways_trick(void)
+{
+    static const float sizes[][3] = {{832, 384, 47}, {640, 360, 0}, {640, 360, 47}, {800, 360, 0}, {915, 412, 0}, {932, 430, 0}, {450, 400, 0}, {412, 440, 0}, {960, 600, 0}, {1280, 800, 0}};
+    static const char *trick[] = {"spades-J", "spades-9", "spades-A", "spades-K"};
+    for (size_t i = 0; i < sizeof sizes / sizeof *sizes; i++) {
+        float w = sizes[i][0], h = sizes[i][1];
+        static Table t;
+        table_init(&t);
+        char line[64];
+        snprintf(line, sizeof line, "cutout 0 %g", sizes[i][2]);
+        table_command(&t, line);
+        table_command(&t, "motion 0");
+        table_resize(&t, w * 2, h * 2, 2);
+        table_command(&t, "hand hearts-7 hearts-8 hearts-Q hearts-K hearts-10 hearts-A hearts-9");
+        table_update(&t, 1);
+        float b[4][4], hand[4], raised[4];
+        for (int seat = 0; seat < 4; seat++) {
+            snprintf(line, sizeof line, "place %d %s", seat, trick[seat]);
+            table_command(&t, line);
+        }
+        table_update(&t, 2);
+        card_box(&t, "hearts-K", hand);
+        for (int seat = 0; seat < 4; seat++) {
+            card_box(&t, trick[seat], b[seat]);
+            for (int other = 0; other < seat; other++)
+                CHECK(apart(b[seat], b[other], 8));
+            for (int ring = 1; ring < 4; ring++) {
+                TablePoint at = t.layout.seats[ring];
+                float r[4] = {at.x - 26, at.y - 26, at.x + 26, at.y + 26};
+                CHECK(apart(b[seat], r, 8));
+            }
+        }
+        CHECK(b[0][3] + 8 <= hand[1]);
+        CHECK(fabsf(t.layout.played[1].x + t.layout.played[3].x - w) < 0.01f);
+        CHECK(fabsf(t.layout.seats[1].x + t.layout.seats[3].x - w) < 0.01f);
+        CHECK(b[3][2] < w / 2 && b[1][0] > w / 2);
+        if (h <= 430 && w > h) {
+            CHECK(b[1][0] - b[3][2] < 150);
+            CHECK(b[3][3] - b[3][1] > 50);
+        }
+
+        /* Reveal trump, at most 150 wide, 8 above a raised card. */
+        table_command(&t, "legal hearts-K");
+        table_update(&t, 3);
+        card_box(&t, "hearts-K", hand);
+        table_tap(&t, hand[0] + hand[2], hand[1] + hand[3], true);
+        CHECK(t.last_tap.result == TABLE_TAP_RAISED);
+        table_update(&t, 4);
+        card_box(&t, "hearts-K", raised);
+        CHECK(raised[1] >= t.layout.raised_top - 0.01f);
+        CHECK(raised[1] < t.layout.raised_top + 5);
+        float reveal[4] = {w / 2 - 75, t.layout.raised_top - 8 - 44, w / 2 + 75, t.layout.raised_top - 8};
+        for (int seat = 1; seat < 4; seat++)
+            CHECK(apart(b[seat], reveal, 7.9f));
+    }
+}
+
 /* A cutout pushes the score down: the partner stays clear of it, and the trick follows them. */
 static void test_cutout(void)
 {
@@ -103,28 +186,38 @@ static void test_cutout(void)
     static const float tops[] = {0, 24, 48, 76};
     for (size_t i = 0; i < sizeof sizes / sizeof *sizes; i++) {
         float w = sizes[i][0], h = sizes[i][1];
-        TableLayout plain = table_fitted_layout(w, h, 0);
+        TableLayout plain = table_fitted_layout(w, h, 0, 0);
         for (size_t k = 0; k < sizeof tops / sizeof *tops; k++) {
-            TableLayout l = table_fitted_layout(w, h, tops[k]);
-            if (w > h || plain.seats[2].y - 33 >= tops[k] + 59) {
+            TableLayout l = table_fitted_layout(w, h, tops[k], 0);
+            if (w > h || plain.seats[2].y - 33 >= tops[k] + 59 + 12) {
                 CHECK(!memcmp(&l, &plain, sizeof l));  /* the score has room, or is off to the side */
             } else {
-                CHECK(l.seats[2].y - 33 >= tops[k] + 59 - 0.01f);
+                CHECK(l.seats[2].y - 33 >= tops[k] + 59 + 12 - 0.01f);
             }
             CHECK(l.played[2].y > l.seats[2].y + l.marker / 2);
-            CHECK(l.played[0].y - l.played[2].y > 100);
-            CHECK(fabsf(l.seats[1].y - (l.played[0].y + l.played[2].y) / 2) < 0.01f);
+            CHECK(l.played[0].y - l.played[2].y > (w > h ? 80 : 100));
             Table t;
             table_init(&t);
             char line[32];
-            snprintf(line, sizeof line, "top %g", tops[k]);
+            snprintf(line, sizeof line, "cutout %g 0", tops[k]);
             table_command(&t, line);
             table_resize(&t, w * 2, h * 2, 2);
             CHECK(!memcmp(&t.layout, &l, sizeof l));
         }
     }
-    /* what most phones have now moves nobody */
-    CHECK(table_fitted_layout(411, 891, 50).seats[2].y == table_layout(411, 891).seats[2].y);
+    /* a small one moves nobody */
+    CHECK(table_fitted_layout(411, 891, 30, 0).seats[2].y == table_layout(411, 891).seats[2].y);
+
+    /* On a phone on its side, both side seats move in from it, whichever side it's on, and the trick stays put. */
+    TableLayout plain = table_fitted_layout(832, 384, 0, 0), hole = table_fitted_layout(832, 384, 0, 47);
+    CHECK(hole.seats[3].x - 35 >= 47);  /* half a name */
+    CHECK(fabsf(hole.seats[3].x + hole.seats[1].x - 832) < 0.01f);
+    CHECK(!memcmp(plain.played, hole.played, sizeof plain.played));
+    static Table t;
+    table_init(&t);
+    table_command(&t, "cutout 0 47");
+    table_resize(&t, 832 * 2, 384 * 2, 2);
+    CHECK(!memcmp(&t.layout, &hole, sizeof hole));
 }
 
 static void test_names(void)
@@ -567,6 +660,21 @@ static void test_shadow(void)
     CHECK(shadow_y > top + (bottom - top) * 0.5f);
     CHECK(shadow_y < bottom);
 
+    /* On a phone on its side, a card of the trick lies on its shadow: only a sliver shows below it. */
+    table_resize(&t, 832 * 2, 384 * 2, 2);
+    table_command(&t, "place 3 clubs-K");
+    table_update(&t, 11);
+    TablePose played_card;
+    CHECK(table_pose(&t, table_card_index("clubs-K"), &played_card));
+    TableShadow under = table_card_shadow(&t, &played_card, NULL, false, 0);
+    table_card_corners(&t, &played_card, corners);
+    const float *m = under.clip.m;
+    float sw = m[15] - m[3] / 2 - m[7] / 2;
+    float left = ((m[12] - m[0] / 2 - m[4] / 2) / sw * 0.5f + 0.5f) * t.css_w, low = ((m[13] - m[1] / 2 - m[5] / 2) / sw * 0.5f + 0.5f) * t.css_h;
+    CHECK(fabsf(left - corners[0].x / 2) < 3);
+    CHECK(low > corners[0].y / 2 && low < corners[0].y / 2 + 9);
+
+    table_resize(&t, 1080, 2340, 2.81f);
     /* A card still flying far from the one it lies over keeps its whole shadow. */
     TablePose far = second;
     far.position.x += 5;
@@ -729,6 +837,7 @@ int main(void)
     test_layout();
     test_cutout();
     test_trick_fit();
+    test_sideways_trick();
     test_names();
     test_projection();
     test_deal_and_trick();

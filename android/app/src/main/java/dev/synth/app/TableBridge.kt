@@ -52,11 +52,12 @@ object TableBridge {
 
     /**
      * Where the table puts each seat for a view [width] by [height] dp (table_fitted_layout in native/src/table.c):
-     * x and y of seats 1, 2 and 3, then of our card. The overlay draws the rings there, so they line up with the
-     * cards. [top] is what is kept free above the score, which the table has to be told as well (the `top` command).
+     * x and y of seats 1, 2 and 3, then of our card, and the highest a raised card of the hand reaches. The overlay
+     * draws the rings there, so they line up with the cards. [top] and [side] are what the camera's cutout takes, which
+     * the table has to be told as well (the `cutout` command).
      * The activity loads the native libraries before any table is shown.
      */
-    fun layout(width: Float, height: Float, top: Float): FloatArray = nativeLayout(width, height, top)
+    fun layout(width: Float, height: Float, top: Float, side: Float): FloatArray = nativeLayout(width, height, top, side)
 
     /** Left, top, right and bottom, in dp, of each card in a hand of [count] in such a view (table_fan_bounds). */
     fun fan(width: Float, height: Float, count: Int): FloatArray = nativeFan(width, height, count)
@@ -90,7 +91,7 @@ object TableBridge {
     private external fun nativeDiagnostics(): String
 
     @JvmStatic
-    private external fun nativeLayout(width: Float, height: Float, top: Float): FloatArray
+    private external fun nativeLayout(width: Float, height: Float, top: Float, side: Float): FloatArray
 
     @JvmStatic
     private external fun nativeFan(width: Float, height: Float, count: Int): FloatArray
