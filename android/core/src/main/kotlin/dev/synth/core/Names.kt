@@ -38,3 +38,9 @@ fun initial(name: String): String = firstCharacters(name.trim(), 1).uppercase()
 
 /** Whether [name] is one a player gave, rather than nothing or the word shown for it. */
 fun isRealName(name: String): Boolean = name.trim().lowercase() !in setOf("", "player", "guest")
+
+/** A table's name as its player's name and the rest, "'s table #k7x". Only the first may be shortened: the number tells tables apart. */
+fun tableNameParts(room: String): Pair<String, String> {
+    val end = room.lastIndexOf("'s table #").takeIf { it >= 0 } ?: room.length
+    return room.take(end) to room.drop(end)
+}

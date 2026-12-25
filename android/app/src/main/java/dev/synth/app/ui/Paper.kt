@@ -11,9 +11,11 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.BoxWithConstraintsScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -54,6 +56,7 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.synth.app.R
+import dev.synth.core.tableNameParts
 
 // The web overlay's palette and shapes (app/index.html), kept as one small kit so no screen reaches for Material.
 internal val Ink = Color(0xFF3B2F2A)
@@ -112,12 +115,43 @@ internal fun sans(
 private val JOINED = Regex("[\u0590-\u109F\u1780-\u1CFF\uA8E0-\uA8FF\uFB50-\uFEFF]")
 private fun spaced(text: String, spacing: Float): Float = if (JOINED.containsMatchIn(text)) 0f else spacing
 
+/** [size], or as much smaller as [text] needs to fit on one line of [room], but never below [least]. */
+@Composable
+internal fun sizeToFit(text: String, room: Dp, size: Int, least: Int, weight: FontWeight = FontWeight.W400, spacing: Float = 0.4f): Int {
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    return remember(text, room, size, least, weight, spacing, density) {
+        val most = with(density) { room.toPx() }
+        (size downTo least + 1).firstOrNull {
+            measurer.measure(text, serif(it, weight, spacing = spaced(text, spacing)), softWrap = false, density = density).size.width <= most
+        } ?: least
+    }
+}
+
 /** A player's initial, made smaller when it is a wide one, such as ക്ഷ, so it stays inside its [ring]. */
 @Composable
 internal fun Initial(text: String, ring: Dp, size: Int, color: Color, modifier: Modifier = Modifier) {
-    val width = rememberTextMeasurer().measure(text, serif(size, FontWeight.W600, spacing = 0f)).size.width
-    val room = with(LocalDensity.current) { ring.toPx() * 0.62f }
-    Txt(text, modifier, size = if (width > room) (size * room / width).toInt() else size, weight = FontWeight.W600, color = color, spacing = 0f)
+    val fitted = sizeToFit(text, ring * 0.62f, size, least = 1, weight = FontWeight.W600, spacing = 0f)
+    Txt(text, modifier, size = fitted, weight = FontWeight.W600, color = color, spacing = 0f)
+}
+
+/** A player's name: smaller when it is a long one, and on a second line where it is too long even then. */
+@Composable
+internal fun NameTxt(name: String, size: Int, least: Int) {
+    BoxWithConstraints { Txt(name, size = sizeToFit(name, sizeNow().width, size, least), maxLines = 2) }
+}
+
+/** A table's name on one line, made smaller first. A long one then loses the end of its player's name, never its number. */
+@Composable
+internal fun TableName(room: String, size: Int, least: Int, modifier: Modifier = Modifier, weight: FontWeight = FontWeight.W400, color: Color = Ink) {
+    val (player, number) = tableNameParts(room)
+    BoxWithConstraints(modifier.readAs(room)) {
+        val fitted = sizeToFit(room, sizeNow().width, size, least, weight)
+        Row {
+            Txt(player, Modifier.weight(1f, fill = false).alignByBaseline(), size = fitted, weight = weight, color = color, maxLines = 1)
+            Txt(number, Modifier.alignByBaseline(), size = fitted, weight = weight, color = color, maxLines = 1)
+        }
+    }
 }
 
 @Composable

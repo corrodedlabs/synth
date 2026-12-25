@@ -179,7 +179,8 @@ member into a name everywhere, so pass them the names. The player's own is in th
 names nobody to a host alone at a new table. The app sends its own with `set-name` ahead of
 `connect-user`, and again when it changes, without a new connection. The email keeps its random ID whatever the name:
 that is the player. A table is opened under the name the server answers with. `characters` (`Names.kt`) counts length
-as the server does. `scrubPlayers` takes names out of whatever goes to Sentry, so give it any new source of them.
+as the server does. Show a table's name with `TableName` (`ui/Paper.kt`): a long one loses the end of its player's
+name, never the number that tells tables apart. `scrubPlayers` takes names out of whatever goes to Sentry, so give it any new source of them.
 
 ## The protocol version
 
