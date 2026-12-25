@@ -37,7 +37,7 @@ await page.goto(URL);
 await page.waitForSelector("#play-online", { state: "visible", timeout: 15000 });
 await page.fill("#player-name", `Responsive-${Date.now().toString(36).slice(-5)}`);
 await page.click("#friends-button");
-await page.click('.mode-card[data-target="6"]');
+await page.click('.mode-card[data-target="2"]');
 await page.click("#create-button");
 await page.waitForSelector("#lobby-panel:not(.hidden)", { timeout: 15000 });
 for (let count = 2; count <= 4; count++) {
@@ -85,7 +85,7 @@ const score = await page.evaluate(() => ({
 }));
 check(
   "from the first deal the score has a circle for each point the match is played to",
-  score.target === 2 && score.circles.every((count) => count === score.target),
+  score.target === 2 && score.circles.every((count) => count === 2),
   score
 );
 const dealAnnouncement = await page.evaluate(() => {

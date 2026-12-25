@@ -3409,6 +3409,11 @@ input {
     #lobby-hint {
       display: none;
     }
+    /* the last button keeps above the message at the foot */
+    #lobby-panel {
+      grid-template-rows: auto minmax(0, 1fr);
+      row-gap: 10px;
+    }
   }
   /* A long host's name takes the title to two lines, and the buttons under it reach the foot,
      where the message goes: while it's up, the line under the title steps aside for it. */

@@ -127,21 +127,23 @@ await checkFits("#help-panel", "help panel");
 await shot("02-help");
 await tapControl("#help-close");
 
-// no name yet: the message that asks for it keeps clear of the frame round the box, and of the button
+// no name yet: the message that asks for it keeps clear of the red line under the box, and of the button
 await tapControl("#play-online");
 await page.waitForSelector("#name-error:not(.hidden)");
 const nameError = await page.evaluate(() => {
   const box = document.getElementById("player-name");
-  const { outlineWidth, outlineOffset } = getComputedStyle(box);
+  const { outlineStyle } = getComputedStyle(box);
+  const line = 1.5; // the shadow that thickens the box's lower border
   const words = document.createRange();
   words.selectNodeContents(document.getElementById("name-error"));
   const { top, bottom } = words.getBoundingClientRect();
   return {
-    above: top - box.getBoundingClientRect().bottom - parseFloat(outlineWidth) - parseFloat(outlineOffset),
+    frame: outlineStyle,
+    above: top - box.getBoundingClientRect().bottom - line,
     below: document.getElementById("play-online").getBoundingClientRect().top - bottom,
   };
 });
-check(`the message about the name is clear of what's round it (${JSON.stringify(nameError)})`, nameError.above >= 4 && nameError.below >= 4);
+check(`the message about the name is clear of what's round it (${JSON.stringify(nameError)})`, nameError.frame === "none" && nameError.above >= 4 && nameError.below >= 4);
 
 // lobby
 await page.fill("#player-name", "Phone");
