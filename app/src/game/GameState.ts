@@ -20,6 +20,7 @@ import {
 } from "../ui/HudModel";
 import { Announcer } from "../ui/Announcer";
 import { HandButtons } from "../ui/HandButtons";
+import { fitNames } from "../ui/fitName";
 import { inSentence } from "../ui/nameText";
 import { playerProfile } from "../ui/PlayerProfile";
 import { contractWords, handCardName, newsOf, tableWords, whyNot } from "../ui/spoken";
@@ -571,6 +572,7 @@ export class GameState {
       label.classList.add("visible");
     }
     this.positionSeatAnchors();
+    fitNames(document);
     this.setActiveSeat(this.model.activePlayer);
   }
 
@@ -587,6 +589,7 @@ export class GameState {
       if (avatar) avatar.textContent = profile.avatar;
     }
     this.positionSeatAnchors();
+    fitNames(document);
     this.setActiveSeat(this.model.activePlayer);
     this.syncHud();
   }

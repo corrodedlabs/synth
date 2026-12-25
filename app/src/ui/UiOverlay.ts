@@ -10,6 +10,7 @@ import type { HandResultCopy } from "./HudModel";
 import { inSentence, limitName, monogram } from "./nameText";
 import { memberDisplayName, playerProfile } from "./PlayerProfile";
 import type { PlayerProfile } from "./PlayerProfile";
+import { fitNames } from "./fitName";
 import { FocusKeeper } from "./FocusKeeper";
 import { suitGlyph } from "./ScoreHud";
 
@@ -303,6 +304,7 @@ export class UiOverlay {
     // Next frame: the seats move to their new places in a listener of their own.
     window.addEventListener("resize", () =>
       requestAnimationFrame(() => {
+        fitNames(this.uiLayer);
         this.makeRoomForPrompt();
         this.keepOffCards();
       })
@@ -1007,6 +1009,7 @@ export class UiOverlay {
     this.leaveTableButton.textContent = model.isHost ? "Close table" : "Leave table";
 
     this.show(this.lobbyPanel);
+    fitNames(this.seatList);
     // the button pressed went with the old list
     if (wasInList) {
       const next = this.seatList.querySelector<HTMLElement>("button:not(.kick-button):not(:disabled)");

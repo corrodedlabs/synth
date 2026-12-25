@@ -693,22 +693,27 @@ input {
   transition-duration: 120ms;
 }
 
-/* A long name takes a second line, rather than losing its end or leaving the screen.
-   The side seats have little room; the partner has the width of the table. */
+/* A long name takes a second line, rather than losing its end or leaving the screen. It breaks between words:
+   fitNames (fitName.ts) makes a word that is too wide smaller. The padding is for the tall letters of some
+   scripts, which a line this close would cut. */
+#seat-list .player-display-name,
+.seat-name-label .player-display-name {
+  margin: -4px 0;
+  padding: 4px 0;
+  white-space: normal;
+}
+.seat-name-label .player-display-name {
+  line-height: 1.05;
+}
+/* The side seats have little room; the partner has the width of the table. */
 #seat-label-1 .player-copy,
 #seat-label-3 .player-copy {
   width: max-content;
   max-width: 120px;
 }
-#seat-label-1 .player-display-name,
-#seat-label-3 .player-display-name {
-  overflow: visible;
-  line-height: 1.05;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
 #seat-label-2 .player-copy {
-  max-width: min(260px, calc(100vw - 24px));
+  width: max-content;
+  text-align: left;
 }
 /* Where a prompt can't fit between the seats and the hand they make room, until it closes. */
 #seat-label-1,
@@ -2307,11 +2312,6 @@ input {
   gap: 5px;
   max-width: 100%;
 }
-#seat-list .player-display-name {
-  overflow: visible;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
 #seat-list .bot-tag {
   border: none;
   padding: 0;
@@ -2947,16 +2947,8 @@ input {
     top: auto;
     bottom: 50%;
     left: calc(50% + 41px);
-    /* as wide as the name, up to the edge: "anywhere" would otherwise shrink it to one letter a line */
-    width: max-content;
     max-width: calc(50vw - 52px);
     transform: none;
-  }
-  #seat-label-2 .player-display-name {
-    overflow: visible;
-    line-height: 1.05;
-    white-space: normal;
-    overflow-wrap: anywhere;
   }
   #seat-label-2 .partner-tag {
     top: calc(50% + 3px);

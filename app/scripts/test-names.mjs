@@ -55,12 +55,22 @@ const shot = async (page, name) => {
   await sleep(700);
   await page.screenshot({ path: `${SHOTS}/${name}-${width}x${height}.png` });
 };
-// no name past the window's edge, on another name, or with the tops or tails of its letters cut off
+// no name past the window's edge, on another name, broken inside a word, or with the tops or tails of its letters cut off
 const fits = (page, selector) =>
   page.evaluate((s) => {
     const boxes = [...document.querySelectorAll(s)].filter((e) => e.offsetParent).map((e) => ({ e, r: e.getBoundingClientRect() }));
     const wrong = boxes.filter(({ r }) => r.left < -1 || r.right > innerWidth + 1 || r.width === 0).map(({ e }) => `off the page: ${e.textContent}`);
     for (const { e } of boxes) if (getComputedStyle(e).overflow !== "visible" && e.scrollHeight > e.clientHeight + 1) wrong.push(`cut: ${e.textContent} ${e.scrollHeight}>${e.clientHeight}`);
+    for (const { e } of boxes) {
+      const text = e.firstChild;
+      for (const word of text.data.matchAll(/\S+/gu)) {
+        const range = document.createRange();
+        range.setStart(text, word.index);
+        range.setEnd(text, word.index + word[0].length);
+        const lines = [...range.getClientRects()].filter((rect) => rect.width > 0);
+        if (lines.some((line) => line.top >= lines[0].bottom - 2)) wrong.push(`broken: ${word[0]}`);
+      }
+    }
     boxes.forEach(({ e, r }, i) => boxes.slice(i + 1).forEach(({ e: f, r: q }) => {
       if (r.left < q.right - 1 && q.left < r.right - 1 && r.top < q.bottom - 1 && q.top < r.bottom - 1) wrong.push(`${e.textContent} on ${f.textContent}`);
     }));
