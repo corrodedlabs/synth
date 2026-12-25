@@ -1527,9 +1527,11 @@ export class GameState {
         // Play online seated us: no lobby, the deal is on its way
         if (this.model.online) this.ui.searchFound();
         else this.ui.updateLobby(this.model, this.session?.email ?? "");
+        this.syncHud(); // the score has a circle for every point this table plays to
         break;
 
       case "MembersChanged":
+        this.syncHud();
         // mid-match this is a seat replacement, not a lobby change
         if (this.model.phase === "lobby" && !this.model.online) {
           this.ui.updateLobby(this.model, this.session?.email ?? "");
