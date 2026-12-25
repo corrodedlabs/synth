@@ -176,9 +176,6 @@ private fun seatSpots(table: FloatArray, width: Dp, height: Dp): List<Spot> {
 private fun fanTopFromBottom(width: Dp, height: Dp): Float =
     if (width > 700.dp) 0.31f else 0.3f + 0.06f * maxOf(0f, width / height - 0.55f)
 
-/** On a phone on its side, the prompts start below the partner's ring. The height is table_layout's top seat. */
-private fun sidewaysPromptTop(height: Dp): Dp = (height * 0.2f).coerceIn(72.dp, 88.dp) + 50.dp
-
 /** promptRoom for this window, from where the table lays the seats and the hand. */
 @Composable
 private fun rememberPromptRoom(width: Dp, height: Dp, spots: List<Spot>, aboveScore: Dp, insetLeft: Dp, insetRight: Dp): PromptRoom {
@@ -264,47 +261,30 @@ internal fun PlayOverlay(controller: GameController, helpOpen: Boolean = false, 
             }
         }
 
-        // In portrait the prompts sit just above the fan, where the player is already looking. A landscape
-        // fan leaves no room there. A phone on its side has none between the seats either, so they hang from
-        // the top, below the partner's ring. A tablet's taller table has its middle free: they sit there,
-        // level with the side seats, as they do on the web.
+        // Just above the hand, where our own card goes once it's played: no raised card reaches it, and the table keeps the
+        // others' cards off it (fit_trick in native/src/table.c).
         val roomy = landscape && height > SHORT_LANDSCAPE
-        val promptTop = when {
-            roomy -> spots[1].y.dp - 60.dp
-            landscape -> sidewaysPromptTop(height)
-            else -> null
-        }
-        val promptPlace = if (promptTop != null) {
-            Modifier.align(Alignment.TopCenter).padding(top = promptTop)
-        } else {
-            Modifier.align(Alignment.BottomCenter).padding(bottom = height * fanTopFromBottom(width, height))
-        }
+        val aboveHand = Modifier.align(Alignment.BottomCenter).padding(bottom = height - raisedTop + 8.dp)
         if (controller.canExpose) {
             PaperButton(
                 "Reveal trump",
                 { controller.exposeTrump() },
-                // In landscape the prompts' place is over the trick, so this one waits beside the fan. On a phone
-                // on its side the fan reaches that far, so it goes above the reactions, clear of the last card.
-                (when {
-                    roomy -> Modifier.align(Alignment.BottomEnd).padding(end = 72.dp + insetRight, bottom = 14.dp)
-                    landscape -> Modifier.align(Alignment.BottomEnd).padding(end = 12.dp + insetRight, bottom = 60.dp)
-                    else -> promptPlace
-                }).testTag("expose-button"),
-                fill = PaperLight.copy(alpha = 0.92f),
+                aboveHand.testTag("expose-button"),
+                fill = Red,
+                color = PaperLight,
                 spacing = 0.6f,
                 horizontal = 22.dp,
             )
         }
         controller.playHint?.takeIf { model.phase == GamePhase.PLAYING }?.let { hint ->
-            val hintPlace = if (promptTop != null) {
-                Modifier.align(Alignment.TopCenter).padding(top = promptTop)
-            } else {
-                Modifier.align(Alignment.BottomCenter).padding(
-                    bottom = height * fanTopFromBottom(width, height) + if (controller.canExpose) 52.dp else 8.dp
-                )
+            val place = when {
+                !controller.canExpose -> aboveHand
+                // The others' cards lie just above the button here, so it goes beside it.
+                landscape && !roomy -> Modifier.align(Alignment.BottomStart).padding(start = width / 2 + 82.dp, bottom = height - raisedTop + 12.dp)
+                else -> aboveHand.padding(bottom = 52.dp)
             }
             Box(
-                hintPlace
+                place
                     .unread()
                     .testTag("play-hint")
                     .background(Ink.copy(alpha = 0.9f), RoundedCornerShape(999.dp))
@@ -350,6 +330,8 @@ internal fun PlayOverlay(controller: GameController, helpOpen: Boolean = false, 
             val top = when {
                 // On a tablet the gap between the partner's card and yours, level with the side seats, is free.
                 roomy && model.phase == GamePhase.PLAYING -> spots[1].y.dp - 20.dp
+                // On a phone on its side the trick takes the middle, so they go above the partner, beside the score.
+                landscape && !roomy && width >= 600.dp -> aboveScore.dp + 5.dp
                 landscape -> height * 0.24f
                 pending != null || model.phase == GamePhase.BIDDING || model.phase == GamePhase.CHOOSING_TRUMP -> height * 0.30f
                 else -> height * 0.62f
