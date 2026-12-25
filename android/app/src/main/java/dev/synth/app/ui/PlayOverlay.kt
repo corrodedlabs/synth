@@ -8,6 +8,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -37,6 +38,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -69,7 +71,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -137,24 +138,15 @@ private val EMOTES = listOf(
     "laugh" to "😂",
     "fire" to "🔥",
 )
-private const val MAX_BID = 28
 private const val LEAVE_ARM_MS = 4_000L
 private const val LEAVE_ARM_READER_MS = 20_000L
 private const val READER_RESULT_SECONDS = 20
 private const val RESULT_HOLD_MS = 700L
 private val SHORT_LANDSCAPE = 550.dp  // seatSpots' and the table's short landscape: a phone on its side
-private val SHORT_PORTRAIT = 700.dp   // below this, the prompts run out of room between the side seats and the fan
 private val SHORT_RESULT = 420.dp     // below this, a phone on its side, the result panels tighten up to fit
-private val TINY_PORTRAIT = 600.dp    // below this, the bids have to get flatter still to leave the side seats showing
-private val BID_MIN_WIDTH = 36.dp     // the narrowest a bid button gets
-private val BID_NARROWEST = 32.dp     // and in the upright layout, where seven of them span the narrowest phone
-private val BID_SIDEWAYS = 540.dp     // a landscape window narrower than this has no room for the stakes beside the bids
-private val BID_LOWEST = 120.dp       // the bids never get flatter than this: they scroll
-private val BID_ONE_ROW = 760.dp      // a landscape screen this wide has room for every bid on one row
 private const val SIDEWAYS_FAN_TOP = 0.74f // a phone on its side: where the fan starts, as a fraction of the height
 private val HANDLE_CLEARANCE = 16.dp  // below a tablet's window handle
-private val PORTRAIT_RING = 66.dp
-private val LANDSCAPE_RING = 52.dp
+private const val BIDDING_HAND = 4     // the auction is over the first four cards
 
 // A text presentation selector keeps the suits in ink rather than emoji colours.
 internal val Suit.glyph: String
@@ -165,9 +157,6 @@ internal val Suit.glyph: String
         Suit.SPADES -> "♠︎"
     }
 private val Suit.ink: Color get() = if (this == Suit.HEARTS || this == Suit.DIAMONDS) Red else Ink
-
-/** Where the table draws each seat, in dp. */
-private data class Spot(val x: Float, val y: Float)
 
 /**
  * The table's own seat points (table_fitted_layout in native/src/table.c), so the rings line up with the cards: the
@@ -191,6 +180,17 @@ private fun fanTopFromBottom(width: Dp, height: Dp): Float =
 /** On a phone on its side, the prompts start below the partner's ring. The height is table_layout's top seat. */
 private fun sidewaysPromptTop(height: Dp): Dp = (height * 0.2f).coerceIn(72.dp, 88.dp) + 50.dp
 
+/** promptRoom for this window, from where the table lays the seats and the hand. */
+@Composable
+private fun rememberPromptRoom(width: Dp, height: Dp, spots: List<Spot>, aboveScore: Dp, insetLeft: Dp, insetRight: Dp): PromptRoom {
+    val fontScale = LocalDensity.current.fontScale
+    return remember(width, height, spots, aboveScore, insetLeft, insetRight, fontScale) {
+        val fan = TableBridge.fan(width.value, height.value, BIDDING_HAND)
+        val fanTop = (0 until BIDDING_HAND).minOf { fan[it * 4 + 1] }.dp
+        promptRoom(width, height, spots, fanTop, fontScale, aboveScore, insetLeft, insetRight)
+    }
+}
+
 private enum class Popover { NONE, MENU, SORT, EMOTE }
 
 /**
@@ -213,7 +213,7 @@ internal fun PlayOverlay(controller: GameController, helpOpen: Boolean = false, 
         // the handle itself: dropping it the caption bar's full height would push it into the partner's seat.
         val handle = if (WindowInsets.captionBar.asPaddingValues().calculateTopPadding() > 0.dp) HANDLE_CLEARANCE else 0.dp
         val aboveScore = (inset.calculateTopPadding() + handle).value
-        val spots = remember(width, height, aboveScore) { seatSpots(width.value, height.value, aboveScore) }
+        val seated = remember(width, height, aboveScore) { seatSpots(width.value, height.value, aboveScore) }
         LaunchedEffect(aboveScore) { controller.keepFreeAboveScore(aboveScore) }
         val showingResult = model.phase == GamePhase.HAND_FINISHED || model.phase == GamePhase.FINISHED
         var popover by remember { mutableStateOf(Popover.NONE) }
@@ -232,15 +232,22 @@ internal fun PlayOverlay(controller: GameController, helpOpen: Boolean = false, 
         val insetRight = inset.calculateRightPadding(LayoutDirection.Ltr)
         val safe = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.displayCutout)
 
+        // For the auction, the seats give way to the prompts where there is too little room for both.
+        val room = rememberPromptRoom(width, height, seated, aboveScore.dp, insetLeft, insetRight)
+        val auction = model.phase == GamePhase.BIDDING || model.phase == GamePhase.CHOOSING_TRUMP
+        val aside by animateFloatAsState(if (auction) 1f else 0f, if (LocalReduceMotion.current) snap() else tween(360), label = "seats-aside")
+        val spots = room.seats(seated, aside, width, insetLeft, insetRight)
+        val ring = if (landscape || room.crowded) LANDSCAPE_RING else PORTRAIT_RING
+
         Box(Modifier.fillMaxSize().behind(popover != Popover.NONE)) {
         if (!showingResult && model.hand.size + model.playedCards.size > 0) {
-            val partner = spots[2].y.dp + (if (landscape) LANDSCAPE_RING else PORTRAIT_RING) / 2
+            val partner = spots[2].y.dp + ring / 2
             TableReader(controller, width, height, tableTop = partner, tableBottom = height * (if (landscape) SIDEWAYS_FAN_TOP else 1 - fanTopFromBottom(width, height)))
         }
         // A result card covers the middle of the table, so the names would only peek out around it.
         if (!showingResult) {
             for (seat in 1..3) {
-                SeatMarker(controller, seat, spots[seat], landscape, width, insetLeft, insetRight)
+                SeatMarker(controller, seat, spots[seat], ring, landscape, width, insetLeft, insetRight, crowd = if (room.crowded && auction) spots[1] else null)
             }
         }
         val hudAlpha by animateFloatAsState(
@@ -304,47 +311,30 @@ internal fun PlayOverlay(controller: GameController, helpOpen: Boolean = false, 
                 SansTxt(hint, size = 14, weight = FontWeight.W500, color = PaperLight, maxLines = 1)
             }
         }
-        // A small split-screen window can be wider than tall and still too narrow for the sideways bids. The upright
-        // ones go there from below the score down to the fan, over the seats, and scroll if need be.
-        val cramped = landscape && width < BID_SIDEWAYS
-        val crampedTop = 78.dp
         when (pending) {
-            is PendingRequest.Bid -> BidPanel(
-                minBid = pending.minBid,
-                opening = model.bidsPlaced == 0,
-                holder = model.highBidder?.takeIf { it != 0 }?.let { model.seatNames?.getOrNull(it) },
-                matchUs = model.matchUs,
-                matchThem = model.matchThem,
-                matchTarget = model.matchTarget,
-                landscape = landscape && !cramped,
-                score = !cramped,  // the one at the top still shows, and there's no room to say it twice
-                rowHeight = when {
-                    landscape -> if (width < BID_ONE_ROW) 40.dp else 42.dp
-                    height < TINY_PORTRAIT -> 34.dp
-                    height < SHORT_PORTRAIT -> 40.dp
-                    else -> 42.dp
-                },
-                modifier = if (cramped) Modifier.align(Alignment.TopCenter).padding(top = crampedTop) else promptPlace,
-                maxWidth = width,
-                maxHeight = when {
-                    cramped -> height * SIDEWAYS_FAN_TOP - crampedTop
-                    promptTop != null -> height - promptTop - 8.dp
-                    else -> height * (1 - fanTopFromBottom(width, height)) - 8.dp
-                }.coerceAtLeast(BID_LOWEST),
-                onBid = controller::bid,
-                onPass = controller::pass,
-            )
+            is PendingRequest.Bid -> PromptPlace(room) {
+                BidPanel(
+                    minBid = pending.minBid,
+                    opening = model.bidsPlaced == 0,
+                    holder = model.highBidder?.takeIf { it != 0 }?.let { model.seatNames?.getOrNull(it) },
+                    room = room,
+                    onBid = controller::bid,
+                    onPass = controller::pass,
+                )
+            }
             PendingRequest.Trump -> if (flyingTrump == null) {
-                TrumpPanel(promptPlace, pickScale(width, height, landscape), onSuit = {
-                    flyingTrump = it
-                    controller.chooseTrump(it)
-                })
+                PromptPlace(room) {
+                    TrumpPanel(pickScale(room), onSuit = {
+                        flyingTrump = it
+                        controller.chooseTrump(it)
+                    })
+                }
             }
             else -> Unit
         }
 
         flyingTrump?.let { suit ->
-            FlyingTrump(suit, pickScale(width, height, landscape), width, height, promptTop, onDone = {
+            FlyingTrump(suit, pickScale(room), width, room, onDone = {
                 flyingTrump = null
                 controller.thump()
             })
@@ -364,13 +354,12 @@ internal fun PlayOverlay(controller: GameController, helpOpen: Boolean = false, 
             }
             MomentBanner(moment.title, moment.detail, Modifier.align(Alignment.TopCenter).padding(top = top))
         }
-        if (model.phase == GamePhase.BIDDING || model.phase == GamePhase.CHOOSING_TRUMP) {
+        if (auction) {
             controller.bidNotes.forEach { note ->
                 // Our own note would land on the prompt, which already says where the bid stands.
-                // In a cramped window all of them would: the prompt covers the seats.
-                if ((note.seat != 0 || pending == null) && !(cramped && pending != null)) {
+                if (note.seat != 0 || pending == null) {
                     key(note.seat, note.text) {
-                        BidNoteAt(note.text, spots[note.seat], note.seat, landscape, width, height, insetLeft, insetRight, onLand = controller::thump)
+                        BidNoteAt(note.text, spots[note.seat], note.seat, ring, landscape, width, height, insetLeft, insetRight, onLand = controller::thump)
                     }
                 }
             }
@@ -743,15 +732,15 @@ private fun MenuPanel(controller: GameController, modifier: Modifier, onHelp: ()
 /**
  * `.seat-name-label`: the ensō with the player's face in it and their name below. Drawn here rather than by
  * the table so it keeps clear of a cutout and of the result cards. The ring breathes on their turn and the
- * face pops when they make a call.
+ * face pops when they make a call. [crowd] is the right seat while it shares the partner's row.
  */
 @Composable
-private fun SeatMarker(controller: GameController, seat: Int, spot: Spot, landscape: Boolean, screenWidth: Dp, insetLeft: Dp, insetRight: Dp) {
+private fun SeatMarker(controller: GameController, seat: Int, spot: Spot, ring: Dp, landscape: Boolean, screenWidth: Dp, insetLeft: Dp, insetRight: Dp, crowd: Spot?) {
     val model = controller.uiModel
     val member = model.seatMembers?.getOrNull(seat) ?: return
     val profile = playerProfile(member, model.members, model.names)
     val active = model.activePlayer == seat
-    val ring = if (landscape) LANDSCAPE_RING else PORTRAIT_RING
+    val small = ring < PORTRAIT_RING
     val cx = seatCentre(spot, ring, screenWidth, insetLeft, insetRight)
     val top = spot.y.dp - ring / 2
 
@@ -780,7 +769,7 @@ private fun SeatMarker(controller: GameController, seat: Int, spot: Spot, landsc
         contentAlignment = Alignment.Center,
     ) {
         BrushedEnso(active)
-        SeatFace(profile, controller.bidNotes.firstOrNull { it.seat == seat }?.text, controller.trickWin?.takeIf { it.seat == seat }?.key, landscape)
+        SeatFace(profile, controller.bidNotes.firstOrNull { it.seat == seat }?.text, controller.trickWin?.takeIf { it.seat == seat }?.key, small)
     }
     // The partner's name and "partner" sit right of their ring, and their turn word left of it, so their card can
     // lie just under the ring and read as theirs. The side seats keep their names below the ring.
@@ -789,7 +778,8 @@ private fun SeatMarker(controller: GameController, seat: Int, spot: Spot, landsc
     val beside = cx + ring / 2 + 8.dp
     // Upright, the trump card is on the same line, in the corner.
     val corner = if (!landscape && model.finalBid != null) 60.dp else 8.dp
-    val nameWidth = if (partner) (screenWidth - insetRight - corner - beside).coerceAtMost(180.dp) else if (landscape) 72.dp else 96.dp
+    val partnerEnds = crowd?.let { it.x.dp - callReach(ring, LocalDensity.current.fontScale) } ?: (screenWidth - insetRight - corner)
+    val nameWidth = if (partner) (partnerEnds - beside).coerceIn(0.dp, 180.dp) else if (small) 72.dp else 96.dp
     val nameX = if (partner) beside else cx.coerceIn(insetLeft + nameWidth / 2, screenWidth - insetRight - nameWidth / 2) - nameWidth / 2
     Txt(
         profile.displayName,
@@ -822,7 +812,7 @@ private fun SeatMarker(controller: GameController, seat: Int, spot: Spot, landsc
             if (partner) {
                 Modifier.absoluteOffset(cx - ring / 2 - 8.dp - turnWidth, centreY - 10.dp).width(turnWidth).unread()
             } else {
-                Modifier.absoluteOffset(nameX, top + ring + if (landscape) 21.dp else 23.dp).width(nameWidth).unread()
+                Modifier.absoluteOffset(nameX, top + ring + if (small) 21.dp else 23.dp).width(nameWidth).unread()
             },
             size = 15,
             weight = FontWeight.W600,
@@ -833,11 +823,8 @@ private fun SeatMarker(controller: GameController, seat: Int, spot: Spot, landsc
     }
 }
 
-private fun seatCentre(spot: Spot, ring: Dp, screenWidth: Dp, insetLeft: Dp, insetRight: Dp): Dp =
-    spot.x.dp.coerceIn(insetLeft + ring / 2 + 2.dp, screenWidth - insetRight - ring / 2 - 2.dp)
-
 @Composable
-private fun SeatFace(profile: PlayerProfile, call: String?, won: Long?, landscape: Boolean) {
+private fun SeatFace(profile: PlayerProfile, call: String?, won: Long?, small: Boolean) {
     // `seat-avatar-speak`
     val scale = remember { Animatable(1f) }
     val turn = remember { Animatable(0f) }
@@ -863,9 +850,9 @@ private fun SeatFace(profile: PlayerProfile, call: String?, won: Long?, landscap
         rotationZ = turn.value
     }
     if (profile.isBot) {
-        BasicText(profile.avatar, modifier, style = TextStyle(fontSize = (if (landscape) 19 else 23).sp, color = Color.Black))
+        BasicText(profile.avatar, modifier, style = TextStyle(fontSize = (if (small) 19 else 23).sp, color = Color.Black))
     } else {
-        Initial(profile.avatar, if (landscape) LANDSCAPE_RING else PORTRAIT_RING, size = if (landscape) 18 else 21, color = accentColor(profile.accent), modifier = modifier)
+        Initial(profile.avatar, if (small) LANDSCAPE_RING else PORTRAIT_RING, size = if (small) 18 else 21, color = accentColor(profile.accent), modifier = modifier)
     }
 }
 
@@ -975,29 +962,13 @@ private fun ArrangeTile(
 
 // --- bid and trump ---
 
-/** Bids from here on win and lose twice the game points. Words on the panel only: the server keeps the score. */
+/** Bids from here on win and lose twice the game points. Words for a screen reader only: the server keeps the score. */
 private const val BOLD_BID = 20
-private val BID_GAP = 4.dp
-private val SealEdgeInk = Color(0xFF241C18)
-private val SealEdgeRed = Color(0xFF7C2C21)
 private val InkSoft = Color(0xFF6F625B)
 
 private fun stakes(bid: Int) = if (bid >= BOLD_BID) "made +2, failed −2" else "made +1, failed −1"
-private fun stakesBadge(bid: Int) = if (bid >= BOLD_BID) "±2 pts" else "±1 pt"
 private fun fmtScore(n: Int) = if (n < 0) "−${-n}" else "$n"
 
-/** How bold a bid is: 0 up to 19, rising to 1 at 28. */
-private fun heat(bid: Int) = ((bid - (BOLD_BID - 1)).coerceAtLeast(0)).toFloat() / (MAX_BID - (BOLD_BID - 1))
-
-private fun tone(bid: Int) = lerp(Ink, Red, heat(bid))
-
-/**
- * The bid is a decision, not a form. The scale runs from the safe end to the bold one: the low bids are quiet ink,
- * and every step past 19 carries more of the seal's red, with a brush mark where the stakes double. What's picked
- * is filled in, in ink while it's safe and red once it's bold, under what it would win or lose.
- * The lowest bid starts picked. A touch on another bid picks it and a second touch on it bids it, so a slip of
- * the thumb can't bid 28 and the lowest bid is still one touch.
- */
 @Composable
 private fun MatchScorePill(
     matchUs: Int,
@@ -1038,225 +1009,96 @@ private fun MatchScorePill(
     }
 }
 
+/** The room the prompts have. Layout only: it takes no touches. */
 @Composable
-private fun BidPanel(
-    minBid: Int,
-    opening: Boolean,
-    holder: String?,
-    matchUs: Int,
-    matchThem: Int,
-    matchTarget: Int,
-    landscape: Boolean,
-    score: Boolean,
-    rowHeight: Dp,
-    modifier: Modifier,
-    maxWidth: Dp,
-    maxHeight: Dp,
-    onBid: (Int) -> Unit,
-    onPass: () -> Unit,
-) {
+private fun PromptPlace(room: PromptRoom, content: @Composable () -> Unit) {
+    Box(
+        Modifier.absoluteOffset(room.centre - room.width / 2, room.top).size(room.width, room.bottom - room.top),
+        contentAlignment = if (room.betweenSeats) Alignment.Center else Alignment.BottomCenter,
+    ) { content() }
+}
+
+/**
+ * One line that says who holds the bid, Pass at its end, and the numbers. The lowest bid starts picked. A touch on
+ * another picks it, the line asks for a second touch, and that one bids it: a slip of the thumb can't bid 28, and the
+ * lowest bid is still one touch.
+ */
+@Composable
+private fun BidPanel(minBid: Int, opening: Boolean, holder: String?, room: PromptRoom, onBid: (Int) -> Unit, onPass: () -> Unit) {
     val values = (minBid..MAX_BID).toList()
     var chosen by remember(minBid) { mutableStateOf(minBid) }
-    // a touch moved the pick: the stakes line says a second touch bids it
     var picked by remember(minBid) { mutableStateOf(false) }
     var answered by remember(minBid) { mutableStateOf(false) }
-    val bid = { value: Int -> if (!answered) { answered = true; onBid(value) } }
-    val pass = { if (!answered) { answered = true; onPass() } }
-    val label = when {
-        opening -> "Bid"
-        holder != null -> "$holder · ${minBid - 1}"
-        else -> "Beat ${minBid - 1}"
-    }
-    val short = rowHeight < 42.dp
-    val padding = if (short) 6.dp else 9.dp
-    val panelWidth = if (landscape) minOf(maxWidth - 240.dp, 660.dp) else minOf(maxWidth - 24.dp, 440.dp)
-
-    @Composable
-    fun RowScope.tile(value: Int) {
-        BidTile(value, value == chosen, doubles = value == BOLD_BID && minBid < BOLD_BID, rowHeight) {
-            if (value == chosen) bid(value) else { chosen = value; picked = true }
-        }
-    }
-
-    @Composable
-    fun StakesPill(bidValue: Int) {
-        val bold = bidValue >= BOLD_BID
-        val tone = if (bold) Red else InkSoft
-        Box(
-            Modifier
-                .background(tone.copy(alpha = if (bold) 0.12f else 0.08f), RoundedCornerShape(999.dp))
-                .border(1.dp, tone.copy(alpha = if (bold) 0.35f else 0.22f), RoundedCornerShape(999.dp))
-                .padding(horizontal = 8.dp, vertical = 3.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            SansTxt(stakesBadge(bidValue), size = 12, weight = FontWeight.W600, color = tone, spacing = 0.2f, maxLines = 1)
-        }
-    }
-
-    @Composable
-    fun ConfirmBidButton(bidValue: Int, modifier: Modifier = Modifier) {
-        val bold = bidValue >= BOLD_BID
-        Pressable(
-            { bid(bidValue) },
-            modifier.testTag("bid-confirm"),
-            shape = RoundedCornerShape(6.dp),
-            fill = if (bold) Red else Ink,
-            border = if (bold) SealEdgeRed else SealEdgeInk,
-        ) {
-            Txt(
-                "Bid $bidValue",
-                Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                size = 15,
-                weight = FontWeight.W600,
-                color = PaperLight,
-                maxLines = 1,
-            )
-        }
-    }
-
-    @Composable
-    fun Context(modifier: Modifier, align: TextAlign) {
-        if (align == TextAlign.Start) {
-            Row(
-                modifier,
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Txt(label, size = if (short) 16 else 17, weight = FontWeight.W500, align = align, maxLines = 1, spacing = 0.2f)
-                StakesPill(chosen)
+    val answer = { send: () -> Unit -> if (!answered) { answered = true; send() } }
+    Panel(Modifier.width(room.panelWidth(values.size)).heightIn(max = room.bottom - room.top).testTag("bid-panel"), padding = BID_PADDING, entering = true) {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(BID_GAP)) {
+            Row(Modifier.fillMaxWidth().height(BID_HEADER), verticalAlignment = Alignment.CenterVertically) {
+                BidLine(
+                    name = holder.takeIf { !picked && !opening },
+                    words = when {
+                        picked -> "Tap $chosen again"
+                        opening -> "Opening bid"
+                        holder != null -> "holds ${minBid - 1}"
+                        else -> "Beat ${minBid - 1}"
+                    },
+                    Modifier.weight(1f).padding(horizontal = 6.dp).testTag("bid-line"),
+                )
+                if (!opening) PassButton { answer(onPass) }
             }
-        } else {
-            Column(
-                modifier,
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Txt(label, size = if (short) 15 else 16, weight = FontWeight.W500, align = align, maxLines = 1, spacing = 0.2f)
-                StakesPill(chosen)
-                if (picked) ConfirmBidButton(chosen)
-            }
-        }
-    }
-
-    Panel(modifier.width(panelWidth).heightIn(max = maxHeight).testTag("bid-panel"), padding = padding, entering = true) {
-      Column(Modifier.verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
-        if (landscape) {
-            // A phone on its side has little height over the hand: what's at stake stands beside the scale, and
-            // Pass ends its last row.
-            val side = 112.dp
-            val columns = minOf(
-                values.size + if (opening) 0 else 2,
-                ((panelWidth - padding * 2 - side - 8.dp + BID_GAP) / (BID_MIN_WIDTH + BID_GAP)).toInt(),
-            ).coerceAtLeast(1)
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.width(side), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Context(Modifier.fillMaxWidth(), TextAlign.Center)
-                }
-                Spacer(Modifier.width(8.dp))
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(BID_GAP), horizontalAlignment = Alignment.CenterHorizontally) {
-                    MatchScorePill(matchUs, matchThem, matchTarget, compact = true)
-                    val rows = values.chunked(columns)
-                    val passOwnRow = !opening && columns - rows.last().size < 2
-                    rows.forEachIndexed { index, row ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(BID_GAP), verticalAlignment = Alignment.CenterVertically) {
-                            row.forEach { tile(it) }
-                            val spare = columns - row.size
-                            if (index == rows.lastIndex && !opening && !passOwnRow) {
-                                // Pass ends the scale, no wider than three bids.
-                                PassButton(pass, Modifier.weight(minOf(spare, 3).toFloat()).heightIn(min = rowHeight))
-                                if (spare > 3) Spacer(Modifier.weight((spare - 3).toFloat()))
-                            } else if (spare > 0) {
-                                Spacer(Modifier.weight(spare.toFloat()))
-                            }
+            val columns = room.columns(values.size)
+            values.chunked(columns).forEach { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(BID_GAP)) {
+                    row.forEach { value ->
+                        BidTile(value, value == chosen, room.bidHeight) {
+                            if (value == chosen) answer { onBid(value) } else { chosen = value; picked = true }
                         }
                     }
-                    if (passOwnRow) PassButton(pass, Modifier.fillMaxWidth().heightIn(min = rowHeight))
+                    if (row.size < columns) Spacer(Modifier.weight((columns - row.size).toFloat()))
                 }
             }
-            return@Column
         }
-        // Upright: compact match pill, then a single header row (title + stakes on left, confirm/pass on right) over the tile grid.
-        if (score) {
-            MatchScorePill(matchUs, matchThem, matchTarget, compact = true)
-            Spacer(Modifier.size(if (short) 4.dp else 6.dp))
-        }
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Context(Modifier.weight(1f), TextAlign.Start)
-            if (picked) ConfirmBidButton(chosen)
-            if (!opening) PassButton(pass, Modifier.widthIn(min = 64.dp))
-        }
-        Spacer(Modifier.size(if (short) 4.dp else 7.dp))
-        val perRow = ((panelWidth - padding * 2 + BID_GAP) / (BID_NARROWEST + BID_GAP)).toInt().coerceIn(1, 7)
-        values.chunked(perRow).forEach { row ->
-            Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(BID_GAP)) {
-                row.forEach { tile(it) }
-                repeat(perRow - row.size) { Spacer(Modifier.weight(1f)) }
-            }
-        }
-      }
     }
 }
 
-/** One step of the scale: a hand-cut paper tile with an ink foot that gets heavier as the bid gets bolder. */
+/** A long name is cut short, never the number after it. */
 @Composable
-private fun RowScope.BidTile(value: Int, chosen: Boolean, doubles: Boolean, height: Dp, onClick: () -> Unit) {
-    val heat = heat(value)
-    val tone = tone(value)
-    val safe = value < BOLD_BID
-    val text = when {
-        chosen -> PaperLight
-        safe -> InkSoft
-        else -> tone
+private fun BidLine(name: String?, words: String, modifier: Modifier) {
+    Row(modifier.readAs(listOfNotNull(name, words).joinToString(" ")), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        if (name != null) Txt(name, Modifier.weight(1f, fill = false), size = 18, weight = FontWeight.W600, maxLines = 1)
+        Txt(words, size = 18, weight = FontWeight.W600, maxLines = 1)
     }
-    val shape = RoundedCornerShape(topStart = 6.dp, topEnd = 8.dp, bottomEnd = 5.dp, bottomStart = 7.dp)
+}
+
+@Composable
+private fun RowScope.BidTile(value: Int, chosen: Boolean, height: Dp, onClick: () -> Unit) {
     Pressable(
         onClick,
         Modifier
             .weight(1f)
-            .heightIn(min = height)
-            .graphicsLayer { rotationZ = if (chosen) -3f else 0f }
-            .drawBehind {
-                // Where the stakes double: a brush mark in the gap before 20.
-                if (doubles) {
-                    val x = -BID_GAP.toPx() / 2
-                    drawLine(Red.copy(alpha = 0.5f), Offset(x, size.height * 0.2f), Offset(x, size.height * 0.8f), 2.dp.toPx(), StrokeCap.Round)
-                }
-            }
+            .height(height)
             .semantics {
                 selected = chosen
                 contentDescription = "Bid $value, ${stakes(value)}"
                 onClick(if (chosen) "bid $value" else "pick", action = null)
             }
             .testTag("bid-$value"),
-        shape = shape,
-        fill = if (chosen) (if (safe) Ink else tone) else PaperLight,
-        border = if (chosen) Color.Transparent else tone.copy(alpha = 0.35f + heat * 0.3f),
+        shape = RoundedCornerShape(6.dp),
+        fill = if (chosen) Ink else PaperLight,
+        border = if (chosen) Ink else Ink.copy(alpha = 0.3f),
     ) {
-        Column(Modifier.wordless(), horizontalAlignment = Alignment.CenterHorizontally) {
-            Txt("$value", size = if (height < 40.dp) 18 else 20, color = text, spacing = 0f, maxLines = 1)
-            Box(
-                Modifier
-                    .padding(top = 1.dp)
-                    .size(width = 18.dp, height = 1.5.dp + 3.5.dp * heat)
-                    .background(text.copy(alpha = 0.55f), RoundedCornerShape(2.dp)),
-            )
-        }
+        Txt("$value", Modifier.wordless(), size = 20, weight = FontWeight.W600, color = if (chosen) PaperLight else Ink, spacing = 0f, maxLines = 1)
     }
 }
 
 @Composable
-private fun PassButton(onPass: () -> Unit, modifier: Modifier) {
+private fun PassButton(onPass: () -> Unit) {
     Pressable(
         onPass,
-        modifier.defaultMinSize(minHeight = 44.dp).testTag("bid-pass"),
+        Modifier.fillMaxHeight().widthIn(min = 72.dp).testTag("bid-pass"),
         shape = RoundedCornerShape(999.dp),
         border = Ink.copy(alpha = 0.45f),
     ) {
-        Txt("Pass", Modifier.padding(horizontal = 12.dp), size = 20, spacing = 0.4f, maxLines = 1)
+        Txt("Pass", Modifier.padding(horizontal = 14.dp), size = 18, weight = FontWeight.W600, maxLines = 1)
     }
 }
 
@@ -1264,21 +1106,20 @@ private val PICK_W = 72.dp
 private val PICK_H = 106.dp
 private val PICK_GAP = 6.dp
 
-/** How much the trump cards shrink, so that four of them fit across the screen and stop below a side seat's name. */
-private fun pickScale(width: Dp, height: Dp, landscape: Boolean): Float {
-    val across = (width - 24.dp - PICK_GAP * 3) / (PICK_W * 4)
-    val down = when {
-        !landscape -> (height * (1 - fanTopFromBottom(width, height)) - 372.dp) / PICK_H
-        height <= SHORT_LANDSCAPE -> (height * SIDEWAYS_FAN_TOP - sidewaysPromptTop(height) - 30.dp) / PICK_H
-        else -> 1f
-    }
-    return minOf(1f, across, down.coerceAtLeast(0.72f))
+private val PICK_TITLE = 38.dp  // "Choose trump" and the gap below it
+
+/** How much the trump cards shrink, so that four of them fit in the room there is. */
+@Composable
+private fun pickScale(room: PromptRoom): Float {
+    val across = (room.width - PICK_GAP * 3) / (PICK_W * 4)
+    val down = (room.bottom - room.top - PICK_TITLE * LocalDensity.current.fontScale) / PICK_H
+    return minOf(1f, across, down)
 }
 
 /** Four suit cards to choose from, dealt up from the table. */
 @Composable
-private fun TrumpPanel(modifier: Modifier, scale: Float, onSuit: (Suit) -> Unit) {
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+private fun TrumpPanel(scale: Float, onSuit: (Suit) -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Txt("Choose trump", size = 22, opacity = 0.85f)
         Spacer(Modifier.size(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(PICK_GAP)) {
@@ -1308,7 +1149,7 @@ private fun TrumpPanel(modifier: Modifier, scale: Float, onSuit: (Suit) -> Unit)
 
 /** The chosen suit turns face down and goes up to its place in the score, where nobody else can see it. */
 @Composable
-private fun BoxScope.FlyingTrump(suit: Suit, cardScale: Float, width: Dp, height: Dp, promptTop: Dp?, onDone: () -> Unit) {
+private fun BoxScope.FlyingTrump(suit: Suit, cardScale: Float, width: Dp, room: PromptRoom, onDone: () -> Unit) {
     val reduce = LocalReduceMotion.current
     val turn = remember { Animatable(0f) }
     val fly = remember { Animatable(0f) }
@@ -1323,7 +1164,7 @@ private fun BoxScope.FlyingTrump(suit: Suit, cardScale: Float, width: Dp, height
     val pickH = PICK_H * cardScale
     val startX = width / 2 - pickW / 2
     // Where the chosen card sat in the prompt: below its title.
-    val startY = promptTop?.plus(20.dp) ?: (height * (1 - fanTopFromBottom(width, height)) - pickH)
+    val startY = if (room.betweenSeats) (room.top + room.bottom + PICK_TITLE - pickH) / 2 else room.bottom - pickH
     val endX = width - 12.dp - pickW * 0.65f
     val endY = 2.dp
     val p = fly.value
@@ -1381,9 +1222,16 @@ private fun BoxScope.TrumpRevealOverlay(reveal: TrumpReveal, width: Dp, height: 
 
 // --- results ---
 
-/** A quiet wash over the table, and the result on it. Taps it doesn't take still reach what's underneath. */
+private val RESULT_BESIDE = 540.dp    // a short window this wide has the match result's medallion beside the words, not above
+private val RESULT_LOWEST = 300.dp    // the match result never gets flatter than this: it scrolls
+private val MEDALLION = 256.dp
+
+/**
+ * A quiet wash over the table, and the result on it, which gets the height there is before it has to scroll. Taps it
+ * doesn't take still reach what's underneath.
+ */
 @Composable
-private fun BoxScope.ResultStage(height: Dp, fullWash: Boolean = false, content: @Composable () -> Unit) {
+private fun BoxScope.ResultStage(height: Dp, fullWash: Boolean = false, tight: Boolean = height < SHORT_RESULT, content: @Composable (room: Dp) -> Unit) {
     val reduce = LocalReduceMotion.current
     val wash = remember(fullWash) { Animatable(if (reduce) 1f else 0f) }
     LaunchedEffect(fullWash, reduce) {
@@ -1393,22 +1241,26 @@ private fun BoxScope.ResultStage(height: Dp, fullWash: Boolean = false, content:
     }
     val density = LocalDensity.current.density
     val targetAlpha = if (fullWash) 0.96f else 0.76f
+    val tallest = height * 0.94f
+    val margin = if (tight) 12.dp else 24.dp
     Box(Modifier.fillMaxSize().background(PaperLight.copy(alpha = targetAlpha * wash.value)))
-    Column(
-        // The padding is inside the scroller, which would otherwise cut the corners off a tilted seal.
-        Modifier
-            .align(Alignment.Center)
-            .heightIn(max = height * 0.94f)
-            .graphicsLayer {
-                if (fullWash && !reduce) {
-                    alpha = wash.value
-                    translationY = (1f - wash.value) * 16f * density
+    // Above the keyboard, where a player with no name types one: only the window gets shorter, not what is laid out in it.
+    Box(Modifier.fillMaxSize().imePadding(), contentAlignment = Alignment.Center) {
+        Column(
+            // The padding is inside the scroller, which would otherwise cut the corners off a tilted seal.
+            Modifier
+                .heightIn(max = tallest)
+                .graphicsLayer {
+                    if (fullWash && !reduce) {
+                        alpha = wash.value
+                        translationY = (1f - wash.value) * 16f * density
+                    }
                 }
-            }
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 18.dp, vertical = if (height < SHORT_RESULT) 12.dp else 24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) { content() }
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 18.dp, vertical = margin),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) { content(tallest - margin * 2) }
+    }
 }
 
 /** Between hands: a huge seal, what happened, the points flying up to the score, and the host's deal button or a waiting note. */
@@ -1543,7 +1395,8 @@ private fun BoxScope.MatchOverPanel(controller: GameController, width: Dp, heigh
     val model = controller.uiModel
     val won = model.matchWinner == MatchSide.US
     val thump = rememberThump()
-    val tight = height < SHORT_RESULT
+    val tight = height < SHORT_LANDSCAPE
+    val medallion = if (tight) 186.dp else MEDALLION
     val bustBadge = when {
         model.matchTarget > 0 && model.matchThem <= -model.matchTarget -> "THEY BUSTED"
         model.matchTarget > 0 && model.matchUs <= -model.matchTarget -> "BUSTED"
@@ -1620,7 +1473,7 @@ private fun BoxScope.MatchOverPanel(controller: GameController, width: Dp, heigh
                             .clickable(role = Role.Button) { controller.goHome() }
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                     ) {
-                        Txt("Home", size = 19, weight = FontWeight.W600, color = InkSoft)
+                        Txt("Home", size = 19, weight = FontWeight.W600, color = InkSoft, maxLines = 1)
                     }
                 }
             } else {
@@ -1650,34 +1503,25 @@ private fun BoxScope.MatchOverPanel(controller: GameController, width: Dp, heigh
         }
     }
 
-    ResultStage(height, fullWash = true) {
-        if (tight) {
+    ResultStage(height, fullWash = true, tight = tight) { room ->
+        if (tight && width > height && width >= RESULT_BESIDE) {
             Row(
                 Modifier.testTag("match-over").padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(18.dp),
             ) {
-                KintsugiHero(
-                    won = won,
-                    scoreText = scoreText,
-                    bustBadge = bustBadge,
-                    tight = true,
-                    onStamp = thump,
-                )
+                KintsugiHero(won, scoreText, bustBadge, medallion, onStamp = thump)
                 DetailsColumn(Alignment.Start)
             }
         } else {
             Column(
-                Modifier.testTag("match-over").widthIn(max = 350.dp),
+                Modifier.testTag("match-over").widthIn(max = 350.dp).heightIn(max = room.coerceAtLeast(RESULT_LOWEST)),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                KintsugiHero(
-                    won = won,
-                    scoreText = scoreText,
-                    bustBadge = bustBadge,
-                    tight = false,
-                    onStamp = thump,
-                )
+                // The words and buttons take what they need, and the medallion fits in the rest.
+                BoxWithConstraints(Modifier.weight(1f, fill = false)) {
+                    KintsugiHero(won, scoreText, bustBadge, minOf(medallion, sizeNow().height), onStamp = thump)
+                }
                 DetailsColumn(Alignment.CenterHorizontally)
             }
         }
@@ -1703,15 +1547,15 @@ private fun KintsugiHero(
     won: Boolean,
     scoreText: String,
     bustBadge: String?,
-    tight: Boolean,
+    heroSize: Dp,
     onStamp: () -> Unit,
 ) {
     val reduce = LocalReduceMotion.current
-    val heroSize = if (tight) 186.dp else 256.dp
-    val medallionSize = if (tight) 166.dp else 232.dp
-    val cardW = if (tight) 58.dp else 80.dp
-    val cardH = if (tight) 84.dp else 116.dp
-    val fanOffsetX = if (tight) 27f else 38f
+    val scale = heroSize / MEDALLION
+    val medallionSize = 232.dp * scale
+    val cardW = 80.dp * scale
+    val cardH = 116.dp * scale
+    val fanOffsetX = 38f * scale
 
     val discScale = remember(won) { Animatable(if (reduce) 1f else 1.38f) }
     val discAlpha = remember(won) { Animatable(if (reduce) 1f else 0f) }
@@ -1954,7 +1798,7 @@ private fun KintsugiHero(
         // Medallion Disc + Live-Swept Black Sumi-e Enso Marker + Score
         Box(
             Modifier
-                .padding(top = if (tight) 14.dp else 20.dp)
+                .padding(top = 20.dp * scale)
                 .size(medallionSize),
             contentAlignment = Alignment.Center,
         ) {
@@ -2031,7 +1875,7 @@ private fun KintsugiHero(
                     text = scoreText,
                     style = TextStyle(
                         fontFamily = Cormorant,
-                        fontSize = (if (tight) 30 else 40).sp,
+                        fontSize = (40 * scale).sp,
                         fontWeight = FontWeight.W600,
                         letterSpacing = 0.5.sp,
                         brush = scoreBrush,
@@ -2053,7 +1897,7 @@ private fun KintsugiHero(
                     ) {
                         SansTxt(
                             bustBadge,
-                            size = if (tight) 8 else 9,
+                            size = if (scale < 1f) 8 else 9,
                             weight = FontWeight.W700,
                             color = Color(0xFFF9DF9D),
                             spacing = 1.1f,
@@ -2297,16 +2141,14 @@ private fun MomentBanner(title: String, detail: String, modifier: Modifier) {
 
 private val NOTE_WIDTH = 88.dp
 private val NOTE_HEIGHT = 42.dp
-private val NOTE_GAP = 5.dp
 
 /**
  * A bid is a seal that thumps down by its player, and a pass stays quiet. Other players' calls sit beside the
- * ring, on the table's side, as on the web. Nothing else is there during an auction, and on a short phone the
- * prompt comes up to just below the name.
+ * ring, on the table's side, as on the web. Nothing else is there during an auction: the prompts keep
+ * clear of it (promptRoom).
  */
 @Composable
-private fun BidNoteAt(text: String, spot: Spot, seat: Int, landscape: Boolean, screenWidth: Dp, screenHeight: Dp, insetLeft: Dp, insetRight: Dp, onLand: () -> Unit) {
-    val ring = if (landscape) LANDSCAPE_RING else PORTRAIT_RING
+private fun BidNoteAt(text: String, spot: Spot, seat: Int, ring: Dp, landscape: Boolean, screenWidth: Dp, screenHeight: Dp, insetLeft: Dp, insetRight: Dp, onLand: () -> Unit) {
     val centre = seatCentre(spot, ring, screenWidth, insetLeft, insetRight)
     val (x, y) = when {
         seat == 0 && landscape -> spot.x.dp - NOTE_WIDTH / 2 to spot.y.dp - 4.dp

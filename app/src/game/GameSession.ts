@@ -587,9 +587,20 @@ export class GameSession {
     return `${this.displayName}'s table #${persistentTableTag()}`;
   }
 
+  private showNames() {
+    const { seatMembers } = this.callbacks.getModel();
+    this.callbacks.dispatch({
+      _tag: "NamesChanged",
+      names: seatMembers && seatMembers.map((member) => memberDisplayName(member, seatMembers)),
+    });
+  }
+
   private nameAnswered(name: string) {
     if (this.naming > 0 && --this.naming > 0) return; // a newer one is on its way
     this.displayName = name || "Player";
+    // The server tells us our own name only along with a message that has someone else at the table.
+    learnNames([[this.email, this.displayName]]);
+    if (this.inRoom) this.showNames();
     // the table we are at keeps the name it has
     if (!this.inRoom) this.roomName = this.ownTableName();
     this.callbacks.nameSet?.(name, this.typedName);
@@ -995,14 +1006,9 @@ export class GameSession {
     if (!this.inRoom && TABLE_EVENTS.has(event._tag)) return Effect.succeed(false);
     return Effect.gen(this, function* () {
       switch (event._tag) {
-        case "PlayerNames": {
-          const { seatMembers } = this.callbacks.getModel();
-          dispatch({
-            _tag: "NamesChanged",
-            names: seatMembers && seatMembers.map((member) => memberDisplayName(member, seatMembers)),
-          });
+        case "PlayerNames":
+          this.showNames();
           return false;
-        }
 
         case "TableName":
           this.roomName = event.name;

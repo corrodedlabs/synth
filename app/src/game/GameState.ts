@@ -1684,11 +1684,7 @@ export class GameState {
         switch (action.request.kind) {
           case "bid":
             this.ui.status(YOUR_BID);
-            this.ui.showBidPanel(action.request.minBid, this.model.bidsPlaced === 0, this.bidHolder(), {
-              us: this.model.matchUs,
-              them: this.model.matchThem,
-              target: this.model.matchTarget,
-            });
+            this.ui.showBidPanel(action.request.minBid, this.model.bidsPlaced === 0, this.bidHolder());
             this.placeTableMessage(document.querySelector<HTMLElement>("#table-moment.visible"));
             break;
           case "trump":

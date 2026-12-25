@@ -19,14 +19,17 @@ const WIDTHS = [280, 320, 360, 390, 412, 430, 480, 500, 540, 568, 600, 640, 667,
 const HEIGHTS = [320, 360, 375, 390, 412, 480, 500, 550, 551, 600, 650, 651, 699, 700, 724, 767, 768, 800, 844, 915, 1024, 1180];
 // Skip the shapes no window takes: a sliver, or anything under 500 tall that isn't a phone on its side. The
 // smallest of those is 568 wide, and the whole table can't fit a prompt in much less.
+// The sizes the screens were reviewed at that the grid leaves out.
+const REVIEWED = ["320x568", "430x932", "640x400", "768x1024", "1440x900", "1920x1080", "2560x1080"];
+const sized = (text) => {
+  const [width, height] = text.split("x").map(Number);
+  return { width, height };
+};
 const sensible = ({ width, height }) =>
   width / height <= 3 && width / height >= 0.42 && !(height < 500 && (width < 568 || width / height < 1.5));
 const SIZES = process.env.SIZES
-  ? process.env.SIZES.split(",").map((text) => {
-      const [width, height] = text.split("x").map(Number);
-      return { width, height };
-    })
-  : WIDTHS.flatMap((width) => HEIGHTS.map((height) => ({ width, height }))).filter(sensible);
+  ? process.env.SIZES.split(",").map(sized)
+  : [...WIDTHS.flatMap((width) => HEIGHTS.map((height) => ({ width, height }))).filter(sensible), ...REVIEWED.map(sized)];
 
 const browser = await chromium.launch({
   ...(existsSync("/usr/bin/chromium") ? { executablePath: "/usr/bin/chromium" } : { channel: "chrome" }),
@@ -86,10 +89,36 @@ const measure = () =>
       addEl(`seat${seat}-ring`, `#seat-label-${seat} .seat-marker`);
       const name = document.querySelector(`#seat-label-${seat} .player-copy`);
       if (visible(name)) add(`seat${seat}-name`, textBox(name));
+      addEl(`seat${seat}-call`, `#seat-action-${seat}.visible .seal`);
     }
     addEl("partner-tag", "#seat-label-2 .partner-tag");
 
     const faults = [];
+    // The bid panel: one line, with Pass at its end, over one row of numbers or two even ones, none of it cut.
+    // A picked number changes the words and nothing else.
+    const bid = document.getElementById("bid-panel");
+    if (visible(bid)) {
+      const wrong = (piece, by = 0) => faults.push({ kind: "bid-panel", piece, by: Math.round(by) });
+      const within = bid.getBoundingClientRect();
+      const label = document.getElementById("bid-label");
+      const pass = document.getElementById("bid-pass");
+      const chips = [...bid.querySelectorAll(".bid-chip")];
+      const rows = Map.groupBy(chips, (chip) => Math.round(chip.getBoundingClientRect().top));
+      const [first, second] = [...rows.values()].map((row) => row.length);
+      if (rows.size > 2 || (second !== undefined && first - second > 1)) wrong(`rows of ${[...rows.values()].map((row) => row.length)}`);
+      for (const el of [label, pass, ...chips]) {
+        const rect = el.getBoundingClientRect();
+        if (visible(el) && (rect.left < within.left || rect.right > within.right || rect.bottom > within.bottom)) wrong(`${el.id || "a number"} sticks out`);
+      }
+      const holds = label.lastElementChild ?? label;
+      if (textBox(holds).right > (visible(pass) ? pass.getBoundingClientRect().left : within.right)) wrong("the line reaches Pass");
+      if (visible(pass) && pass.getBoundingClientRect().bottom > chips[0].getBoundingClientRect().top) wrong("Pass is not over the numbers");
+      const before = JSON.stringify([bid, pass, ...chips].map((el) => box(el.getBoundingClientRect())));
+      const said = [...label.childNodes];
+      label.replaceChildren("Tap 24 again");
+      if (JSON.stringify([bid, pass, ...chips].map((el) => box(el.getBoundingClientRect()))) !== before) wrong("the second tap's words move it");
+      label.replaceChildren(...said);
+    }
     for (const { name, rect } of promptRects()) {
       if (rect.top < 0 || rect.left < 0 || rect.right > innerWidth || rect.bottom > innerHeight) {
         faults.push({ kind: "off-screen", piece: name, by: 0 });
@@ -127,18 +156,44 @@ await page.evaluate(() => {
 await page.waitForSelector("#search-panel:not(.hidden)", { timeout: 20000 });
 await page.click("#search-bots-now");
 
-// The tallest panel a player can be asked with: a bid to beat, 14 bids on its scale and a Pass. Whoever speaks first here
-// may get fewer, so the rest are added to measure the worst of it.
+// Every shape the bid panel can have: opening it (all 13 numbers, no Pass), a bid to beat with the most numbers
+// left, and with only two. Whoever speaks first here gets one of them, so the panel is set to each in turn, with
+// the longest name on it, and a bid beside every seat.
 await page.waitForFunction(() => window.__game.state().pendingRequest?.kind === "bid", null, { timeout: 90000 });
-await page.evaluate(() => {
-  const chips = document.getElementById("bid-chips");
-  const pass = document.getElementById("bid-pass");
-  const number = () => chips.querySelectorAll(".bid-chip:not(.bid-pass)").length;
-  while (number() < 14) chips.append(document.getElementById("bid-raise").cloneNode(true));
-  while (number() > 14) chips.querySelector(".bid-extra").remove();
-  pass.classList.remove("hidden");
-});
-await sweep("bid");
+for (const [prompt, lowest] of [["bid-opening", 16], ["bid-middle", 17], ["bid-top", 27]]) {
+  await page.evaluate((lowest) => {
+    const panel = document.getElementById("bid-panel");
+    const chips = document.getElementById("bid-chips");
+    const opening = lowest === 16;
+    const bids = 28 - lowest + 1;
+    chips.replaceChildren(
+      ...Array.from({ length: bids }, (_, index) => {
+        const chip = chips.firstElementChild.cloneNode(true);
+        chip.textContent = String(lowest + index);
+        chip.setAttribute("aria-pressed", String(index === 0));
+        return chip;
+      })
+    );
+    panel.style.setProperty("--bids", String(bids));
+    panel.style.setProperty("--bids-in-two-rows", String(bids > 7 ? Math.ceil(bids / 2) : bids));
+    document.getElementById("bid-pass").classList.toggle("hidden", opening);
+    const who = document.createElement("strong");
+    who.textContent = "W".repeat(20);
+    const holds = document.createElement("span");
+    holds.textContent = ` holds ${lowest - 1}`;
+    document.getElementById("bid-label").replaceChildren(...(opening ? ["Opening bid"] : [who, holds]));
+    for (const seat of [1, 2, 3]) {
+      const call = document.getElementById(`seat-action-${seat}`);
+      call.className = opening ? "seat-action" : "seat-action visible raise"; // nobody has called yet
+      const seal = document.createElement("span");
+      seal.className = "seal";
+      seal.textContent = "18";
+      call.replaceChildren(seal);
+    }
+  }, lowest);
+  await page.setViewportSize({ width: 1000, height: 1000 }); // a new size makes room for the new panel
+  await sweep(prompt);
+}
 
 // Bidding the most there is takes the auction, and with it the trump prompt.
 await page.setViewportSize({ width: 390, height: 844 });
@@ -156,6 +211,6 @@ for (const { prompt, size, faults } of report) {
   const worst = faults.toSorted((a, b) => b.by - a.by)[0];
   console.log(`FAULT ${prompt} ${size}: ${worst.piece} by ${worst.by}px${faults.length > 1 ? `, and ${faults.length - 1} more` : ""}`);
 }
-console.log(`${report.length} faulty size${report.length === 1 ? "" : "s"} of ${SIZES.length * 2} measured ${JSON.stringify(counts)}`);
+console.log(`${report.length} faulty size${report.length === 1 ? "" : "s"} of ${SIZES.length * 4} measured ${JSON.stringify(counts)}`);
 if (errors.length) console.log(`console errors: ${JSON.stringify(errors.slice(0, 5))}`);
 process.exit(report.length || errors.length ? 1 : 0);

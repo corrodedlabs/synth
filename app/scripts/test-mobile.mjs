@@ -127,6 +127,22 @@ await checkFits("#help-panel", "help panel");
 await shot("02-help");
 await tapControl("#help-close");
 
+// no name yet: the message that asks for it keeps clear of the frame round the box, and of the button
+await tapControl("#play-online");
+await page.waitForSelector("#name-error:not(.hidden)");
+const nameError = await page.evaluate(() => {
+  const box = document.getElementById("player-name");
+  const { outlineWidth, outlineOffset } = getComputedStyle(box);
+  const words = document.createRange();
+  words.selectNodeContents(document.getElementById("name-error"));
+  const { top, bottom } = words.getBoundingClientRect();
+  return {
+    above: top - box.getBoundingClientRect().bottom - parseFloat(outlineWidth) - parseFloat(outlineOffset),
+    below: document.getElementById("play-online").getBoundingClientRect().top - bottom,
+  };
+});
+check(`the message about the name is clear of what's round it (${JSON.stringify(nameError)})`, nameError.above >= 4 && nameError.below >= 4);
+
 // lobby
 await page.fill("#player-name", "Phone");
 await tapControl("#friends-button");
@@ -375,6 +391,22 @@ if (errors.length) {
   console.log("CONSOLE ERRORS:");
   for (const error of errors) console.log("  " + error);
 }
+// the pages to read: nothing on them may be wider than a phone
+const READING = [
+  "rules", "points", "strategy", "kerala-28-thuruppu", "28-vs-29", "6-player-28", "play-with-friends", "privacy", "hi/rules", "ml/rules",
+];
+for (const width of [320, 360, 390]) {
+  await page.setViewportSize({ width, height: 640 });
+  const wide = [];
+  for (const path of READING) {
+    // by its file: the development server gives the game for a folder
+    await page.goto(new globalThis.URL(`/${path}/index.html`, URL).href);
+    const by = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    if (by > 0 || (await page.locator("main").count()) === 0) wide.push(`${path} by ${by}`);
+  }
+  check(`the reading pages fit ${width}px (${wide.join(", ") || "all"})`, wide.length === 0);
+}
+
 await browser.close();
 if (failures.length || errors.length) {
   console.log(`\n${failures.length} check(s) failed`);

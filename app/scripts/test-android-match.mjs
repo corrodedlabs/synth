@@ -75,6 +75,7 @@ const uiNodes = () => {
       text: node.match(/ text="([^"]*)"/)?.[1] ?? "",
       x: bounds ? (+bounds[1] + +bounds[3]) >> 1 : 0,
       y: bounds ? (+bounds[2] + +bounds[4]) >> 1 : 0,
+      height: bounds ? +bounds[4] - +bounds[2] : 0, // only the part on screen counts
     };
   });
 };
@@ -178,6 +179,22 @@ const browserActs = () =>
     }
     return { phase: model.phase, pending, us: model.matchUs, them: model.matchThem, winner: model.matchWinner };
   });
+
+// The result at the window sizes that are short of room, in dp: phones on their side and split screens.
+const checkResultSizes = async () => {
+  for (const [width, height] of [[932, 430], [915, 412], [640, 360], [450, 400], [412, 440], [360, 640]]) {
+    adb("shell", "wm", "size", `${width * 2}x${height * 2}`);
+    adb("shell", "wm", "density", "320");
+    await sleep(3000);
+    const nodes = uiNodes();
+    const dp = (node) => (node?.height ?? 0) / 2;
+    const again = dp(nodes.find((n) => n.id === "match-play-again"));
+    const home = dp(nodes.find((n) => n.text === "Home"));
+    check(again >= 44 && home >= 20 && home <= 30,
+      `the result at ${width}x${height} shows both buttons whole, Home on one line (${again} and ${home} dp high)`);
+    shot(`5-match-over-${width}x${height}`);
+  }
+};
 
 // --- the match ---
 
@@ -362,6 +379,7 @@ try {
   check((us === web.us && them === web.them) || (us === web.them && them === web.us), `both saw the same score (${phone.match}, ${web.us}-${web.them})`);
   check(phone.winner !== "null" && web.winner !== null, "both saw a winner");
   check(hasTag("match-over"), "the phone shows the match-over screen");
+  await checkResultSizes();
   check(phoneCardsPlayed > 0, `the phone played ${phoneCardsPlayed} cards by touch`);
   if (!ONLINE) check(dropped && backgrounded, "the drop and the background both happened");
 
@@ -375,6 +393,7 @@ try {
   shot("failure");
 } finally {
   engineLog?.kill();
+  run("shell", "wm size reset; wm density reset");
   await browser.close();
 }
 process.exit(failed ? 1 : 0);
