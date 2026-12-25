@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -762,13 +763,15 @@ private fun StandingsScreen(
         // Otherwise only the list does. Large type fills the panel sooner.
         val typing = height < STANDINGS_LOWEST * (if (WindowInsets.ime.getBottom(density) > 0) density.fontScale else 1f)
         Box(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = height), contentAlignment = Alignment.Center) {
-        Panel(Modifier.fillMaxWidth(0.92f).widthIn(max = 460.dp).then(if (typing) Modifier else Modifier.heightIn(max = minOf(height, 660.dp))), padding = 18.dp) {
-            Row(
+        Panel(Modifier.widthIn(max = 500.dp).fillMaxWidth(0.92f).then(if (typing) Modifier else Modifier.heightIn(max = minOf(height, 660.dp))), padding = 18.dp) {
+            // Large text on a small phone leaves no room for the switch beside the title, and it goes under it.
+            FlowRow(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
-                Txt("Standings", size = 26, weight = FontWeight.W500, align = TextAlign.Start)
+                Txt("Standings", Modifier.padding(end = 12.dp), size = 26, weight = FontWeight.W500, align = TextAlign.Start)
                 StandingsWindowToggle(window, onWindow)
             }
             Spacer(Modifier.size(12.dp))
@@ -1085,7 +1088,6 @@ private fun StandingRow(row: StandingsRow, last: Boolean) {
                     size = 14,
                     opacity = 0.64f,
                     align = TextAlign.Start,
-                    maxLines = 1,
                 )
             }
             Row(
@@ -1142,7 +1144,7 @@ private fun standingsAccentColor(name: String): Color {
 }
 
 private fun formatStandingsMeta(played: Int, won: Int, handsWon: Int): String {
-    val handsLabel = if (handsWon == 1) "1 hand" else "$handsWon hands"
+    val handsLabel = if (handsWon == 1) "1\u00A0hand" else "$handsWon\u00A0hands"
     if (played <= 0) {
         return if (handsWon > 0) "$handsLabel won" else "No matches yet"
     }
@@ -1351,7 +1353,7 @@ private fun ReconnectingScreen(controller: GameController) {
     val pulse = rememberInfiniteTransition(label = "reconnect")
     val titleAlpha by pulse.animateFloat(1f, 0.45f, infiniteRepeatable(tween(1_100), RepeatMode.Reverse), label = "title")
     PaperScreen("Connection lost", Modifier.testTag("reconnecting-screen")) {
-        Panel(Modifier.fillMaxWidth(0.86f).widthIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+        Panel(Modifier.widthIn(max = 490.dp).fillMaxWidth(0.86f).verticalScroll(rememberScrollState())) {
             Txt("Connection lost", Modifier.alpha(titleAlpha), size = 22, weight = FontWeight.W500)
             Spacer(Modifier.size(10.dp))
             Txt(
@@ -1375,7 +1377,7 @@ private fun ReconnectingScreen(controller: GameController) {
 @Composable
 private fun PlayingElsewhereScreen(controller: GameController) {
     PaperScreen("Playing on another device", Modifier.testTag("elsewhere-screen")) {
-        Panel(Modifier.fillMaxWidth(0.86f).widthIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+        Panel(Modifier.widthIn(max = 490.dp).fillMaxWidth(0.86f).verticalScroll(rememberScrollState())) {
             Txt("Playing on another device", size = 22, weight = FontWeight.W500)
             Spacer(Modifier.size(10.dp))
             Txt("Your game is open on another device. You can carry on there, or here.", size = 19, opacity = 0.85f)
