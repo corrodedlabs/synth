@@ -2123,18 +2123,20 @@ export class UiOverlay {
   }
 
   // The in-game escape hatches (leave + emotes): visible only while a
-  // match is in progress.
+  // match is in progress. Every deal says so again, which mustn't undo the
+  // first of the two presses that leave.
   setLeaveMatchVisible(visible: boolean) {
-    this.disarmLeaveMatch();
+    if (visible === this.leaveMatchButton.classList.contains("hidden")) this.disarmLeaveMatch();
     this.leaveMatchButton.classList.toggle("hidden", !visible);
     this.emoteButton.classList.toggle("hidden", !visible);
     if (!visible) this.hide(this.emoteStrip);
   }
 
   // The match HUD shows from the first deal until we're back at the home page.
+  // Later deals leave an open menu alone: someone may be using it.
   setInMatch(inMatch: boolean) {
+    if (this.uiLayer.classList.contains("in-match") !== inMatch) this.closePopovers();
     this.uiLayer.classList.toggle("in-match", inMatch);
-    this.closePopovers();
   }
 
   setArrangeAvailable(available: boolean, trumpKnown: boolean) {

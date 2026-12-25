@@ -2,7 +2,7 @@
 // Hand 1 runs to the between-hands panel (the host gets the deal button,
 // the guest a waiting note, match scores mirror); a guest's nextHand() is
 // inert; the host's click deals hand 2 (table resets, match HUD and seat
-// names persist, hand number bumps); after hand 2 the match score has
+// names persist, hand number bumps, a menu someone has open stays open); after hand 2 the match score has
 // accumulated; the guest then leaves with the corner button (two-step
 // confirm) — the leaver gets a working start screen, the host is asked
 // about the abandoned seat, replaces it with a bot, and plays hand 3 on;
@@ -168,7 +168,16 @@ check(
   (await state(guest)).phase === "hand-finished" && (await state(host)).phase === "hand-finished"
 );
 
-// --- the host deals hand 2 with a real click ---
+// --- the host deals hand 2 with a real click, while the guest thinks about leaving ---
+await guest.click("#menu-button");
+await guest.evaluate(() => {
+  const button = document.getElementById("leave-match");
+  new MutationObserver(() => {
+    if (button.classList.contains("armed")) window.__armedAt = performance.now();
+    else window.__armedFor = performance.now() - window.__armedAt;
+  }).observe(button, { attributes: true, attributeFilter: ["class"] });
+});
+await guest.click("#leave-match");
 await host.click("#next-hand");
 for (const [label, page] of [["host", host], ["guest", guest]]) {
   await page.waitForFunction(() => window.__game.state().handNumber === 2, undefined, { timeout: 20000 });
@@ -180,6 +189,12 @@ for (const [label, page] of [["host", host], ["guest", guest]]) {
   check(`${label} result panel is gone`, !(await visible(page, "result-panel")));
 }
 await host.screenshot({ path: `${SHOTS}/03-hand2-host.png` });
+check("the deal leaves the guest's menu open", await visible(guest, "menu-panel"));
+await guest.waitForFunction(() => window.__armedFor !== undefined, undefined, { timeout: 15000 });
+const armedFor = await guest.evaluate(() => Math.round(window.__armedFor));
+check(`and the first click still counts for its 4 seconds (${armedFor} ms)`, armedFor >= 3900);
+await guest.keyboard.press("Escape");
+check("Escape closes the menu", !(await visible(guest, "menu-panel")));
 
 // --- hand 2 → the match score accumulates ---
 const [host2, guest2] = await Promise.all([
@@ -204,7 +219,7 @@ await guest.click("#menu-button"); // leaving lives in the menu now
 await guest.click("#leave-match");
 const armedText = await guest.evaluate(() => document.getElementById("leave-match").textContent);
 check(`first click only arms the button ("${armedText}")`, armedText.includes("abandon"));
-check("still in the match after one click", (await state(guest)).phase === "hand-finished");
+check("still in the match after one click", (await state(guest)).phase !== "idle");
 await guest.click("#leave-match");
 await guest.waitForFunction(() => window.__game.state().phase === "idle", undefined, { timeout: 5000 });
 check("leaver lands back on the start screen", await visible(guest, "start-screen"));
@@ -249,8 +264,11 @@ check(
 check("each bot seat renders an avatar", botPresentation.avatarCount === 3);
 
 // --- the match carries on: the host deals and plays hand 3 vs three bots ---
-await host.waitForSelector("#next-hand:not(.hidden)", { timeout: 10000 });
-await host.click("#next-hand");
+// The host's page deals by itself after 5 seconds, which can come before the guest has left.
+if ((await state(host)).handNumber === 2) {
+  await host.waitForSelector("#next-hand:not(.hidden)", { timeout: 10000 });
+  await host.click("#next-hand");
+}
 await host.waitForFunction(() => window.__game.state().handNumber === 3, undefined, {
   timeout: 20000,
 });
