@@ -1488,7 +1488,8 @@ export class UiOverlay {
         : target > 0 && ourGamePoints <= -target
           ? "BUSTED"
           : "";
-    const scoreStr = `${scoreText(ourGamePoints)} – ${scoreText(theirGamePoints)}`;
+    // a dash between them would read as another minus sign
+    const scoreStr = `${scoreText(ourGamePoints)} : ${scoreText(theirGamePoints)}`;
 
     const rays = document.createElement("div");
     rays.className = weWon ? "ks-rays" : "ks-rays hidden";
@@ -1528,6 +1529,7 @@ export class UiOverlay {
     overlay.className = "ks-score-overlay";
     const scoreEl = document.createElement("div");
     scoreEl.className = weWon ? "ks-score-text" : "ks-score-text loss";
+    scoreEl.classList.toggle("below-zero", ourGamePoints < 0 || theirGamePoints < 0);
     scoreEl.textContent = scoreStr;
     overlay.append(scoreEl);
     if (bustLabel) {

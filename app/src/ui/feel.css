@@ -12,6 +12,7 @@
   --paper-mid: #f7f1e7;
   --paper-dark: #efe5d8;
   --line: rgba(59, 47, 42, 0.22);
+  --veil: rgba(247, 241, 231, 0.88); /* over the screen behind a dialog */
   --ring: 66px;
   --vh: 1vh;
 }
@@ -206,6 +207,7 @@ input {
 
 /* ------------------------------------------------------------- top bar */
 
+/* The sides are as wide as each other where there's room, so the score keeps over the partner and the hand. */
 #top-bar {
   position: absolute;
   top: calc(6px + env(safe-area-inset-top));
@@ -213,7 +215,7 @@ input {
   right: calc(12px + env(safe-area-inset-right));
   z-index: 47;
   display: grid;
-  grid-template-columns: 44px minmax(0, 1fr) 72px;
+  grid-template-columns: minmax(44px, 1fr) auto minmax(72px, 1fr);
   column-gap: 8px;
   align-items: start;
   pointer-events: none;
@@ -281,7 +283,7 @@ input {
   grid-template-columns: auto minmax(64px, 1fr) auto;
   align-items: center;
   gap: 6px;
-  width: min(210px, 100%);
+  width: clamp(124px, calc(100vw - 184px), 206px); /* what the bar's sides leave it */
   color: var(--ink);
 }
 #hand-progress svg {
@@ -1349,6 +1351,7 @@ input {
   font-weight: 700;
   letter-spacing: 0.5px;
   line-height: 1;
+  white-space: nowrap;
   padding-bottom: 4px;
   background: linear-gradient(180deg, #fff6da 0%, #e7bf6c 55%, #b8872f 100%);
   -webkit-background-clip: text;
@@ -1356,6 +1359,10 @@ input {
   filter: drop-shadow(0 2px 4px rgba(34, 14, 10, 0.45));
   opacity: 0;
   animation: ksScorePunch 340ms cubic-bezier(0.22, 1.2, 0.36, 1) 320ms forwards;
+}
+/* A minus sign takes the room a smaller size gives back: the score keeps inside the disc's gold edge. */
+.ks-score-text.below-zero {
+  font-size: 34px;
 }
 .ks-score-text.loss {
   background: linear-gradient(180deg, #f7efe2 0%, #d5c7b2 100%);
@@ -1907,6 +1914,7 @@ input {
   justify-items: center;
   flex: none;
   gap: 0;
+  margin-bottom: 8px;
   font-size: 14px;
   color: var(--ink-soft);
 }
@@ -1950,18 +1958,22 @@ input {
     max-width: min(330px, calc(100vw - 32px));
   }
 }
+/* The red line is the frame here: one round the box would lie on the ring above it. */
+#ui-layer #player-name:focus-visible {
+  outline: none;
+}
 #player-name:focus,
 #player-name.invalid {
   border-bottom-color: var(--red);
-  border-bottom-width: 2px;
+  box-shadow: 0 1.5px 0 var(--red);
 }
 #player-name.invalid::placeholder {
   color: var(--red);
   opacity: 0.85;
 }
-/* Clear of the frame round the box, which reaches 5px out from it, and of the button below. */
+/* Clear of the red line under the name, and of the button below. */
 #name-error {
-  margin: 11px 0 6px;
+  margin: 0 0 6px;
   font-size: 14px;
   color: var(--red);
   text-align: center;
@@ -2014,46 +2026,60 @@ input {
   cursor: default;
   opacity: 0.6;
 }
+/* The big buttons, cut from paper by hand. The rough edge is on a layer of its own, behind the words: on an
+   ordinary screen it would tear the letters too. */
 #play-online,
 #friends-button,
 #create-button,
-#start-game {
+#start-game,
+#search-bots-now {
+  --face: var(--red);
+  --edge: var(--red-dark);
+  --edge-height: 5px;
+  --tilt: -1.4deg;
   position: relative;
   width: 100%;
-  height: 72px;
+  height: 62px;
+  margin: 0;
   font: inherit;
-  font-size: 34px;
+  font-size: 28px;
   font-weight: 600;
   color: var(--paper);
-  background: var(--red);
+  background: none;
   border: none;
   border-radius: 12px 17px 11px 15px;
-  box-shadow: 0 5px 0 var(--red-dark);
-  filter: url(#rough);
-  transform: rotate(-1.4deg);
+  transform: rotate(var(--tilt));
   cursor: pointer;
 }
+#play-online::before,
+#friends-button::before,
+#create-button::before,
+#start-game::before,
+#search-bots-now::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--face);
+  border-radius: inherit;
+  box-shadow: 0 var(--edge-height) 0 var(--edge);
+  filter: url(#rough);
+}
 #play-online:active,
-#create-button:active {
-  transform: rotate(-1.4deg) translateY(4px);
-  box-shadow: 0 1px 0 var(--red-dark);
+#friends-button:active,
+#create-button:active,
+#search-bots-now:active:not(:disabled) {
+  --edge-height: 1px;
+  transform: rotate(var(--tilt)) translateY(4px);
 }
 /* Online is the headline; friends is just as easy to reach, in ink rather than red. */
-#friends-button {
-  background: var(--ink);
-  box-shadow: 0 5px 0 #241c18;
-  transform: rotate(1.1deg);
-}
-#friends-button:active {
-  transform: rotate(1.1deg) translateY(4px);
-  box-shadow: 0 1px 0 #241c18;
-}
-#play-online,
 #friends-button,
-#create-button {
-  height: 62px;
-  font-size: 28px;
-  margin: 0;
+#search-bots-now {
+  --face: var(--ink);
+  --edge: #241c18;
+}
+#friends-button {
+  --tilt: 1.1deg;
 }
 /* The drop shadow and the opposite tilts eat most of the column's gap, so give this pair its own. */
 #play-online + #friends-button {
@@ -2413,7 +2439,6 @@ input {
 }
 #start-game {
   height: 64px;
-  margin: 0;
   font-size: 29px;
 }
 /* The pulse is its own layer: the button itself stays still enough to press. */
@@ -2430,21 +2455,23 @@ input {
   from { transform: scale(1); opacity: 0.9; }
   to { transform: scale(1.12, 1.3); opacity: 0; }
 }
-#lobby-panel #start-game:hover:not(:disabled) {
-  background: #8d3226;
+#start-game:hover:not(:disabled) {
+  --face: #8d3226;
 }
-#lobby-panel #start-game:disabled {
+#start-game:disabled {
   color: var(--ink-soft);
   background: var(--paper);
   border: 1px dashed rgba(59, 47, 42, 0.4);
-  box-shadow: none;
-  filter: none;
-  opacity: 1;
   font-size: 24px;
   cursor: default;
 }
+#start-game:disabled::before {
+  display: none;
+}
+/* Clear of the button's lower edge and of the ring that pulses from it. */
 #lobby-hint {
   min-height: 20px;
+  margin-top: 8px;
   font-size: 16px;
   text-align: center;
   color: var(--ink-soft);
@@ -2618,7 +2645,7 @@ input {
   top: 50%;
   display: grid;
   justify-items: center;
-  width: 150px;
+  width: min(150px, calc(100% - 192px)); /* between what the side seats say */
   transform: translate(-50%, -50%);
   text-align: center;
 }
@@ -2652,25 +2679,9 @@ input {
   color: var(--ink-soft);
 }
 #search-bots-now {
-  position: relative;
-  width: 100%;
+  --tilt: -0.8deg;
   height: 60px;
-  margin: 0;
-  font: inherit;
   font-size: 27px;
-  font-weight: 600;
-  color: var(--paper);
-  background: var(--ink);
-  border: none;
-  border-radius: 12px 17px 11px 15px;
-  box-shadow: 0 5px 0 #241c18;
-  filter: url(#rough);
-  transform: rotate(-0.8deg);
-  cursor: pointer;
-}
-#search-bots-now:active:not(:disabled) {
-  transform: rotate(-0.8deg) translateY(4px);
-  box-shadow: 0 1px 0 #241c18;
 }
 #search-bots-now:disabled {
   opacity: 0.7;
@@ -2888,7 +2899,7 @@ input {
 @media (min-width: 701px) {
   #top-bar {
     top: calc(10px + env(safe-area-inset-top));
-    grid-template-columns: 44px minmax(0, 1fr) 96px;
+    grid-template-columns: minmax(44px, 1fr) auto minmax(96px, 1fr);
   }
   #score-display {
     display: flex;
@@ -2982,7 +2993,7 @@ input {
 @media (max-height: 550px) and (orientation: landscape) {
   #top-bar {
     top: calc(4px + env(safe-area-inset-top));
-    grid-template-columns: 44px minmax(0, 1fr) 170px;
+    grid-template-columns: minmax(44px, 1fr) auto minmax(max-content, 1fr);
   }
   /* The cross has no room for it here: it goes between the partner and their card, so it is a phone's size. */
   #trick-outcome {
@@ -3024,6 +3035,7 @@ input {
   }
   #contract {
     grid-template-columns: auto auto;
+    justify-content: end;
     align-items: center;
     column-gap: 6px;
   }
@@ -3229,9 +3241,9 @@ input {
     width: min(620px, calc(100vw - 120px));
     padding: 10px 16px;
     gap: 2px 18px;
-    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-columns: auto auto;
     align-items: center;
-    align-content: center;
+    place-content: center;
     background: radial-gradient(closest-side, rgba(253, 250, 243, 0.97) 74%, rgba(253, 250, 243, 0));
   }
   #result-panel .seal.big {
@@ -3335,8 +3347,9 @@ input {
   #lobby-panel {
     display: grid;
     grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
-    column-gap: 24px;
+    /* what's beside the table sits a third of the way down, not all at the top */
+    grid-template-rows: minmax(min-content, 1fr) minmax(min-content, 2fr);
+    gap: 14px 24px;
     align-items: center;
     justify-items: center;
     padding: 6px 60px 8px 12px;
@@ -3385,7 +3398,7 @@ input {
     height: 56px;
     font-size: 26px;
   }
-  #lobby-panel #start-game:disabled {
+  #start-game:disabled {
     font-size: 21px;
   }
   /* The left of this page is all table: a message goes under the buttons instead. */
@@ -3599,12 +3612,7 @@ input {
   }
 }
 /* Not enough width for the pips at their full size beside the contract. */
-@media (max-width: 300px) {
-  #bid-panel {
-    --chip-gap: 2px;
-    --frame: 10px;
-    padding: 5px 4px;
-  }
+@media (max-width: 340px) {
   #score-pips {
     gap: 3px 5px;
   }
@@ -3618,8 +3626,14 @@ input {
   .pip-number {
     min-width: 16px;
   }
+}
+@media (max-width: 300px) {
+  #bid-panel {
+    --chip-gap: 2px;
+    --frame: 10px;
+    padding: 5px 4px;
+  }
   #hand-progress {
-    width: 146px;
     gap: 4px;
   }
   .hp-num {
@@ -3724,7 +3738,15 @@ html.reduce-motion #trick-outcome {
 }
 
 /* These open over the home screen, whose red button would otherwise show through,
-   and over the table's own bars. A long list scrolls; the way out stays on screen. */
+   and over the table's own bars: all of that fades. A long list scrolls; the way out stays on screen. */
+#ui-layer:has(#help-panel:not(.hidden), #leaderboard-panel:not(.hidden))::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 48;
+  background: var(--veil);
+  pointer-events: auto;
+}
 #leaderboard-panel {
   z-index: 48;
   display: flex;
