@@ -1171,6 +1171,8 @@ export class GameSession {
           return false;
 
         case "BidResult":
+          // The last to speak would stay lit as "bidding…" while the rest of the cards are dealt.
+          dispatch({ _tag: "ActivePlayerChanged", playerIndex: null });
           dispatch({ _tag: "BidWon", playerIndex: this.toView(event.playerIndex), bid: event.bid });
           return false;
 
