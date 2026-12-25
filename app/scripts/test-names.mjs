@@ -23,7 +23,7 @@ const check = (label, ok, got = "") => {
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const HOST = "മീര ക്ഷേമ";
-const LONG = "Wilhelmina Wexford W"; // 20 characters, wide ones
+const LONG = "Wilhelminawexford WW"; // 20 characters, wide ones, 17 of them one word
 const HINDI = "अनिल कुमार 👨‍👩‍👧";
 const TAGS = `<b id="x">J</b>`;
 const NAMES = [HOST, LONG, HINDI, TAGS];
