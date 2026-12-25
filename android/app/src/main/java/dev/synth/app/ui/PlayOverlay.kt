@@ -236,8 +236,12 @@ internal fun PlayOverlay(controller: GameController, helpOpen: Boolean = false, 
         val room = rememberPromptRoom(width, height, seated, aboveScore.dp, insetLeft, insetRight)
         val auction = model.phase == GamePhase.BIDDING || model.phase == GamePhase.CHOOSING_TRUMP
         val aside by animateFloatAsState(if (auction) 1f else 0f, if (LocalReduceMotion.current) snap() else tween(360), label = "seats-aside")
-        // The left of a full hand: where the words beside it have to end.
-        val fanLeft = remember(width, height) { TableBridge.fan(width.value, height.value, FULL_HAND)[0].dp }
+        // The left of the hand: where the words beside it have to end.
+        val held = model.hand.size.takeIf { it > 0 } ?: FULL_HAND
+        val handLeft = remember(width, height, held) { TableBridge.fan(width.value, height.value, held)[0].dp }
+        // One place for them all hand long: where a full one leaves room.
+        val fullLeft = remember(width, height) { TableBridge.fan(width.value, height.value, FULL_HAND)[0].dp }
+        val wordsAbove = landscape && fullLeft - insetLeft < WORDS_FROM + WORDS_BESIDE
         val spots = room.seats(seated, aside, width, insetLeft, insetRight)
         val ring = if (landscape || room.crowded) LANDSCAPE_RING else PORTRAIT_RING
 
@@ -260,7 +264,7 @@ internal fun PlayOverlay(controller: GameController, helpOpen: Boolean = false, 
         if (hudAlpha > 0.01f) {
             Box(safe.alpha(hudAlpha)) {
                 TopBar(model, landscape, width < 360.dp, Modifier.align(Alignment.TopCenter).padding(top = handle), menuOpen = popover == Popover.MENU || helpOpen, onMenu = { toggle(Popover.MENU) })
-                BottomBar(controller, if (landscape) fanLeft - insetLeft else null, Modifier.align(Alignment.BottomCenter), sortOpen = popover == Popover.SORT, emoteOpen = popover == Popover.EMOTE, onSort = { toggle(Popover.SORT) }, onEmote = { toggle(Popover.EMOTE) })
+                BottomBar(controller, if (landscape) handLeft - insetLeft else null, wordsAbove, Modifier.align(Alignment.BottomCenter), sortOpen = popover == Popover.SORT, emoteOpen = popover == Popover.EMOTE, onSort = { toggle(Popover.SORT) }, onEmote = { toggle(Popover.EMOTE) })
             }
         }
 
@@ -364,7 +368,7 @@ internal fun PlayOverlay(controller: GameController, helpOpen: Boolean = false, 
             AbandonPanel(
                 name, controller, line,
                 Modifier.align(Alignment.BottomCenter)
-                    .padding(bottom = height - raisedTop - if (cramped) 8.dp else 0.dp)
+                    .padding(bottom = height - raisedTop - if (cramped) 12.dp else 0.dp)
                     .widthIn(max = if (cramped) width - 16.dp else if (line) betweenNames else minOf(width * 0.86f, 420.dp)),
             )
         }
@@ -568,15 +572,16 @@ private fun turnWord(phase: GamePhase): String = when (phase) {
     else -> "playing"
 }
 
+private val WORDS_FROM = 72.dp     // past the edge, the sort button and a gap either side of the words
 private val WORDS_BESIDE = 112.dp  // what "Your turn · 10" needs beside the hand
 
 /**
  * The tools for the hand either side of whose turn it is. The result cards speak for themselves, so the turn is quiet
- * then. In landscape the fan comes down to here, from [fanLeft] on, so the words keep beside it: next to the tools, or
- * above them where that is too narrow.
+ * then. In landscape the hand comes down to here, from [handLeft] on, so the words keep beside it: next to the tools, or
+ * above them where that is too narrow ([above]).
  */
 @Composable
-private fun BottomBar(controller: GameController, fanLeft: Dp?, modifier: Modifier, sortOpen: Boolean, emoteOpen: Boolean, onSort: () -> Unit, onEmote: () -> Unit) {
+private fun BottomBar(controller: GameController, handLeft: Dp?, above: Boolean, modifier: Modifier, sortOpen: Boolean, emoteOpen: Boolean, onSort: () -> Unit, onEmote: () -> Unit) {
     val model = controller.uiModel
     val pending = model.pendingRequest
     val clock = if (pending != null) turnClock(controller.turnDeadline) else null
@@ -597,8 +602,6 @@ private fun BottomBar(controller: GameController, fanLeft: Dp?, modifier: Modifi
         controller.statusText == "Dealing…" && model.hand.isNotEmpty() -> ""
         else -> controller.statusText
     }
-    val besideTools = fanLeft?.let { it - 12.dp - 44.dp - 8.dp * 2 }
-    val above = besideTools != null && besideTools < WORDS_BESIDE
     val words = @Composable { widest: Dp ->
         FlowRow(Modifier.widthIn(max = widest), itemVerticalAlignment = Alignment.CenterVertically) {
             Txt(
@@ -608,7 +611,8 @@ private fun BottomBar(controller: GameController, fanLeft: Dp?, modifier: Modifi
                 weight = if (yourTurn) FontWeight.W600 else FontWeight.W400,
                 color = if (yourTurn) Green else Ink,
                 opacity = if (yourTurn) 1f else 0.75f,
-                maxLines = 2,
+                align = if (handLeft != null) TextAlign.Start else TextAlign.Center,
+                maxLines = if (above) 3 else 2,
             )
             if (clock != null) {
                 Txt(" · $clock", Modifier.testTag("turn-clock"), size = 20, weight = FontWeight.W600, color = Red)
@@ -616,15 +620,15 @@ private fun BottomBar(controller: GameController, fanLeft: Dp?, modifier: Modifi
         }
     }
     Column(modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 14.dp)) {
-        if (above && status.isNotEmpty()) words(fanLeft - 12.dp - 8.dp)
+        if (above && handLeft != null && status.isNotEmpty()) words(handLeft - 12.dp - 8.dp)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(44.dp)) {
                 if (controller.canArrange) {
                     RoundButton(onSort, "Sort your hand", "sort", sortOpen) { SortIcon() }
                 }
             }
-            Box(Modifier.weight(1f).padding(horizontal = 8.dp), contentAlignment = if (fanLeft != null) Alignment.CenterStart else Alignment.Center) {
-                if (!above && status.isNotEmpty()) words(besideTools?.coerceAtMost(150.dp) ?: 280.dp)
+            Box(Modifier.weight(1f).padding(horizontal = 8.dp), contentAlignment = if (handLeft != null) Alignment.CenterStart else Alignment.Center) {
+                if (!above && status.isNotEmpty()) words(handLeft?.let { minOf(it - WORDS_FROM, 150.dp) } ?: 280.dp)
             }
             Box(Modifier.size(44.dp)) {
                 if (model.phase != GamePhase.FINISHED) {
