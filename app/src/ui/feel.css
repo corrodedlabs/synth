@@ -2710,7 +2710,10 @@ input {
 }
 
 /* A short window, or a phone on its side: the table on the left, the rest beside it. */
-@media (max-height: 740px) and (min-width: 600px), (max-height: 550px) and (orientation: landscape) {
+/* On a scaled or zoomed screen a window can be a fraction of a pixel wider or taller than a whole number. One
+   layout ends at .49 and the next starts at .5, where innerWidth rounds too, so each window gets one of them,
+   and the one TableLayout picks. */
+@media (max-height: 740px) and (min-width: 599.5px), (max-height: 550.49px) and (orientation: landscape) {
   #search-panel {
     display: grid;
     grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
@@ -2781,7 +2784,7 @@ input {
   }
 }
 /* A short phone held upright: the seats come in closer. */
-@media (orientation: portrait) and (max-width: 599px) and (max-height: 739px) {
+@media (orientation: portrait) and (max-width: 599.49px) and (max-height: 739px) {
   #search-panel {
     padding-top: 6px;
   }
@@ -2824,7 +2827,7 @@ input {
 
 /* -------------------------------------------------------------- phones */
 
-@media (max-width: 700px) {
+@media (max-width: 700.49px) {
   /* Seven numbers across a phone, each a finger wide. */
   #bid-panel {
     --chip-gap: 3px;
@@ -2898,7 +2901,7 @@ input {
 
 /* Wider screens have room for the score on one line, which also keeps it clear
    of the partner's seat in short windows. */
-@media (min-width: 701px) {
+@media (min-width: 700.5px) {
   #top-bar {
     top: calc(10px + env(safe-area-inset-top));
     grid-template-columns: minmax(44px, 1fr) auto minmax(96px, 1fr);
@@ -2924,7 +2927,7 @@ input {
 }
 
 /* All the numbers in one row, where that stays between the calls at each side. */
-@media (min-width: 1082px), (min-width: 832px) and (max-height: 550px) and (orientation: landscape) {
+@media (min-width: 1082px), (min-width: 832px) and (max-height: 550.49px) and (orientation: landscape) {
   #bid-panel {
     --across: var(--bids);
   }
@@ -2936,7 +2939,7 @@ input {
    it, so their card can lie just under the ring and read as theirs, rather than
    down in the middle of the trick under their name. (Phones held sideways set
    their own offsets below.) */
-@media (min-width: 701px) {
+@media (min-width: 700.5px) {
   #seat-label-2 .player-copy {
     top: calc(50% - 22px);
     left: calc(50% + 54px);
@@ -2958,7 +2961,7 @@ input {
   }
 }
 
-@media (max-width: 700px) {
+@media (max-width: 700.49px) {
   /* Held from below, so a long name wraps upwards, clear of the tag under it. */
   #seat-label-2 .player-copy {
     top: auto;
@@ -2992,7 +2995,7 @@ input {
 
 /* -------------------------------------- short windows, phones held sideways */
 
-@media (max-height: 550px) and (orientation: landscape) {
+@media (max-height: 550.49px) and (orientation: landscape) {
   #top-bar {
     top: calc(4px + env(safe-area-inset-top));
     grid-template-columns: minmax(44px, 1fr) auto minmax(max-content, 1fr);
@@ -3296,7 +3299,7 @@ input {
 }
 
 /* The home page and lobby go side by side whenever a column won't fit. */
-@media (max-height: 740px) and (min-width: 600px), (max-height: 550px) and (orientation: landscape) {
+@media (max-height: 740px) and (min-width: 599.5px), (max-height: 550.49px) and (orientation: landscape) {
   /* The help button keeps the top right corner. */
   #start-screen {
     flex-direction: row;
@@ -3451,7 +3454,7 @@ input {
   }
 }
 
-@media (orientation: portrait) and (max-width: 599px) and (max-height: 739px) {
+@media (orientation: portrait) and (max-width: 599.49px) and (max-height: 739px) {
   #home-tagline {
     display: none;
   }
@@ -3565,13 +3568,13 @@ input {
     font-size: 34px;
   }
 }
-@media (orientation: portrait) and (max-width: 599px) and (max-height: 640px) {
+@media (orientation: portrait) and (max-width: 599.49px) and (max-height: 640px) {
   #trump-panel .suit-card {
     width: 60px;
     font-size: 34px;
   }
 }
-@media (orientation: portrait) and (max-width: 599px) and (max-height: 600px) {
+@media (orientation: portrait) and (max-width: 599.49px) and (max-height: 600px) {
   #start-screen h1 {
     font-size: 52px;
   }
@@ -3660,7 +3663,7 @@ input {
 
 /* A low window that isn't a phone on its side. Counted up from the bottom the prompts would
    land on the partner, so they start under the partner's tag (a 112px seat line). */
-@media (min-width: 701px) and (min-height: 551px) and (max-height: 699px) {
+@media (min-width: 700.5px) and (min-height: 550.5px) and (max-height: 699px) {
   #bid-panel,
   #trump-panel {
     top: 212px;
@@ -3668,7 +3671,7 @@ input {
   }
 }
 /* The hand reaches down to the bottom bar here: the status keeps to the bottom of its row, and a little under it. */
-@media (min-width: 701px) and (min-height: 551px) and (max-height: 767px) {
+@media (min-width: 700.5px) and (min-height: 550.5px) and (max-height: 767.49px) {
   /* Under the fan it would lie on the hand's shadow, so it keeps to the side of the bar, as on a
      phone on its side. */
   #status-line {
@@ -3687,16 +3690,16 @@ input {
 
 /* Whoever opens the bidding gets the opening-hand cue with their prompt up. It goes above
    the prompt, or where there's no room above it, gives way. */
-@media (min-width: 701px) and (min-height: 768px) {
+@media (min-width: 700.5px) and (min-height: 767.5px) {
   #ui-layer:has(#bid-panel:not(.hidden)) #table-moment {
     top: calc(100% - max(310px, calc(30 * var(--vh) + 100px)) - var(--prompt-height, 148px) - 44px - var(--prompt-rise, 0px));
   }
 }
 /* A phone has no room for it. On its side, under 832 wide the numbers take two rows, and wider than that
    the panel still reaches the side seats; upright, the side seats rise to clear the panel, into its place. */
-@media (min-width: 701px) and (min-height: 551px) and (max-height: 767px),
-  (max-height: 550px) and (orientation: landscape),
-  (orientation: portrait) and (max-width: 599px) {
+@media (min-width: 700.5px) and (min-height: 550.5px) and (max-height: 767.49px),
+  (max-height: 550.49px) and (orientation: landscape),
+  (max-width: 700.49px) {
   #ui-layer:has(#bid-panel:not(.hidden)) #table-moment {
     display: none;
   }
@@ -4074,7 +4077,7 @@ html.reduce-motion #trick-outcome {
   left: auto;
   right: calc(50% + 48px);
 }
-@media (max-width: 700px) {
+@media (max-width: 700.49px) {
   .seat-name-label[data-turn]::after {
     left: calc(50% + 36px);
   }
@@ -4083,7 +4086,7 @@ html.reduce-motion #trick-outcome {
     right: calc(50% + 36px);
   }
 }
-@media (max-height: 550px) and (orientation: landscape) {
+@media (max-height: 550.49px) and (orientation: landscape) {
   .seat-name-label[data-turn]::after {
     left: calc(50% + 34px);
   }
