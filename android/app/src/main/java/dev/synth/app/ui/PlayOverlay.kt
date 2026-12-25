@@ -356,7 +356,17 @@ internal fun PlayOverlay(controller: GameController, helpOpen: Boolean = false, 
         }
 
         controller.abandonedName?.let { name ->
-            AbandonPanel(name, controller, Modifier.align(Alignment.TopCenter).padding(top = height * 0.06f).width(minOf(width * 0.86f, 420.dp)))
+            // Where our own card goes, so the others' and the score stay in sight: on one line where the window is short,
+            // between the side seats' names, or in a small window as wide as that and close to the hand.
+            val line = height <= SHORT_LANDSCAPE || landscape
+            val betweenNames = width - (seated[3].x.dp + 56.dp) * 2
+            val cramped = line && betweenNames < 370.dp
+            AbandonPanel(
+                name, controller, line,
+                Modifier.align(Alignment.BottomCenter)
+                    .padding(bottom = height - raisedTop - if (cramped) 8.dp else 0.dp)
+                    .widthIn(max = if (cramped) width - 16.dp else if (line) betweenNames else minOf(width * 0.86f, 420.dp)),
+            )
         }
         }
 
@@ -2093,14 +2103,27 @@ private fun HandChip(swing: Int) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AbandonPanel(name: String, controller: GameController, modifier: Modifier) {
-    Panel(modifier, fill = PaperLight, padding = 14.dp, entering = true) {
-        Txt("$name abandoned the match.", Modifier.readFirst(), size = 19, opacity = 0.85f)
-        Spacer(Modifier.size(10.dp))
-        // Side by side when they both fit, and one over the other on a narrow phone.
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            PaperButton("Replace with a bot", { controller.resolveAbandon(AbandonChoice.REPLACE) }, Modifier.testTag("abandon-replace"), size = 17, horizontal = 10.dp)
-            PaperButton("End the match", { controller.resolveAbandon(AbandonChoice.CLOSE) }, Modifier.testTag("abandon-close"), size = 17, color = Red, horizontal = 10.dp)
+private fun AbandonPanel(name: String, controller: GameController, line: Boolean, modifier: Modifier) {
+    val size = if (line) 16 else 17
+    val beside = if (line) 8.dp else 10.dp
+    val said = @Composable { Txt("$name abandoned the match.", Modifier.readFirst(), size = size, opacity = 0.85f) }
+    val answers = @Composable {
+        PaperButton("Replace with a bot", { controller.resolveAbandon(AbandonChoice.REPLACE) }, Modifier.testTag("abandon-replace"), size = size, horizontal = beside)
+        PaperButton("End the match", { controller.resolveAbandon(AbandonChoice.CLOSE) }, Modifier.testTag("abandon-close"), size = size, color = Red, horizontal = beside)
+    }
+    if (line) {
+        Panel(modifier, fill = PaperLight, padding = 4.dp, entering = true) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f, fill = false).padding(start = 8.dp)) { said() }
+                answers()
+            }
+        }
+    } else {
+        Panel(modifier, fill = PaperLight, padding = 8.dp, entering = true) {
+            said()
+            Spacer(Modifier.size(6.dp))
+            // Side by side when they both fit, and one over the other on a narrow phone.
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(8.dp)) { answers() }
         }
     }
 }
