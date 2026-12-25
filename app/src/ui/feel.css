@@ -28,8 +28,12 @@
   initial-value: 360deg;
 }
 
-body {
-  font-variant-numeric: lining-nums;
+/* Numbers as tall as capitals, everywhere: in this font's own, 10 reads as I O. Buttons don't take it from the
+   page by themselves. font-variant-numeric is left for the places that need every digit as wide. */
+body,
+button,
+input {
+  font-feature-settings: "lnum";
 }
 
 #ui-layer :is(button, a, input, [tabindex]):focus-visible {
@@ -266,7 +270,7 @@ body {
   text-align: right;
   font-size: 15px;
   font-weight: 600;
-  font-variant-numeric: lining-nums tabular-nums;
+  font-variant-numeric: tabular-nums;
   color: var(--red);
 }
 .pip-row.them .pip-number {
@@ -886,7 +890,7 @@ body {
   margin: 0;
   padding: 0;
   font-size: 22px;
-  font-variant-numeric: lining-nums tabular-nums;
+  font-variant-numeric: tabular-nums;
   letter-spacing: 0;
   color: var(--ink);
   background: var(--paper);
@@ -3842,7 +3846,7 @@ html.reduce-motion #trick-outcome {
   display: flex;
   align-items: baseline;
   gap: 3px;
-  font-variant-numeric: lining-nums tabular-nums;
+  font-variant-numeric: tabular-nums;
 }
 .standings-points-num {
   font-size: 22px;
@@ -3906,7 +3910,7 @@ html.reduce-motion #trick-outcome {
   font-weight: 600;
   color: rgba(59, 47, 42, 0.55);
   border-radius: 50%;
-  font-variant-numeric: lining-nums tabular-nums;
+  font-variant-numeric: tabular-nums;
 }
 .standings-rank.rank-1 {
   background: rgba(133, 104, 50, 0.16);
