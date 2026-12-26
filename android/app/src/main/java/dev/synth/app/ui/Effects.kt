@@ -354,7 +354,7 @@ internal fun Pips(label: String, score: Int, target: Int, color: Color, modifier
             }
         }
         Txt(
-            if (score < 0) "−${-score}" else "$score",
+            fmtScore(score),
             Modifier.width(24.dp),
             size = 15,
             weight = FontWeight.W600,

@@ -19,17 +19,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.captionBar
-import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
@@ -56,9 +51,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.text.font.FontWeight
@@ -68,8 +61,8 @@ import androidx.compose.ui.unit.dp
 import dev.synth.app.openFullRules
 import dev.synth.core.Suit
 
-private val HelpInsets: WindowInsets
-    @Composable get() = WindowInsets.displayCutout.union(WindowInsets.captionBar).union(WindowInsets.ime)
+// Each step's name and test tag.
+private val HELP_TABS = listOf("1. Cards" to "help-step-0", "2. Bid" to "help-step-1", "3. Play" to "help-step-2")
 
 /** Smooth 0..1 progress between [start] and [end], clamped and ease-out cubic. */
 private fun windowProgress(t: Float, start: Float, end: Float): Float {
@@ -155,7 +148,7 @@ internal fun HowToPlayOverlay(onClose: () -> Unit) {
         BoxWithConstraints(
             Modifier
                 .fillMaxSize()
-                .windowInsetsPadding(HelpInsets),
+                .windowInsetsPadding(MenuInsets),
             contentAlignment = Alignment.Center,
         ) {
             val (width, height) = sizeNow()
@@ -173,7 +166,7 @@ internal fun HowToPlayOverlay(onClose: () -> Unit) {
                 entering = true,
             ) {
                 val title = @Composable { Txt("How to play", Modifier.readFirst(), size = 24, weight = FontWeight.W500) }
-                val tabs = @Composable { StepTabs(step) { step = it } }
+                val tabs = @Composable { SegmentedTabs(HELP_TABS, step, size = 14, horizontal = 14.dp) { step = it } }
                 if (short) {
                     // On one line where both fit.
                     FlowRow(
@@ -212,7 +205,7 @@ internal fun HowToPlayOverlay(onClose: () -> Unit) {
                     }
                 }
                 Spacer(Modifier.size(if (short) 8.dp else 12.dp))
-                Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.copy(alpha = 0.12f)))
+                Hairline()
                 Spacer(Modifier.size(if (short) 6.dp else 10.dp))
                 Row(
                     Modifier.fillMaxWidth(),
@@ -257,43 +250,6 @@ internal fun HowToPlayOverlay(onClose: () -> Unit) {
                         )
                     }
                 }
-            }
-        }
-    }
-}
-
-/** The three steps by name, the one that shows raised. */
-@Composable
-private fun StepTabs(step: Int, onStep: (Int) -> Unit) {
-    Row(
-        Modifier
-            .background(Ink.copy(alpha = 0.07f), RoundedCornerShape(999.dp))
-            .border(1.dp, Ink.copy(alpha = 0.13f), RoundedCornerShape(999.dp))
-            .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        listOf("Cards", "Bid", "Play").forEachIndexed { idx, label ->
-            val active = step == idx
-            Box(
-                Modifier
-                    .testTag("help-step-$idx")
-                    .semantics { selected = active }
-                    .background(if (active) PaperLight else Color.Transparent, RoundedCornerShape(999.dp))
-                    .then(
-                        if (active) Modifier.border(1.dp, Ink.copy(alpha = 0.16f), RoundedCornerShape(999.dp))
-                        else Modifier
-                    )
-                    .clickable(role = Role.Tab) { onStep(idx) }
-                    .padding(horizontal = 14.dp, vertical = 5.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Txt(
-                    "${idx + 1}. $label",
-                    size = 14,
-                    weight = if (active) FontWeight.W600 else FontWeight.W500,
-                    color = if (active) Red else Ink,
-                    opacity = if (active) 1f else 0.65f,
-                )
             }
         }
     }

@@ -975,7 +975,7 @@ private const val BOLD_BID = 20
 private val InkSoft = Color(0xFF6F625B)
 
 private fun stakes(bid: Int) = if (bid >= BOLD_BID) "made +2, failed −2" else "made +1, failed −1"
-private fun fmtScore(n: Int) = if (n < 0) "−${-n}" else "$n"
+internal fun fmtScore(n: Int) = if (n < 0) "−${-n}" else "$n"
 
 @Composable
 private fun MatchScorePill(matchUs: Int, matchThem: Int, matchTarget: Int, winBonus: Int?) {
