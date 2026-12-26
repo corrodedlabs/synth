@@ -45,7 +45,7 @@ import {
 } from "./GameModel";
 import { abandonStoredMatch, checkTable, GameSession, storedActiveMatch, storedPlayerName } from "./GameSession";
 import type { SessionPlace } from "./GameSession";
-import { playingInAnotherTab, rememberLobby, storedLobby } from "./seatMemory";
+import { ARRANGEMENT_KEY, playingInAnotherTab, rememberLobby, storedLobby } from "./seatMemory";
 import type { StandingsWindow } from "../net/protocol";
 import { Hand } from "./Hand";
 import { mockGameProgram } from "./MockGameProgram";
@@ -1056,7 +1056,7 @@ export class GameState {
     if (!this.arrangementAvailable || !this.session || !this.model.roomName) return;
     try {
       localStorage.setItem(
-        "game28-card-arrangement",
+        ARRANGEMENT_KEY,
         JSON.stringify({
           email: this.session.email,
           room: this.model.roomName,
@@ -1074,7 +1074,7 @@ export class GameState {
   private restoreArrangement(): boolean {
     if (!this.session || !this.model.roomName) return false;
     try {
-      const raw = localStorage.getItem("game28-card-arrangement");
+      const raw = localStorage.getItem(ARRANGEMENT_KEY);
       if (!raw) return false;
       const stored = JSON.parse(raw) as {
         readonly email?: string;
@@ -1117,7 +1117,7 @@ export class GameState {
 
   private clearStoredArrangement() {
     try {
-      localStorage.removeItem("game28-card-arrangement");
+      localStorage.removeItem(ARRANGEMENT_KEY);
     } catch {
       // Nothing else depends on this optional local preference.
     }

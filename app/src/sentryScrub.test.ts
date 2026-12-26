@@ -45,6 +45,18 @@ describe("what an error report may carry", () => {
     expect(privateWords()).toContain(TABLE);
   });
 
+  it("knows the match we left and the table whose cards we arranged, and reads past a broken record", () => {
+    vi.stubGlobal("window", {});
+    vi.stubGlobal("location", { search: "" });
+    const saved: Record<string, string> = {
+      "game28-lobby": "{broken",
+      "game28-left-match": JSON.stringify({ email: "left@example.test", told: false, at: 1 }),
+      "game28-card-arrangement": JSON.stringify({ email: "seat@example.test", room: "Diwali night", handNumber: 1 }),
+    };
+    vi.stubGlobal("localStorage", { getItem: (key: string) => saved[key] ?? null });
+    expect(privateWords()).toEqual(expect.arrayContaining(["left@example.test", "seat@example.test", "Diwali night"]));
+  });
+
   it("still scrubs by pattern when the page failed before the game or its storage was ready", () => {
     vi.stubGlobal("window", {});
     vi.stubGlobal("localStorage", { getItem: () => { throw new Error("denied"); } });

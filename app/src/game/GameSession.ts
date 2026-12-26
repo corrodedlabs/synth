@@ -27,7 +27,17 @@ import {
   isLegalPlay,
 } from "./GameModel";
 import { GamePacingProfile } from "./GamePacing";
-import { claimPlaying, forgetLeft, leftMatch, rememberLeft, rememberLobby, storedLobby } from "./seatMemory";
+import {
+  ACTIVE_MATCH_KEY,
+  PLAYER_ID_KEY,
+  PLAYER_NAME_KEY,
+  claimPlaying,
+  forgetLeft,
+  leftMatch,
+  rememberLeft,
+  rememberLobby,
+  storedLobby,
+} from "./seatMemory";
 
 export interface SessionCallbacks {
   readonly dispatch: (action: GameAction) => void;
@@ -82,11 +92,9 @@ type SeatRequest =
 
 // Identity persists across refreshes so a reconnecting page presents the
 // same email and gets its seat back; the active-match key tells the next
-// page load that there is a match worth rejoining.
-const PLAYER_ID_KEY = "game28-player-id";
-const PLAYER_NAME_KEY = "game28-player-name";
+// page load that there is a match worth rejoining. Those keys are in
+// seatMemory.ts.
 const TABLE_TAG_KEY = "game28-table-tag";
-const ACTIVE_MATCH_KEY = "game28-active-match";
 
 function persistentPlayerId(): string {
   const fresh = Math.random().toString(36).slice(2, 8);
