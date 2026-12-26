@@ -3567,6 +3567,12 @@
                                 #t))
          (else #t))))
 
+;; what a message that changed a table answers, once everyone on the start
+;; screen has the new list of tables
+(define (then-push-rooms result)
+  (broadcast-room-list!)
+  result)
+
 ;; a message whose sender has been checked
 (define (answer-message connection message)
   (case (car message)
@@ -3617,22 +3623,10 @@
 
   ;; room messages — each change pushes the fresh table list to every
   ;; connected browser-screen user, so "open tables" stays live
-  ((make-room)
-   (let ((result (make-room message)))
-     (broadcast-room-list!)
-     result))
-  ((join-room)
-   (let ((result (join-room message)))
-     (broadcast-room-list!)
-     result))
-  ((leave-room)
-   (let ((result (leave-room message)))
-     (broadcast-room-list!)
-     result))
-  ((kick-from-room)
-   (let ((result (kick-from-room message)))
-     (broadcast-room-list!)
-     result))
+  ((make-room) (then-push-rooms (make-room message)))
+  ((join-room) (then-push-rooms (join-room message)))
+  ((leave-room) (then-push-rooms (leave-room message)))
+  ((kick-from-room) (then-push-rooms (kick-from-room message)))
   ;; tagged so clients can tell the reply apart from other lists
   ((get-active-rooms) `(active-rooms ,(get-active-rooms)))
   ;; needs no user: an invite link asks before its join button shows
@@ -3644,10 +3638,8 @@
      (else '(error invalid-message))))
   ((add-bot-to-room)
    ;; an optional seat: the table seat the host tapped
-   (let ((result (add-bot-to-room (cadr message)
-                                  (and (pair? (cddr message)) (caddr message)))))
-     (broadcast-room-list!)
-     result))
+   (then-push-rooms (add-bot-to-room (cadr message)
+                                     (and (pair? (cddr message)) (caddr message)))))
 
   ;; game messages
   ((start-game)
