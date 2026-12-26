@@ -28,8 +28,7 @@ jobs:
           distribution: full
           variant: CS
           version: "8.11"
-      # .dockerignore lets in only the files it names, and CI never builds the image, so a file the
-      # Dockerfile copies but the list leaves out would only fail the deploy.
+      # .dockerignore lets in only the files it names. The image job would fail too, but this says why.
       - name: Dockerfile copies only files .dockerignore lets in
         run: |
           missing=0
@@ -64,6 +63,28 @@ jobs:
         run: raco test -t tests.rkt
       - name: Server restart, limits and health tests
         run: raco test -t server-tests.rkt
+
+  image:
+    name: Server image
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      # What fly.io builds and runs: its Racket finds packages differently from the one the tests install.
+      - name: Build the image
+        run: docker build -t game-28 .
+      - name: The image starts, and can make a table
+        run: |
+          docker run -d --name game -p 8080:8080 -e GAME-DB=/tmp/game.db game-28
+          for i in $(seq 1 30); do
+            answer=$(curl -sS --max-time 10 -w ' (HTTP %{http_code})' http://localhost:8080/health || true)
+            if [ "$answer" = "ok (HTTP 200)" ]; then echo "a table can be made"; exit 0; fi
+            echo "attempt $i: $answer"
+            sleep 2
+          done
+          docker logs game
+          echo "::error::The server image doesn't start, or can't make a table"
+          exit 1
 
   frontend:
     name: Frontend unit + build

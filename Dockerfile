@@ -9,7 +9,8 @@ WORKDIR /app
 # --no-docs: scribble doc indexing fails in the slim image and isn't needed
 # rfc6455 is pinned: listener.rkt uses modules inside it. Change it here and in ci.yml together.
 ARG rfc6455=e3a87e914e25841a6e1bb996aa001aeb178284bf
-RUN raco pkg install --auto --batch --no-docs --checksum $rfc6455 rfc6455
+# The catalog is named because this image asks the pre-built one first, whose checksums are of zip files, not commits.
+RUN raco pkg install --auto --batch --no-docs --catalog https://pkgs.racket-lang.org --checksum $rfc6455 rfc6455
 # sqlite backs match persistence and the leaderboard; its command line reads
 # the reports (rows.sh)
 RUN apt-get update \
