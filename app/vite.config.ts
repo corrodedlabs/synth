@@ -41,6 +41,9 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
+          // What the error reporter shares with the game: in the game's own file, a game that fails to start would
+          // take the reporter down with it.
+          if (/\/src\/(ui\/(PlayerProfile|nameText)|game\/seatMemory|net\/playerKey)\.ts$/.test(id)) return 'names'
           if (id.includes('node_modules/@sentry/')) return 'sentry'
           if (id.includes('node_modules/three/') || id.includes('node_modules/@tweenjs/')) return 'three'
           if (id.includes('node_modules/effect/') || id.includes('node_modules/fast-check/')) return 'effect'
