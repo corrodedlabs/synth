@@ -1465,13 +1465,9 @@ export class UiOverlay {
     ourGamePoints: number,
     theirGamePoints: number,
     weWon: boolean,
-    _hands: number,
     target: number,
-    _handResults: readonly number[],
-    _team: readonly PlayerProfile[],
-    _finalHand = "",
-    unnamed = false,
-    pointsLine = ""
+    unnamed: boolean,
+    pointsLine: string
   ) {
     this.cancelAutoDeal();
     this.stopKintsugiAnim();
@@ -1579,7 +1575,6 @@ export class UiOverlay {
     this.show(this.goHomeButton);
     this.showResultPanel();
     this.startKintsugiAnim(weWon, enso, medallion);
-    return { team: this.resultTeam, title: this.resultTitle, seal: this.resultSeal };
   }
 
   // The player's choice or the device's: GameState puts the class on for either.

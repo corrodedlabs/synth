@@ -51,13 +51,6 @@ export function matchGoalNote(
   };
 }
 
-export function bustReasonNote(us: number, them: number, target: number): string {
-  if (target <= 0) return "";
-  if (them <= -target) return `They busted at ${scoreText(them)} — you win!`;
-  if (us <= -target) return `Busted at ${scoreText(us)}`;
-  return "";
-}
-
 export function matchPointsEarned(
   weWon: boolean,
   handsWon: number,

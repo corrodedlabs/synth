@@ -409,42 +409,6 @@ export class GameFeel {
     });
   }
 
-  // The match decided: a win takes the screen in ink, a loss just lands.
-  matchOver(
-    won: boolean,
-    parts: { readonly team: HTMLElement; readonly title: HTMLElement; readonly seal: HTMLElement }
-  ) {
-    if (!this.enabled) return;
-    if (won) {
-      const width = window.innerWidth;
-      const height = window.innerHeight;
-      const spread = Math.max(width, height) * 0.45;
-      this.inkBurst(width / 2, height * 0.4, INK_RED, { particles: 110, spread });
-      this.sound.bigThump();
-      this.shake(5);
-      this.after(180, () => {
-        this.inkBurst(width * 0.3, height * 0.57, INK_BLACK, { particles: 50, spread: spread * 0.6 });
-        this.sound.bigThump();
-      });
-      this.after(380, () => {
-        this.inkBurst(width * 0.7, height * 0.25, INK_BLACK, { particles: 40, spread: spread * 0.5 });
-      });
-    }
-    Array.from(parts.team.children).forEach((ring, index) => {
-      this.play(
-        ring,
-        [
-          { transform: "scale(0) rotate(-20deg)" },
-          { transform: "scale(1.12)" },
-          { transform: "none" },
-        ],
-        { duration: this.ms(460), delay: this.ms(index * 110), easing: "ease-out", fill: "backwards" }
-      );
-    });
-    this.fadeIn(parts.title, this.ms(260));
-    this.thump(parts.seal, 3, this.ms(340));
-  }
-
   // --- plumbing ---
 
   private thump(seal: HTMLElement, from: number, duration: number) {

@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   bidderDelta,
   bidOwnerLabel,
-  bustReasonNote,
   countHumanMembers,
   handProgress,
   handResultCopy,
@@ -262,10 +261,7 @@ describe("bust rule & match payoff helpers", () => {
     expect(isMatchDecided(-1, 0, 0)).toBe(true);
   });
 
-  it("formats bust reasons and urgency notes", () => {
-    expect(bustReasonNote(0, -2, 2)).toBe("They busted at −2 — you win!");
-    expect(bustReasonNote(-2, 1, 2)).toBe("Busted at −2");
-    expect(bustReasonNote(2, 0, 2)).toBe("");
+  it("says how near the match is to its end", () => {
     expect(matchGoalNote(1, 0, 2, 10)).toEqual({ text: "1 to win (+10 pts)", urgent: true });
     expect(matchGoalNote(0, -1, 2, 10)).toEqual({ text: "Set them to win (+10 pts)", urgent: true });
     expect(matchGoalNote(-1, 0, 2)).toEqual({ text: "On the brink (−2 busts)", urgent: true });

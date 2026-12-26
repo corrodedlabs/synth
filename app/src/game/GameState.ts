@@ -9,7 +9,6 @@ import { ZenCardTextures } from "../utils/ZenCardTextures";
 import { GameFeel } from "../ui/GameFeel";
 import {
   bidderDelta,
-  bustReasonNote,
   countHumanMembers,
   handResultCopy,
   isMatchDecided,
@@ -125,8 +124,6 @@ export class GameState {
   private heldTrump: HudTrump | null = null;
   // Trump has been chosen this hand, whether or not we know what it is.
   private trumpPlaced = false;
-  // How the deciding hand went, for the match-over panel.
-  private finalHandLine = "";
   private hudValues = { score: 0, theirScore: 0, tricks: 0, theirTricks: 0, matchUs: 0, matchThem: 0 };
   private scoreTween: TWEEN.Tween<typeof this.hudValues> | null = null;
   private raiseHintShown = false;
@@ -1858,13 +1855,6 @@ export class GameState {
         };
         this.clearDecidedFallback();
         if (decided) {
-          const bust = bustReasonNote(
-            this.model.matchUs,
-            this.model.matchThem,
-            this.model.matchTarget
-          );
-          const handSummary = `${copy.seal === "MADE" ? "Made" : "Set"}: ${copy.detail}`;
-          this.finalHandLine = bust ? `${bust} · ${handSummary}` : handSummary;
           // If an older server keeps the match running (e.g. without -target bust), fall back cleanly after 700ms.
           this.decidedFallbackTimer = window.setTimeout(() => {
             this.decidedFallbackTimer = null;
@@ -1915,12 +1905,6 @@ export class GameState {
         this.ui.status("");
         // the match is decided — the panel's Back to home takes it from here
         this.ui.setLeaveMatchVisible(false);
-        const members = this.model.seatMembers;
-        const team = members
-          ? [members[0], members[2]]
-              .filter((member) => member)
-              .map((member) => playerProfile(member, members))
-          : [];
         const rawName = (this.session?.displayName ?? "").trim().toLowerCase();
         const unnamed = rawName === "" || rawName === "player" || rawName === "guest";
         const humans = countHumanMembers(this.model.members);
@@ -1931,19 +1915,13 @@ export class GameState {
             : matchPointsEarned(action.winner === "us", handsWon, this.model.matchTarget, humans);
         this.lastMatchEarnedPts = pts;
         const pointsLine = pts > 0 ? `+${pts} standings pts` : "";
-        const bustLine = bustReasonNote(action.us, action.them, this.model.matchTarget);
-        const finalNote = this.finalHandLine || bustLine;
         this.ui.setLeaveArmPrompt("abandon the match?");
         const won = action.winner === "us";
         this.ui.showMatchOver(
           action.us,
           action.them,
           won,
-          action.hands,
           this.model.matchTarget,
-          this.model.handResults,
-          team,
-          finalNote,
           unnamed,
           pointsLine
         );
