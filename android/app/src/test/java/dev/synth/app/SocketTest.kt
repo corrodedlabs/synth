@@ -96,6 +96,6 @@ class SocketTest {
     fun `a server that never answers is given up`() = check {
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
         val error = assertFailsWith<SocketError> { OkHttpSocketFactory().connect(url) }
-        assertEquals("the server didn't answer", error.message)
+        assertEquals("no answer to the handshake in 12000 ms", error.message)
     }
 }

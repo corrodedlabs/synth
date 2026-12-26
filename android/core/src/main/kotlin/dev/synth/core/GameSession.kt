@@ -17,13 +17,14 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 // --- the outside world ---
 
+/** Why there is no connection, in the network's own words: for the log, never for the player. */
 class SocketError(message: String) : Exception(message)
 
 fun interface GameSocketFactory {
     /**
-     * Opens a connection and returns once it is usable. Throws when it cannot
-     * connect ([SocketError] for a message worth showing). Must time out on its
-     * own and must be cancellable: a retry waits on this call.
+     * Opens a connection and returns once it is usable. Throws [SocketError]
+     * when it cannot connect. Must time out on its own and must be
+     * cancellable: a retry waits on this call.
      */
     suspend fun connect(url: String): GameSocket
 }
@@ -135,6 +136,10 @@ interface SessionCallbacks {
     // The server didn't take the card we had already laid down. It's back in the hand, and this is why.
     fun cardReturned(reason: String) {}
 
+    // No connection could be made. The player has been told in plain words; this is the reason in the network's own,
+    // for the log.
+    fun connectFailed(reason: String) {}
+
     // a table we asked to join turned us away (gone or full since the link was opened)
     fun joinRefused(roomName: String) {}
 }
@@ -230,6 +235,9 @@ private const val ANSWER_WAIT_MS = 10_000L
 private const val LEAVE_TRIES = 20
 
 private const val MAX_PLAYERS = 4
+
+// What the player hears whatever went wrong with the connection. GameSession.ts's NO_ANSWER says the same.
+private const val NO_ANSWER = "The game isn't answering. Check your connection and try again."
 
 private fun timeWords(seconds: Int): String {
     val minutes = (seconds + 30) / 60
@@ -1013,12 +1021,8 @@ class GameSession(
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
-            if (!silentStandings) {
-                callbacks.status(
-                    (error as? SocketError)?.message
-                        ?: "could not connect to $serverUrl — is the game server running?"
-                )
-            }
+            callbacks.connectFailed(error.message ?: error.toString())
+            if (!silentStandings) callbacks.status(NO_ANSWER)
             goIdle()
             return@coroutineScope
         }

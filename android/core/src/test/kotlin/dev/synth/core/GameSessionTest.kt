@@ -80,6 +80,7 @@ private class Harness(scope: CoroutineScope, val store: FakeStore = FakeStore())
     var dealtForUs = 0
     val replacedAt = mutableListOf<SessionPlace>()
     val refusals = mutableListOf<String>()
+    val connectFailures = mutableListOf<String>()
     val cardsReturned = mutableListOf<String>()
     val profile = gamePacing()
     val dealsPresented = mutableListOf<Pair<Int, Boolean>>()
@@ -126,6 +127,7 @@ private class Harness(scope: CoroutineScope, val store: FakeStore = FakeStore())
     override fun dealtForUs() { dealtForUs++ }
     override fun replaced(place: SessionPlace) { replacedAt.add(place) }
     override fun cardReturned(reason: String) { cardsReturned.add(reason) }
+    override fun connectFailed(reason: String) { connectFailures.add(reason) }
     override fun joinRefused(roomName: String) { refusals.add(roomName) }
 
     private fun secondsTo(deadline: Long) = ((deadline - System.currentTimeMillis()) / 1000.0).roundToInt()
@@ -1044,7 +1046,8 @@ class GameSessionTest {
         h.failConnects = 1
         h.session.findMatch("Asha")
         settle()
-        assertEquals("could not connect to ws://test", h.statuses.last())
+        assertEquals("The game isn't answering. Check your connection and try again.", h.statuses.last())
+        assertEquals(listOf("could not connect to ws://test"), h.connectFailures) // for the log, never the player
         assertEquals(GamePhase.IDLE, h.state.phase)
         settle(REJOIN_RETRY_MS * 3)
         assertEquals(1, h.connectUrls.size)

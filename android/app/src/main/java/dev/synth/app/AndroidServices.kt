@@ -107,7 +107,7 @@ class OkHttpSocketFactory : GameSocketFactory {
 
     // OkHttp's connect timeout stops at TCP: a server that accepts and then says nothing would hang here.
     override suspend fun connect(url: String): GameSocket =
-        withTimeoutOrNull(HANDSHAKE_MS) { open(url) } ?: throw SocketError("the server didn't answer")
+        withTimeoutOrNull(HANDSHAKE_MS) { open(url) } ?: throw SocketError("no answer to the handshake in $HANDSHAKE_MS ms")
 
     private suspend fun open(url: String): GameSocket = suspendCancellableCoroutine { continuation ->
         val incoming = Channel<String>(Channel.UNLIMITED)
@@ -136,7 +136,7 @@ class OkHttpSocketFactory : GameSocketFactory {
                 socket.open = false
                 incoming.close(t)
                 if (continuation.isActive) {
-                    continuation.resumeWithException(SocketError(t.message ?: "could not connect"))
+                    continuation.resumeWithException(SocketError(t.toString()))
                 }
             }
         })

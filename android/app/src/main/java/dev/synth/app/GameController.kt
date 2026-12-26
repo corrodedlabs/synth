@@ -625,6 +625,7 @@ class GameController(context: Context) : SessionCallbacks {
     }
     override fun reconnecting(to: SessionPlace?) { returningTo = to }
     override fun replaced(place: SessionPlace) { playingElsewhere = place }
+    override fun connectFailed(reason: String) { Log.w("synth", "no connection: $reason") }
     override fun updateRequired(minVersion: Int) { updateRequiredVersion = minVersion }
 
     override fun turnTimer(seat: PlayerIndex, deadline: Long) {
