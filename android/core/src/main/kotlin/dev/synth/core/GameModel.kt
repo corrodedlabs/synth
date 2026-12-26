@@ -16,6 +16,8 @@ val RANKS: List<Rank> = Rank.entries
 // 0 = us (bottom), 1 = right, 2 = top (partner), 3 = left.
 typealias PlayerIndex = Int
 
+const val FULL_HAND = 8
+
 data class CardModel(val id: String, val suit: Suit, val rank: Rank)
 
 data class PlayedCardModel(val card: CardModel, val playerIndex: PlayerIndex)
@@ -413,6 +415,21 @@ fun unplayableReason(model: GameModel): String? {
     return "Can't play this card"
 }
 
+/** What the player whose turn it is does, in a word. The web's turnWord says the same. */
+fun turnWord(model: GameModel): String = when {
+    model.phase == GamePhase.BIDDING -> "bidding"
+    choosingTrump(model) -> "choosing trump"
+    else -> "playing"
+}
+
+/**
+ * Whether trump is still being chosen. Only the chooser hears that it's set: to everyone else the phase lingers until
+ * their own first play, while the others already play. The last four cards come once trump is set.
+ */
+fun choosingTrump(model: GameModel): Boolean =
+    model.phase == GamePhase.CHOOSING_TRUMP && model.hand.size < FULL_HAND &&
+        (model.activePlayer == null || model.activePlayer == model.bidWinner)
+
 // Mirrors game.rkt match-winner: +target wins, or -target busts when target > 0.
 fun isMatchDecided(us: Int, them: Int, target: Int): Boolean {
     if (us >= target || them >= target) return true
@@ -427,13 +444,6 @@ fun matchWinBonus(target: Int, humans: Int): Int =
 
 fun matchPointsEarned(weWon: Boolean, handsWon: Int, target: Int, humans: Int): Int =
     handsWon * 2 + if (weWon) matchWinBonus(target, humans) else 0
-
-fun bustReasonNote(us: Int, them: Int, target: Int): String {
-    if (target <= 0) return ""
-    if (them <= -target) return "They busted at −${-them} — you win!"
-    if (us <= -target) return "Busted at −${-us}"
-    return ""
-}
 
 data class MatchStandingsCardData(
     val rank: Int, // 0 when unnamed/unranked

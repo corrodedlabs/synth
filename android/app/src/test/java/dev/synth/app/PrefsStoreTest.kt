@@ -58,7 +58,7 @@ class PrefsStoreTest {
     }
 }
 
-private class MemoryPreferences : SharedPreferences, SharedPreferences.Editor {
+internal class MemoryPreferences : SharedPreferences, SharedPreferences.Editor {
     private val values = mutableMapOf<String, Any?>()
 
     override fun getAll() = values

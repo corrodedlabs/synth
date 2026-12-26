@@ -40,9 +40,9 @@ fun spokenSeat(seat: PlayerIndex): String = when (seat) {
 fun spokenTable(model: GameModel): String {
     val bidder = model.highBidder
     return when {
-        model.phase == GamePhase.CHOOSING_TRUMP ->
+        choosingTrump(model) ->
             "${playerWord(model, model.bidWinner ?: 0)} won the bid at ${model.finalBid}. Trump is being chosen"
-        model.phase != GamePhase.PLAYING -> if (bidder == null) "No bids yet" else "The bid is ${model.currentBid}, by ${if (bidder == 0) "you" else playerWord(model, bidder)}"
+        model.phase != GamePhase.PLAYING && model.phase != GamePhase.CHOOSING_TRUMP -> if (bidder == null) "No bids yet" else "The bid is ${model.currentBid}, by ${if (bidder == 0) "you" else playerWord(model, bidder)}"
         model.playedCards.isEmpty() -> "No cards on the table"
         else -> "On the table: " + model.playedCards.joinToString(", ") { "${playerWord(model, it.playerIndex)}, ${it.card.spoken}" }
     }

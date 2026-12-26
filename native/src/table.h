@@ -39,6 +39,9 @@
 #define TABLE_MAX_HAND 8
 #define TABLE_MAX_TRICK 4
 #define TABLE_NAME 32
+/* A card at scale 1, in the table's units. */
+#define CARD_W 0.6f
+#define CARD_H 0.9f
 
 typedef enum { CARD_NONE, CARD_DEALING, CARD_HAND, CARD_TRICK, CARD_COLLECT } TableCardState;
 
@@ -113,7 +116,6 @@ typedef struct {
     double now;
     int pending_winner;    /* of the trick being shown; collected when reveal_at passes */
     double reveal_at;
-    int deal_count;        /* of the current packet, for the stagger */
 
     TableBack backs[TABLE_DECK];
     int back_stack[TABLE_DECK];  /* the dealer's deck, bottom first; 16 set aside between the rounds */

@@ -27,12 +27,9 @@ import dev.synth.core.GamePacing
 import dev.synth.core.GamePacingProfile
 import dev.synth.core.GamePhase
 import dev.synth.core.GameSession
-import dev.synth.core.LeaderboardRow
 import dev.synth.core.Narrator
 import dev.synth.core.StandingsData
-import dev.synth.core.StandingsRow
 import dev.synth.core.StandingsWindow
-import dev.synth.core.StandingsYou
 import dev.synth.core.MatchSide
 import dev.synth.core.PendingRequest
 import dev.synth.core.PlayerIndex
@@ -58,19 +55,19 @@ import kotlinx.coroutines.SupervisorJob
 
 private val SUIT_MARKS = Regex("[♠♥♦♣]\uFE0E? ?")
 
-/** A short table message, such as "You take 4". */
 const val TRUMP_REVEAL_MS = 2_300L
 // How long "Time's up" stays on the table, saying what the server did for us.
 const val TIMED_OUT_MS = 2_600L
 private const val TIMES_UP = "Time's up"
 // How long the note about an invite opened mid-game stays.
 const val INVITE_NOTE_MS = 6_000L
-// Longer than a connection attempt takes to give up (HANDSHAKE_MS).
+// Longer than one try to connect takes to give up (HANDSHAKE_MS). An answer after it still shows.
 const val STANDINGS_WAIT_MS = 15_000L
 // The last seconds of our turn show beside "Your turn"; before then the clock stays out of the way.
 // The countdown to a deal the server will do itself starts to show at the same point.
 const val TURN_CLOCK_SECONDS = 10
 
+/** A short table message, such as "You take 4". */
 data class TableMoment(val title: String, val detail: String = "")
 data class BidNote(val seat: Int, val text: String)
 data class EmoteNote(val seat: Int, val glyph: String, val key: Long)
@@ -172,9 +169,6 @@ class GameController(context: Context) : SessionCallbacks {
     // The verdict of the hand just finished, for the between-hands panel. Null until it arrives.
     var handResult by mutableStateOf<GameAction.HandResult?>(null)
         private set
-    // How many hands the finished match took, as the server counted them.
-    var matchHands by mutableStateOf<Int?>(null)
-        private set
     // The phone's own "Remove animations", which our switch can't override.
     var phoneRemovesMotion by mutableStateOf(phoneRemovesMotion(context))
         private set
@@ -220,11 +214,8 @@ class GameController(context: Context) : SessionCallbacks {
     val selfEmail: String get() = session.email
 
     fun updatePlayerName(name: String) {
-        val clean = name.trim()
-        savedPlayerName = clean
-        if (isRealName(clean)) {
-            store.playerName = clean
-        }
+        savedPlayerName = name.trim()
+        saveName(name)
     }
     val isActingHost: Boolean get() = actingHostEmail(uiModel.members) == session.email
     val canExpose: Boolean get() = canExposeTrump(uiModel)
@@ -291,7 +282,7 @@ class GameController(context: Context) : SessionCallbacks {
 
     /** The app came up: back to a running match if there was one, else warm standings quietly. */
     fun start() {
-        command("mute ${if (muted) 1 else 0}")
+        sendMute()
         if (playingElsewhere != null) return
         val match = session.storedActiveMatch()
         val lobby = session.storedLobby()
@@ -307,7 +298,7 @@ class GameController(context: Context) : SessionCallbacks {
 
     /** The native table is new (or newly listening): tell it everything. */
     fun resync() {
-        command("mute ${if (muted) 1 else 0}")
+        sendMute()
         sendPacing()
         command(cutout)
         command("reset")
@@ -330,19 +321,19 @@ class GameController(context: Context) : SessionCallbacks {
     fun foreground() = session.nudge()
 
     // What the screens can ask for.
-    fun createTable(name: String, target: Int) { click(); dismissJoin(); syncSavedName(name); session.createTable(name, target) }
-    fun playOnline(name: String) { click(); dismissJoin(); syncSavedName(name); session.findMatch(name) }
+    fun createTable(name: String, target: Int) { click(); dismissJoin(); saveName(name); session.createTable(name, target) }
+    fun playOnline(name: String) { click(); dismissJoin(); saveName(name); session.findMatch(name) }
     fun cancelSearch() { click(); session.cancelSearch() }
     fun playBotsNow() { click(); session.playBotsNow() }
     fun joinByLink(name: String, room: String) {
         click()
         joinTarget = null
         tableNote = null
-        syncSavedName(name)
+        saveName(name)
         session.joinByLink(name, room)
     }
 
-    private fun syncSavedName(name: String) {
+    private fun saveName(name: String) {
         val clean = name.trim()
         if (isRealName(clean)) {
             savedPlayerName = clean
@@ -354,8 +345,7 @@ class GameController(context: Context) : SessionCallbacks {
         val clean = name.trim()
         if (!isRealName(clean)) return
         click()
-        store.playerName = clean
-        savedPlayerName = clean
+        saveName(clean)
         standingsCache.clear()
         if (refreshStandings) {
             showStandings(clean, standingsWindow)
@@ -450,7 +440,7 @@ class GameController(context: Context) : SessionCallbacks {
         click()
         standingsOpen = true
         standingsWindow = window
-        syncSavedName(name)
+        saveName(name)
         standingsFailed = false
         val cached = standingsCache[window]
         if (cached != null) {
@@ -531,8 +521,10 @@ class GameController(context: Context) : SessionCallbacks {
     fun toggleMute() {
         muted = !muted
         store.muted = muted
-        command("mute ${if (muted) 1 else 0}")
+        sendMute()
     }
+
+    private fun sendMute() = command("mute ${if (muted) 1 else 0}")
 
     fun arrange(preset: ArrangementPreset) {
         click()
@@ -613,18 +605,9 @@ class GameController(context: Context) : SessionCallbacks {
             standingsFailed = false
         }
     }
-    override fun leaderboard(rows: List<LeaderboardRow>) {
-        standings = StandingsData(
-            window = standingsWindow,
-            you = StandingsYou(0, playerName.ifBlank { "Player" }, playerName.isNotBlank(), 0, 0, 0, 0, 0),
-            rows = rows.mapIndexed { index, row ->
-                StandingsRow(index + 1, row.name, row.won, row.played, row.won, 0, false)
-            },
-        )
-        standingsLoading = false
-    }
     override fun reconnecting(to: SessionPlace?) { returningTo = to }
     override fun replaced(place: SessionPlace) { playingElsewhere = place }
+    override fun connectFailed(reason: String) { Log.w("synth", "no connection: $reason") }
     override fun updateRequired(minVersion: Int) { updateRequiredVersion = minVersion }
 
     override fun turnTimer(seat: PlayerIndex, deadline: Long) {
@@ -681,38 +664,31 @@ class GameController(context: Context) : SessionCallbacks {
         trickWin = null
     }
 
+    // We left, or the connection did: nothing of that table may show at the next one.
+    private fun clearTable() {
+        command("reset")
+        shuffling = false
+        deckWaiting = false
+        abandonedName = null
+        bidNotes.clear()
+        arrangement = null
+        clearMoments()
+        handResult = null
+        matchStandings = null
+        lastMatchEarnedPts = 0
+        forgetClocks()
+        clearPlayHint()
+    }
+
     private fun present(action: GameAction, before: GameModel) {
         when (action) {
             is GameAction.PhaseChanged -> {
                 if (action.phase == GamePhase.IDLE) {
-                    forgetClocks()
                     failStandings()  // the connection it waited on is gone
-                    command("reset")
-                    abandonedName = null
-                    bidNotes.clear()
-                    arrangement = null
-                    clearMoments()
-                    handResult = null
-                    matchHands = null
-                    matchStandings = null
-                    lastMatchEarnedPts = 0
+                    clearTable()
                 }
             }
-            is GameAction.RoomLeft -> {
-                command("reset")
-                shuffling = false
-                deckWaiting = false
-                abandonedName = null
-                bidNotes.clear()
-                arrangement = null
-                clearMoments()
-                handResult = null
-                matchHands = null
-                matchStandings = null
-                lastMatchEarnedPts = 0
-                forgetClocks()
-                clearPlayHint()
-            }
+            is GameAction.RoomLeft -> clearTable()
             // A crash report mustn't hold any of them.
             is GameAction.NamesChanged -> CrashReports.names = (CrashReports.names + action.names.values.filter(::isRealName)).distinct().takeLast(40)
             is GameAction.SearchStarted, is GameAction.SearchUpdated -> searchHeardAt = SystemClock.uptimeMillis()
@@ -824,7 +800,6 @@ class GameController(context: Context) : SessionCallbacks {
                 clearMoments()
                 clearPlayHint()
                 command("clear")
-                matchHands = action.hands
                 val won = action.winner == MatchSide.US
                 val humans = countHumanMembers(current.members)
                 // 0, which shows nothing, when the server can't say: the standings below still have the total.

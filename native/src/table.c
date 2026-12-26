@@ -9,8 +9,6 @@
 static const char *const SUITS[4] = {"hearts", "diamonds", "clubs", "spades"};
 static const char *const RANKS[8] = {"J", "9", "A", "10", "K", "Q", "8", "7"};
 
-#define CARD_W 0.6f
-#define CARD_H 0.9f
 #define PLANE_Y 0.2f       /* the trick's height */
 #define HAND_Y 0.3f
 #define LEGAL_LIFT 0.07f   /* the cards you can play stand a little proud of the fan */
@@ -43,11 +41,11 @@ void table_card_name(int index, char out[16])
 }
 
 #define HUD_BAND 64.0f     /* the score along the top, with some air */
-#define SCORE_ENDS 59.0f   /* and where its last line does */
+#define SCORE_ENDS 59.0f   /* and where its last line does: PromptRoom.kt's SCORE_ENDS */
 #define SCORE_CLEAR 12.0f  /* between that and the partner's ring */
-#define PARTNER_RING 66.0f /* as PlayOverlay.kt draws it upright */
+#define PARTNER_RING 66.0f /* PromptRoom.kt's PORTRAIT_RING; the marker of a compact layout below is the same */
 #define SEAT_HALF 35.0f    /* a side seat's ring, or a short name below it, to either side of its centre */
-#define REVEAL_BAND 60.0f  /* Reveal trump, just above a raised card: 44 high, with 8 above and below */
+#define REVEAL_BAND 60.0f  /* Reveal trump, just above a raised card: 44 high, with 8 above and below (aboveHand in PlayOverlay.kt) */
 
 /* bake-atlas.mjs writes the same grid: six across, with a gutter so mips don't pick up a neighbour. */
 void table_atlas_uv(int cell, float uv[4])
@@ -62,7 +60,7 @@ void table_atlas_uv(int cell, float uv[4])
 
 TableLayout table_layout(float width, float height)
 {
-    bool short_landscape = height <= 550 && width > height;
+    bool short_landscape = height <= 550 && width > height;  /* PlayOverlay.kt's SHORT_LANDSCAPE */
     bool compact = width <= 700;
     TableLayout l;
     if (short_landscape) {
@@ -295,8 +293,10 @@ static float raised_top(const Table *t)
 /* GameState.ts's layTrick: the trick is a cross between the partner and our fan, laid out from what is on
  * screen. The partner's card lies just under their ring, ours just above the fan, and the side seats sit
  * with their cards level with the middle of the two. So each card lies in front of whoever threw it, and the
- * partner's never sits down by ours. In a short window the side seats go up as far as Reveal trump needs, which
- * PlayOverlay.kt puts just above the hand. Needs the camera and the hand's centre. */
+ * partner's never sits down by ours. The side seats go up as far as Reveal trump needs. Two things differ from the
+ * website on purpose: that limit holds in every window here, since PlayOverlay.kt always puts the button just above
+ * the hand and the website only does in a short one, and clear_cutout has already moved the seats at every size.
+ * Needs the camera and the hand's centre. */
 static void fit_trick(Table *t)
 {
     TableLayout base = t->layout;
@@ -305,7 +305,7 @@ static void fit_trick(Table *t)
     /* A card's size on screen depends on where it lies, so settle it twice. */
     for (int pass = 0; pass < 2; pass++) {
         float top_half = lane_half(t, 2), our_half = lane_half(t, 0), side_half = lane_half(t, 1);
-        float top_y = base.seats[2].y + base.marker / 2 + (top_half * 0.3f > 8 ? top_half * 0.3f : 8) + top_half;
+        float top_y = base.seats[2].y + base.marker / 2 + (top_half * 0.3f > 10 ? top_half * 0.3f : 10) + top_half;
         float ours = fan - (our_half * 0.3f > 12 ? our_half * 0.3f : 12) - our_half;
         float bottom_y = base.played[0].y < ours ? base.played[0].y : ours;
         float side_y = fminf((top_y + bottom_y) / 2, base.raised_top - REVEAL_BAND - side_half);
@@ -464,8 +464,8 @@ static void add_to_hand(Table *t, int card, double show_at)
     t->hand[t->hand_count++] = card;
 }
 
-/* The winner gathers the trick onto their own card, and it sinks there. Swept off toward their seat,
-   it ran over the names and the outcome on its way. */
+/* The winner gathers the trick onto their own card, and it sinks there. On the way to their seat it would run
+ * over the names and the outcome. */
 static void start_collect(Table *t, int winner)
 {
     vec3 target = t->played[winner];
@@ -601,7 +601,6 @@ static bool footprint_clear(const Table *t, const vec3 *points, int n, float hal
     return rect_clear(t, l - KEEP_CLEAR, top - KEEP_CLEAR, r + KEEP_CLEAR, b + KEEP_CLEAR);
 }
 
-/* The least step in from the lane that keeps the whole shuffle off every seat and the score. */
 /* The least step in from the lane, at the largest size, that keeps the whole shuffle off every seat and the
  * score. A narrow phone has too little room between the side seats for the full-size deck: it shrinks a little
  * there, and only there. Sets the deck's size as it goes. */
@@ -940,13 +939,9 @@ void table_command(Table *t, const char *text)
         if (!staged) {
             /* a snapshot: no deal is in progress */
             t->back_stack_count = 0;
-            int keep[TABLE_MAX_TRICK];
-            memcpy(keep, t->trick, sizeof keep);
-            int trick_count = t->trick_count;
             for (int i = 0; i < t->hand_count; i++)
                 t->cards[t->hand[i]].state = CARD_NONE;
             t->hand_count = 0;
-            t->trick_count = trick_count;
         }
         int n = 0;
         while ((word = strtok_r(NULL, " ", &save))) {
@@ -1261,13 +1256,9 @@ static void hand_bounds(const Table *t, float out[4])
     memcpy(out, b, sizeof b);
 }
 
-void table_tap(Table *t, float x, float y, bool touch)
+/* The card of the hand at this point, or -1. Later cards in the fan lie on top, so they come first. */
+static int hit_hand_card(const Table *t, float x, float y)
 {
-    TableTap *tap = &t->last_tap;
-    *tap = (TableTap){.at = t->now, .x = x, .y = y, .result = TABLE_TAP_FELT, .card = -1};
-    hand_bounds(t, tap->fan);
-    t->taps++;
-    /* Later cards in the fan lie on top, so they take the tap first. */
     for (int i = t->hand_count - 1; i >= 0; i--) {
         int card = t->hand[i];
         TablePose pose;
@@ -1275,8 +1266,20 @@ void table_tap(Table *t, float x, float y, bool touch)
             continue;
         TablePoint q[4];
         table_card_corners(t, &pose, q);
-        if (!inside(q, x, y))
-            continue;
+        if (inside(q, x, y))
+            return card;
+    }
+    return -1;
+}
+
+void table_tap(Table *t, float x, float y, bool touch)
+{
+    TableTap *tap = &t->last_tap;
+    *tap = (TableTap){.at = t->now, .x = x, .y = y, .result = TABLE_TAP_FELT, .card = -1};
+    hand_bounds(t, tap->fan);
+    t->taps++;
+    int card = hit_hand_card(t, x, y);
+    if (card >= 0) {
         TableCard *c = &t->cards[card];
         tap->card = card;
         if (!t->legal[card]) {
@@ -1324,21 +1327,6 @@ void table_tap(Table *t, float x, float y, bool touch)
 
 /* Minimum upward drag distance (in CSS pixels) to commit a card play. */
 #define DRAG_PLAY_LIFT_CSS 56.0f
-
-static int hit_hand_card(const Table *t, float x, float y)
-{
-    for (int i = t->hand_count - 1; i >= 0; i--) {
-        int card = t->hand[i];
-        TablePose pose;
-        if (!table_pose(t, card, &pose))
-            continue;
-        TablePoint q[4];
-        table_card_corners(t, &pose, q);
-        if (inside(q, x, y))
-            return card;
-    }
-    return -1;
-}
 
 void table_pointer_down(Table *t, int id, float x, float y)
 {

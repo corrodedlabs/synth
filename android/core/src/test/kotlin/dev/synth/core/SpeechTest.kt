@@ -54,6 +54,23 @@ class SpeechTest {
     }
 
     @Test
+    fun `trump is being chosen only until its chooser plays`() {
+        val dealt = Rank.entries.map { card(Suit.HEARTS, it) }
+        val choosing = table.copy(phase = GamePhase.CHOOSING_TRUMP, bidWinner = 1, finalBid = 17, activePlayer = 1)
+        assertEquals("choosing trump", turnWord(choosing))
+        assertEquals("Mira won the bid at 17. Trump is being chosen", spokenTable(choosing))
+
+        // The phase stays until our own first play. The others already play: first another player than the bidder...
+        val ledByTara = choosing.copy(activePlayer = 3)
+        assertEquals("playing", turnWord(ledByTara))
+        assertEquals("No cards on the table", spokenTable(ledByTara))
+        // ...or the bidder too, who leads once the last four cards are dealt.
+        val ledByMira = choosing.copy(hand = dealt, playedCards = listOf(PlayedCardModel(card(Suit.CLUBS, Rank.A), 3)))
+        assertEquals("playing", turnWord(ledByMira))
+        assertEquals("On the table: Tara, Ace of clubs", spokenTable(ledByMira))
+    }
+
+    @Test
     fun `the others' cards are said together at our turn`() {
         val said = Narrator().hear(
             table,

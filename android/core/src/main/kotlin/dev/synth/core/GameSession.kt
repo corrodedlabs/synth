@@ -17,13 +17,14 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 // --- the outside world ---
 
+/** Why there is no connection, in the network's own words: for the log, never for the player. */
 class SocketError(message: String) : Exception(message)
 
 fun interface GameSocketFactory {
     /**
-     * Opens a connection and returns once it is usable. Throws when it cannot
-     * connect ([SocketError] for a message worth showing). Must time out on its
-     * own and must be cancellable: a retry waits on this call.
+     * Opens a connection and returns once it is usable. Throws [SocketError]
+     * when it cannot connect. Must time out on its own and must be
+     * cancellable: a retry waits on this call.
      */
     suspend fun connect(url: String): GameSocket
 }
@@ -120,9 +121,6 @@ interface SessionCallbacks {
     // the standings arrived
     fun standings(data: StandingsData) {}
 
-    // legacy leaderboard fallback
-    fun leaderboard(rows: List<LeaderboardRow>) {}
-
     // Hold the player on a screen with no create/join actions until this is
     // null, on the way back to a match or a waiting table: a second table
     // under the same identity would corrupt both matches.
@@ -134,6 +132,10 @@ interface SessionCallbacks {
 
     // The server didn't take the card we had already laid down. It's back in the hand, and this is why.
     fun cardReturned(reason: String) {}
+
+    // No connection could be made. The player has been told in plain words; this is the reason in the network's own,
+    // for the log.
+    fun connectFailed(reason: String) {}
 
     // a table we asked to join turned us away (gone or full since the link was opened)
     fun joinRefused(roomName: String) {}
@@ -201,11 +203,16 @@ const val PING_INTERVAL_MS = 25_000L
 // A card sent this close to the deadline could cross the one the server plays for us.
 const val TURN_MARGIN_MS = 400L
 
-// connect-user is acked with an unparseable #<void>; give the server a beat
-// so the user exists before the room is created.
+// A moment after connect-user for a refusal to arrive before we ask for anything. The server answers it with
+// user-connected, which sayWeLeft waits for; here the time alone decides.
 const val CONNECT_BEAT_MS = 300L
 
 const val REJOIN_RETRY_MS = 3_000L
+
+// Tries before a player who has just pressed something is told we can't get through, and the wait between them.
+// CONNECT_TRIES and connectPatiently in GameSession.ts are the same.
+private const val CONNECT_TRIES = 3
+const val CONNECT_RETRY_MS = 1_000L
 
 // Longer than a slow connection takes. A server too old to know set-name never says.
 const val NAME_WAIT_MS = 1_500L
@@ -230,6 +237,9 @@ private const val ANSWER_WAIT_MS = 10_000L
 private const val LEAVE_TRIES = 20
 
 private const val MAX_PLAYERS = 4
+
+// What the player hears whatever went wrong with the connection. GameSession.ts's NO_ANSWER says the same.
+private const val NO_ANSWER = "The game isn't answering. Check your connection and try again."
 
 private fun timeWords(seconds: Int): String {
     val minutes = (seconds + 30) / 60
@@ -343,8 +353,6 @@ class GameSession(
         store.lobby = null
         return null
     }
-
-    fun storedPlayerName(): String? = store.playerName
 
     // the seat we gave up, while the server can still have us in it
     private fun leftSeat(): LeftSeat? {
@@ -617,6 +625,7 @@ class GameSession(
     fun cancelSearch() {
         if (socket == null || !searching) return
         searching = false
+        callbacks.status("")
         send(ClientCommand.CancelSearch(email))
         callbacks.dispatch(GameAction.SearchEnded)
     }
@@ -696,16 +705,6 @@ class GameSession(
         return true
     }
 
-    fun playCardById(cardId: String): Boolean {
-        val card = callbacks.getModel().hand.firstOrNull { it.id == cardId } ?: return false
-        return playCard(card)
-    }
-
-    fun legalCards(): List<String> {
-        val model = callbacks.getModel()
-        return model.hand.filter { isLegalPlay(model, it) }.map { it.id }
-    }
-
     fun exposeTrump() {
         if (socket == null || !canExposeTrump(callbacks.getModel())) return
         justExposed = true
@@ -727,10 +726,6 @@ class GameSession(
         }
         askedNextHand = true
         send(ClientCommand.NextHand(email))
-    }
-
-    fun requestLeaderboard() {
-        send(ClientCommand.GetLeaderboard)
     }
 
     fun requestStandings(window: StandingsWindow = standingsWindow) {
@@ -1007,18 +1002,9 @@ class GameSession(
             callbacks.status("Connecting…")
         }
 
-        val connected = try {
-            leftSeat()?.takeIf { !it.told }?.let { sayWeLeft(it) }
-            socketFactory.connect(serverUrl)
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            if (!silentStandings) {
-                callbacks.status(
-                    (error as? SocketError)?.message
-                        ?: "could not connect to $serverUrl — is the game server running?"
-                )
-            }
+        val connected = connectPatiently()
+        if (connected == null) {
+            if (!silentStandings) callbacks.status(NO_ANSWER)
             goIdle()
             return@coroutineScope
         }
@@ -1081,6 +1067,27 @@ class GameSession(
         } finally {
             heartbeat.cancel()
             reader.cancel()
+        }
+    }
+
+    // A few tries for someone who has just pressed a button. One for the quiet warm-up, and one on the way back to
+    // a match or a table: scheduleReturn keeps at it, behind a screen that offers a way out. Read afresh after each
+    // try, since the player can press something meanwhile. Null when we can't get through.
+    private suspend fun connectPatiently(): GameSocket? {
+        var tries = 1
+        while (true) {
+            try {
+                leftSeat()?.takeIf { !it.told }?.let { sayWeLeft(it) }
+                return socketFactory.connect(serverUrl)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                callbacks.connectFailed(error.message ?: error.toString())
+            }
+            val returning = pendingIntent == SessionIntent.REJOIN || pendingIntent == SessionIntent.RETURN
+            if (silentStandings || returning || tries++ >= CONNECT_TRIES) return null
+            if (pendingIntent != SessionIntent.STANDINGS) callbacks.status("Still connecting…")
+            delay(CONNECT_RETRY_MS)
         }
     }
 
@@ -1340,7 +1347,11 @@ class GameSession(
                 callbacks.getPacing().bidPauseMs,
             )
 
-            is ServerEvent.BidResult -> dispatch(GameAction.BidWon(toView(event.playerIndex), event.bid))
+            is ServerEvent.BidResult -> {
+                // The last to speak would stay lit as "bidding…" while the rest of the cards are dealt.
+                dispatch(GameAction.ActivePlayerChanged(null))
+                dispatch(GameAction.BidWon(toView(event.playerIndex), event.bid))
+            }
 
             ServerEvent.ChooseTrumpRequested -> {
                 // No turn comes with this, and the last bidder would stay lit as "bidding…".
@@ -1475,10 +1486,11 @@ class GameSession(
                 callbacks.seatResolved()
             }
 
-            is ServerEvent.Leaderboard -> callbacks.leaderboard(event.rows)
             is ServerEvent.Standings -> callbacks.standings(event.standings)
 
             is ServerEvent.NoRunningGame -> {
+                // asked about a card just as the match ended: its result is up, and stays
+                if (callbacks.getModel().phase == GamePhase.FINISHED) return false
                 // the match we tried to rejoin is gone — back to a fresh start
                 store.activeMatch = null
                 callbacks.status(
@@ -1535,8 +1547,9 @@ class GameSession(
                 return true
             }
 
-            // the start screen lists no tables now; an invite link names its table
-            is ServerEvent.ActiveRooms, is ServerEvent.ProtocolOk, ServerEvent.RoomJoined, ServerEvent.UserConnected,
+            // The start screen lists no tables now (an invite link names its table), and the standings took the
+            // leaderboard's place.
+            is ServerEvent.ActiveRooms, is ServerEvent.Leaderboard, is ServerEvent.ProtocolOk, ServerEvent.RoomJoined, ServerEvent.UserConnected,
             ServerEvent.LeaveAnswered, is ServerEvent.Ignored -> {}
         }
         return false
@@ -1666,7 +1679,7 @@ class GameSession(
         if (!inRoom && (match == "no-such-room" || match == "room-full")) {
             val refused = joinedRoomName
             store.lobby = null
-            val ownTable = pendingIntent == SessionIntent.RETURN && refused?.startsWith(roomName) == true
+            val ownTable = pendingIntent == SessionIntent.RETURN && refused?.contains("#${persistentTableTag()}") == true
             if (ownTable) callbacks.status("Your table closed while you were away. Open a new one to play.")
             goIdle()
             if (refused != null && !ownTable) callbacks.joinRefused(refused)

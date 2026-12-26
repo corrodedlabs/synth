@@ -3,8 +3,6 @@ package dev.synth.core
 
 enum class ArrangementPreset { SUIT, STRENGTH, TRUMP, DEAL }
 
-enum class ArrangementMode { SUIT, STRENGTH, TRUMP, DEAL, CUSTOM }
-
 // Alternating black and red groups makes the boundary between neighbouring
 // suits readable even in the overlapped fan.
 private val SUIT_ORDER = listOf(Suit.SPADES, Suit.HEARTS, Suit.CLUBS, Suit.DIAMONDS)

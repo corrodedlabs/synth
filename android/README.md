@@ -89,7 +89,7 @@ To test either way:
 |---|---|
 | `adb shell setprop debug.apsis.force_legacy 1` | A 1.3 phone takes the fallback, as if it were 1.1. A driver that has the features only as 1.2 ones, as the emulator's does, runs it at 1.2. |
 | `adb shell setprop debug.apsis.force_no_indexing 1` | The phone is treated as lacking descriptor indexing, and the table uses the plain texture table. With `force_legacy` too, this is how an Adreno 620 or Mali-G76 phone runs. |
-| `adb shell setprop debug.apsis.force_stale_size 1` | For the first 3 seconds the engine hears the surface's size turned sideways, as an older Android can report it. Before the fix this left the table drawn for a landscape screen in portrait, as on a Redmi Note 8 Pro; now the table follows the window and logs `drawing for the window`. |
+| `adb shell setprop debug.apsis.force_stale_size 1` | For the first 3 seconds the engine hears the surface's size turned sideways, as an older Android can report it (seen on a Redmi Note 8 Pro). The table must follow the window all the same, and logs `drawing for the window`. |
 | `adb shell setprop debug.synth.force_unsupported 1` | In debug builds, any phone gets the "can't run the table" screen |
 | `APSIS_FORCE_LEGACY=1 build/native/synth_table --demo` | The fallback on desktop. Add `APSIS_FORCE_NO_INDEXING=1` for the plain texture table. |
 
@@ -122,8 +122,8 @@ real server, run any WebSocket listener and start a debug build with
 
 ## Crash reports
 
-Crashes, freezes and errors go to Sentry (`CrashReports.kt`), in release builds only and only while Diagnostics
-is on. The manifest turns off Sentry's own start; `SynthApp.onCreate` starts it, and the Diagnostics switch stops
+Crashes, freezes and errors go to Sentry (`CrashReports.kt`), and in 1 start in 10 how long the app took to start
+(`traces.sample-rate` in the manifest), in release builds only and only while Diagnostics is on. The manifest turns off Sentry's own start; `SynthApp.onCreate` starts it, and the Diagnostics switch stops
 it at once and deletes what was waiting to go. No player ID or name goes in: `scrubPlayers` in `android/core`
 cuts them out of every text. Sentry's install ID is deleted at each launch and stripped from errors and traces,
 so nothing ties one run of the app to another.
@@ -145,7 +145,8 @@ of a game an invite only shows a note.
 
 `GameSession` stores the match or the lobby the player is in, and goes back to it after a drop or a fresh start of
 the app: `rejoin` for a match, `join-room` for a table that hasn't started, for 15 minutes (the server keeps the
-seat for less). When the server says `session-replaced`, another device has taken the seat: everything stops behind
+seat for less). A player who has just pressed something gets three tries to connect, as on the website, before hearing
+that the game isn't answering; the network's own reason goes to logcat only (`no connection:`). When the server says `session-replaced`, another device has taken the seat: everything stops behind
 "Playing on another device" until the player presses "Play here". Nothing may take the seat back by itself, or two
 devices would take it from each other for ever.
 

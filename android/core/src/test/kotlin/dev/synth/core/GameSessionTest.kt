@@ -70,7 +70,6 @@ private class Harness(scope: CoroutineScope, val store: FakeStore = FakeStore())
     val emotes = mutableListOf<Pair<Int, String>>()
     val abandoned = mutableListOf<String>()
     var resolved = 0
-    val boards = mutableListOf<List<LeaderboardRow>>()
     val standingsList = mutableListOf<StandingsData>()
     val reconnectStates = mutableListOf<SessionPlace?>()
     val updates = mutableListOf<Int>()
@@ -80,6 +79,7 @@ private class Harness(scope: CoroutineScope, val store: FakeStore = FakeStore())
     var dealtForUs = 0
     val replacedAt = mutableListOf<SessionPlace>()
     val refusals = mutableListOf<String>()
+    val connectFailures = mutableListOf<String>()
     val cardsReturned = mutableListOf<String>()
     val profile = gamePacing()
     val dealsPresented = mutableListOf<Pair<Int, Boolean>>()
@@ -106,6 +106,9 @@ private class Harness(scope: CoroutineScope, val store: FakeStore = FakeStore())
 
     val socket get() = sockets.last()
 
+    fun legalCards() = state.hand.filter { isLegalPlay(state, it) }.map { it.id }
+    fun play(cardId: String) = session.playCard(state.hand.first { it.id == cardId })
+
     override fun dispatch(action: GameAction) {
         actions.add(action)
         state = gameReducer(state, action)
@@ -117,7 +120,6 @@ private class Harness(scope: CoroutineScope, val store: FakeStore = FakeStore())
     override fun emote(seat: PlayerIndex, emote: String) { emotes.add(seat to emote) }
     override fun seatAbandoned(name: String) { abandoned.add(name) }
     override fun seatResolved() { resolved++ }
-    override fun leaderboard(rows: List<LeaderboardRow>) { boards.add(rows) }
     override fun standings(data: StandingsData) { standingsList.add(data) }
     override fun reconnecting(to: SessionPlace?) { reconnectStates.add(to) }
     override fun turnTimer(seat: PlayerIndex, deadline: Long) { turnClocks.add(seat to secondsTo(deadline)) }
@@ -126,6 +128,7 @@ private class Harness(scope: CoroutineScope, val store: FakeStore = FakeStore())
     override fun dealtForUs() { dealtForUs++ }
     override fun replaced(place: SessionPlace) { replacedAt.add(place) }
     override fun cardReturned(reason: String) { cardsReturned.add(reason) }
+    override fun connectFailed(reason: String) { connectFailures.add(reason) }
     override fun joinRefused(roomName: String) { refusals.add(roomName) }
 
     private fun secondsTo(deadline: Long) = ((deadline - System.currentTimeMillis()) / 1000.0).roundToInt()
@@ -235,7 +238,7 @@ class GameSessionTest {
         assertEquals(2, h.session.tableTarget)
         assertEquals("abc123", h.store.playerId)
         assertEquals("t4g", h.store.tableTag)
-        assertEquals("Asha B!", h.session.storedPlayerName())
+        assertEquals("Asha B!", h.store.playerName)
     }
 
     @Test
@@ -454,6 +457,21 @@ class GameSessionTest {
     }
 
     @Test
+    fun `cancelling a search that waited for the last match leaves no note behind`() = runTest {
+        val h = leftOffline { seatedAtTwo(it) }
+        h.session.findMatch("Asha")
+        settle()
+        h.socket.receive("user-reconnected", "(leaving)")
+        settle(CONNECT_BEAT_MS)
+        h.socket.receive("(error already-in-match)")
+        settle()
+        assertEquals("Leaving your last match…", h.statuses.last())
+        h.session.cancelSearch()
+        assertEquals(GamePhase.IDLE, h.state.phase)
+        assertEquals("", h.statuses.last())
+    }
+
+    @Test
     fun `a server-ended search returns to the start screen`() = runTest {
         val h = harness()
         h.session.findMatch("Asha")
@@ -530,6 +548,20 @@ class GameSessionTest {
         settle()
         assertEquals(0, h.state.activePlayer)
         assertEquals(PendingRequest.Trump, h.state.pendingRequest)
+    }
+
+    @Test
+    fun `the end of the auction lights nobody`() = runTest {
+        val h = harness()
+        seatedAtTwo(h)
+        h.socket.receive("(turn 1)", "(bid-placed 1 pass)")
+        settle(h.profile.bidPauseMs)
+        assertEquals(3, h.state.activePlayer)
+
+        h.socket.receive("(bid-result (17 . 0))")
+        settle()
+        assertEquals(17, h.state.finalBid)
+        assertNull(h.state.activePlayer)
     }
 
     @Test
@@ -762,8 +794,8 @@ class GameSessionTest {
         seatedAtTwo(h)
         h.socket.receive("(play-card (cards-played) (game-state (trump-suit . #f) (first-suit . #f)))")
         settle()
-        assertEquals(listOf("clubs-J", "hearts-7"), h.session.legalCards())
-        assertTrue(h.session.playCardById("clubs-J"))
+        assertEquals(listOf("clubs-J", "hearts-7"), h.legalCards())
+        assertTrue(h.play("clubs-J"))
         assertEquals("(card-played \"$ME\" #s(card jack 7 club 3))", h.socket.sent.last())
         assertEquals(1, h.state.playedCards.size)
         assertEquals(listOf("hearts-7"), h.state.hand.map { it.id })
@@ -781,7 +813,7 @@ class GameSessionTest {
         h.socket.receive("(play-card (cards-played #s(card ace 5 club 1)) (game-state (trump-suit . #f) (first-suit . club)))")
         settle()
         val sent = h.socket.sent.size
-        assertFalse(h.session.playCardById("hearts-7"))
+        assertFalse(h.play("hearts-7"))
         assertEquals(sent, h.socket.sent.size)
 
         // void in the suit led, so the call is on offer
@@ -792,7 +824,7 @@ class GameSessionTest {
         h.socket.receive("(play-card (cards-played #s(card ace 5 spade 1)) (game-state (trump-suit . heart) (first-suit . spade)))")
         settle()
         assertEquals(PendingRequest.Play(Suit.SPADES, Suit.HEARTS, mustTrump = true), h.state.pendingRequest)
-        assertEquals(listOf("hearts-7"), h.session.legalCards())
+        assertEquals(listOf("hearts-7"), h.legalCards())
     }
 
     @Test
@@ -938,7 +970,7 @@ class GameSessionTest {
         // the retrying stops, and the restored session is fully live
         settle(REJOIN_RETRY_MS * 5)
         assertEquals(2, h.sockets.size)
-        assertTrue(h.session.playCardById("hearts-7"))
+        assertTrue(h.play("hearts-7"))
     }
 
     @Test
@@ -996,6 +1028,19 @@ class GameSessionTest {
     }
 
     @Test
+    fun `an answer that came after the match leaves its result up`() = runTest {
+        val h = harness()
+        seatedAtTwo(h)
+        // a card we asked the server about, just as the match ended
+        h.socket.receive("(match-over ((winner . evens) (evens . 6) (odds . 0) (hands . 7)))", "(no-running-game)")
+        settle()
+        assertEquals(GamePhase.FINISHED, h.state.phase)
+        assertEquals(MatchSide.US, h.state.matchWinner)
+        assertFalse("That match has ended." in h.statuses)
+        assertFalse(h.socket.closed)
+    }
+
+    @Test
     fun `a drop with no match in progress does not retry`() = runTest {
         val h = harness()
         h.session.findMatch("Asha")
@@ -1027,13 +1072,83 @@ class GameSessionTest {
     @Test
     fun `a failed connect with no match reports and stays idle`() = runTest {
         val h = harness()
+        h.failConnects = 9
+        h.session.findMatch("Asha")
+        settle(CONNECT_RETRY_MS * 2)
+        assertEquals("The game isn't answering. Check your connection and try again.", h.statuses.last())
+        assertEquals(List(3) { "could not connect to ws://test" }, h.connectFailures) // for the log, never the player
+        assertEquals(GamePhase.IDLE, h.state.phase)
+        settle(REJOIN_RETRY_MS * 3)
+        assertEquals(3, h.connectUrls.size)
+
+        // pressed again, it gets as many tries again
+        h.session.findMatch("Asha")
+        settle(CONNECT_RETRY_MS * 2)
+        assertEquals(6, h.connectUrls.size)
+    }
+
+    @Test
+    fun `a connect that fails twice still finds players`() = runTest {
+        val h = harness()
+        h.failConnects = 2
+        h.session.findMatch("Asha")
+        settle()
+        assertEquals(GamePhase.CONNECTING, h.state.phase)
+        assertEquals("Still connecting…", h.statuses.last())
+        settle(CONNECT_RETRY_MS - 1)
+        assertEquals(1, h.connectUrls.size)
+        settle(1)
+        assertEquals(2, h.connectUrls.size)
+        settle(CONNECT_RETRY_MS + CONNECT_BEAT_MS)
+        assertEquals(GamePhase.SEARCHING, h.state.phase)
+        assertEquals("", h.statuses.last())
+        assertEquals(1, h.sockets.size)
+        assertEquals(FIND, h.socket.sent.last())
+    }
+
+    @Test
+    fun `going back while connecting stops the tries at once`() = runTest {
+        val h = harness()
         h.failConnects = 1
         h.session.findMatch("Asha")
         settle()
-        assertEquals("could not connect to ws://test", h.statuses.last())
-        assertEquals(GamePhase.IDLE, h.state.phase)
+        h.session.goHome()
         settle(REJOIN_RETRY_MS * 3)
         assertEquals(1, h.connectUrls.size)
+        assertEquals(emptyList(), h.sockets)
+        assertEquals(GamePhase.IDLE, h.state.phase)
+
+        // and in the middle of a try, then pressed again: only the new one goes through
+        h.connectGate = CompletableDeferred()
+        h.session.findMatch("Asha")
+        settle()
+        h.session.goHome()
+        h.session.findMatch("Asha")
+        h.connectGate!!.complete(Unit)
+        settle(REJOIN_RETRY_MS * 3)
+        assertEquals(3, h.connectUrls.size)
+        assertEquals(1, h.sockets.size)
+        assertEquals(1, h.socket.sent.count { it == FIND })
+    }
+
+    @Test
+    fun `the quiet warm-up tries once, unless the player asks for something meanwhile`() = runTest {
+        val h = harness()
+        h.failConnects = 1
+        h.session.warmStandings("Asha")
+        settle(REJOIN_RETRY_MS * 3)
+        assertEquals(1, h.connectUrls.size)
+        assertEquals(emptyList(), h.statuses)
+
+        h.failConnects = 1
+        h.connectGate = CompletableDeferred()
+        h.session.warmStandings("Asha")
+        settle()
+        h.session.findMatch("Asha")
+        h.connectGate!!.complete(Unit)
+        settle(CONNECT_RETRY_MS + CONNECT_BEAT_MS)
+        assertEquals(3, h.connectUrls.size)
+        assertEquals(GamePhase.SEARCHING, h.state.phase)
     }
 
     @Test
@@ -1066,7 +1181,7 @@ class GameSessionTest {
         seatedAtTwo(h)
         h.socket.receive("($OUR_TURN)")
         settle()
-        assertTrue(h.session.playCardById("clubs-J"))
+        assertTrue(h.play("clubs-J"))
         assertEquals(listOf("hearts-7"), h.state.hand.map { it.id })
         return "(game-snapshot ((room . \"their table\") (members \"g@x\" bot-1 \"$ME\" \"host@x\") (your-seat . 2) " +
             "(hand-number . 1) (evens . 0) (odds . 0) (target . 6) (stage . playing) (high-bid . #f) (bid-result 17 . 1) " +
@@ -1092,7 +1207,7 @@ class GameSessionTest {
         assertTrue(h.statuses.drop(said).none { it.startsWith("Reconnected") })
         assertEquals(1, h.sockets.size)
         // and the next refusal is put right too
-        assertTrue(h.session.playCardById("hearts-7"))
+        assertTrue(h.play("hearts-7"))
         h.socket.receive("(error invalid-card)")
         settle()
         assertEquals(2, h.socket.sent.count { it == "(rejoin \"$ME\")" })
@@ -1245,16 +1360,16 @@ class GameSessionTest {
         h.session.createTable("Asha")
         settle()
         assertEquals(false, h.store.left?.told)
-        h.session.createTable("Asha")
-        settle()
+        settle(CONNECT_RETRY_MS)
         h.socket.drop() // before the server says anything
         settle()
         assertEquals(false, h.store.left?.told)
-        assertEquals(GamePhase.IDLE, h.state.phase)
-        h.session.createTable("Asha")
+        settle(CONNECT_RETRY_MS)
+        assertEquals(2, h.sockets.size)
         settle(10_000) // nor does this one
         assertTrue(h.socket.closed)
         assertEquals(false, h.store.left?.told)
+        assertEquals(GamePhase.IDLE, h.state.phase)
         h.session.createTable("Asha")
         settle()
         h.socket.receive("(error wrong-player-key)")
@@ -1531,6 +1646,22 @@ class GameSessionTest {
         settle()
         assertEquals("Your table closed while you were away. Open a new one to play.", host.statuses.last())
         assertEquals(emptyList(), host.refusals)
+    }
+
+    @Test
+    fun `our own closed table is known by its tag, whatever we are called now`() = runTest {
+        val h = harness()
+        h.session.createTable("Asha")
+        settle(CONNECT_BEAT_MS)
+        h.socket.receive("room-created")
+        settle()
+        h.session.rename("Birju")
+        h.session.dropConnection()
+        settle(REJOIN_RETRY_MS + CONNECT_BEAT_MS)
+        h.socket.receive("(error no-such-room)")
+        settle()
+        assertEquals("Your table closed while you were away. Open a new one to play.", h.statuses.last())
+        assertEquals(emptyList(), h.refusals)
     }
 
     @Test

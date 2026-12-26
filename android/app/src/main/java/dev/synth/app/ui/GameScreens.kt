@@ -134,6 +134,7 @@ private val SEAT_HEIGHT = 110.dp       // the ring, the name and the line under 
 private val KICK_HEIGHT = 40.dp        // the host's button to remove a player, under the seat
 private val SEARCH_REST = 310.dp       // the search screen's title, clock and buttons, beside its ring of seats in portrait
 private val STANDINGS_LOWEST = 300.dp  // less than this, left by the keyboard, has no room for a list under the name box
+private val STANDINGS_TABS = listOf("This Week" to "standings-tab-week", "All Time" to "standings-tab-all")  // in StandingsWindow's order
 private val LOBBY_REST = 240.dp        // the lobby's title, button, links and note, beside its ring of seats in portrait
 
 /**
@@ -226,7 +227,7 @@ fun GameScreens(controller: GameController, backLayers: BackLayers, shareInvite:
 }
 
 // The caption bar is the window handle Android draws at the top of a tablet's screen. Phones report none.
-private val MenuInsets: WindowInsets
+internal val MenuInsets: WindowInsets
     @Composable get() = WindowInsets.displayCutout.union(WindowInsets.captionBar).union(WindowInsets.ime)
 
 /** Opaque paper for the menus, scrolled when a short screen or the keyboard leaves too little room. */
@@ -252,14 +253,14 @@ private fun StatusNote(text: String, modifier: Modifier = Modifier) {
 
 // --- start ---
 
+private fun isValidPlayerName(name: String): Boolean = name.trim().isNotEmpty()
+
 /**
  * The way in is a table with your seat waiting at it. Two big buttons say plainly who you'll play with: Play online,
  * where the server finds people and bots fill in, and Play with friends, whose step holds the match types as cards
  * to pick up before opening a table. An invite link joins its table from here. The table gives way when
  * a short phone or the keyboard leaves too little room. A phone on its side has it beside the buttons instead.
  */
-private fun isValidPlayerName(name: String): Boolean = name.trim().isNotEmpty()
-
 @Composable
 private fun StartScreen(
     controller: GameController,
@@ -858,7 +859,7 @@ private fun StandingsScreen(
                 itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 Txt("Standings", Modifier.padding(end = 12.dp), size = 26, weight = FontWeight.W500, align = TextAlign.Start)
-                StandingsWindowToggle(window, onWindow)
+                SegmentedTabs(STANDINGS_TABS, window.ordinal, size = 15, horizontal = 11.dp) { onWindow(StandingsWindow.entries[it]) }
             }
             Spacer(Modifier.size(12.dp))
             if (data != null) {
@@ -940,50 +941,6 @@ private fun StandingsScreen(
         }
         }
         }
-    }
-}
-
-@Composable
-private fun StandingsWindowToggle(active: StandingsWindow, onSelect: (StandingsWindow) -> Unit) {
-    Row(
-        Modifier
-            .background(Ink.copy(alpha = 0.08f), RoundedCornerShape(999.dp))
-            .border(1.dp, Ink.copy(alpha = 0.14f), RoundedCornerShape(999.dp))
-            .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        StandingsTabButton("This Week", active == StandingsWindow.WEEK, "standings-tab-week") {
-            if (active != StandingsWindow.WEEK) onSelect(StandingsWindow.WEEK)
-        }
-        StandingsTabButton("All Time", active == StandingsWindow.ALL, "standings-tab-all") {
-            if (active != StandingsWindow.ALL) onSelect(StandingsWindow.ALL)
-        }
-    }
-}
-
-@Composable
-private fun StandingsTabButton(label: String, selected: Boolean, tag: String, onClick: () -> Unit) {
-    Box(
-        Modifier
-            .testTag(tag)
-            .semantics { this.selected = selected }
-            .background(if (selected) PaperLight else Color.Transparent, RoundedCornerShape(999.dp))
-            .then(
-                if (selected) Modifier.border(1.dp, Ink.copy(alpha = 0.16f), RoundedCornerShape(999.dp))
-                else Modifier
-            )
-            .clickable(role = Role.Tab, onClick = onClick)
-            .padding(horizontal = 11.dp, vertical = 5.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Txt(
-            label,
-            size = 15,
-            weight = if (selected) FontWeight.W600 else FontWeight.W500,
-            color = if (selected) Red else Ink,
-            opacity = if (selected) 1f else 0.65f,
-        )
     }
 }
 
@@ -1241,7 +1198,7 @@ private fun formatStandingsMeta(played: Int, won: Int, handsWon: Int): String {
 }
 
 @Composable
-private fun Hairline() {
+internal fun Hairline() {
     Box(Modifier.fillMaxWidth().size(width = 0.dp, height = 1.dp).background(Ink.copy(alpha = 0.12f)))
 }
 

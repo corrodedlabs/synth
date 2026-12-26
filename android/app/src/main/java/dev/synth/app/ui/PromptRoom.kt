@@ -2,18 +2,17 @@ package dev.synth.app.ui
 
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.coerceAtLeast
-import androidx.compose.ui.unit.coerceAtMost
 import androidx.compose.ui.unit.coerceIn
 import androidx.compose.ui.unit.dp
 
-internal val PORTRAIT_RING = 66.dp
+internal val PORTRAIT_RING = 66.dp      // PARTNER_RING and the compact marker in native/src/table.c
 internal val LANDSCAPE_RING = 52.dp
 internal val NOTE_GAP = 5.dp            // between a ring and the call beside it
 private const val SEAL_TEXT = 20f       // a bid's two digits, which grow with the phone's text size
 private val SEAL_PADDING = 22.dp        // and the seal around them, with its tilt
 private const val NAME_LINE = 19f       // a side seat's name, the same way
 private val NAME_GAP = 4.dp             // and how far below the ring it is
-private val SCORE_ENDS = 59.dp          // native/src/table.c's: the score's and the menu button's last line
+private val SCORE_ENDS = 59.dp          // where the score's last line and the menu button do: SCORE_ENDS in native/src/table.c
 
 internal const val MAX_BID = 28
 internal const val MIN_BID = 16

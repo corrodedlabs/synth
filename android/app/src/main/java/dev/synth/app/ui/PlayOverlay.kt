@@ -71,9 +71,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -108,6 +106,7 @@ import dev.synth.app.TableBridge
 import dev.synth.app.TrumpReveal
 import dev.synth.core.AbandonChoice
 import dev.synth.core.ArrangementPreset
+import dev.synth.core.FULL_HAND
 import dev.synth.core.GameModel
 import dev.synth.core.GamePhase
 import dev.synth.core.MatchSide
@@ -115,17 +114,16 @@ import dev.synth.core.MatchStandingsCardData
 import dev.synth.core.PendingRequest
 import dev.synth.core.PlayerProfile
 import dev.synth.core.SUITS
-import dev.synth.core.StandingsRow
-import dev.synth.core.bustReasonNote
+import dev.synth.core.choosingTrump
 import dev.synth.core.countHumanMembers
 import dev.synth.core.isMatchDecided
-import dev.synth.core.matchPointsEarned
 import dev.synth.core.matchStandingsCard
 import dev.synth.core.matchWinBonus
 import dev.synth.core.Suit
 import dev.synth.core.playerProfile
 import dev.synth.core.spokenEmote
 import dev.synth.core.spokenSeat
+import dev.synth.core.turnWord
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -142,12 +140,11 @@ private const val LEAVE_ARM_MS = 4_000L
 private const val LEAVE_ARM_READER_MS = 20_000L
 private const val READER_RESULT_SECONDS = 20
 private const val RESULT_HOLD_MS = 700L
-private val SHORT_LANDSCAPE = 550.dp  // seatSpots' and the table's short landscape: a phone on its side
+private val SHORT_LANDSCAPE = 550.dp  // a phone on its side, as table_layout in native/src/table.c and TableLayout.ts have it
 private val SHORT_RESULT = 420.dp     // below this, a phone on its side, the result panels tighten up to fit
 private const val SIDEWAYS_FAN_TOP = 0.74f // a phone on its side: where the fan starts, as a fraction of the height
 private val HANDLE_CLEARANCE = 16.dp  // below a tablet's window handle
 private const val BIDDING_HAND = 4     // the auction is over the first four cards
-private const val FULL_HAND = 8
 
 // A text presentation selector keeps the suits in ink rather than emoji colours.
 internal val Suit.glyph: String
@@ -271,6 +268,7 @@ internal fun PlayOverlay(controller: GameController, helpOpen: Boolean = false, 
         // Just above the hand, where our own card goes once it's played: no raised card reaches it, and the table keeps the
         // others' cards off it (fit_trick in native/src/table.c).
         val roomy = landscape && height > SHORT_LANDSCAPE
+        // Its 8 and the button's 44 are in the table's REVEAL_BAND.
         val aboveHand = Modifier.align(Alignment.BottomCenter).padding(bottom = height - raisedTop + 8.dp)
         if (controller.canExpose) {
             PaperButton(
@@ -564,13 +562,7 @@ private fun secondsLeft(deadline: Long?): Int? {
 private fun turnClock(deadline: Long?): Int? = secondsLeft(deadline)?.takeIf { it <= TURN_CLOCK_SECONDS }
 
 /** Under a player's name, where "choosing trump" doesn't fit: the line at the bottom says it in full. */
-private fun seatWord(phase: GamePhase): String = if (phase == GamePhase.CHOOSING_TRUMP) "choosing…" else turnWord(phase) + "…"
-
-private fun turnWord(phase: GamePhase): String = when (phase) {
-    GamePhase.BIDDING -> "bidding"
-    GamePhase.CHOOSING_TRUMP -> "choosing trump"
-    else -> "playing"
-}
+private fun seatWord(model: GameModel): String = if (choosingTrump(model)) "choosing…" else turnWord(model) + "…"
 
 private val WORDS_FROM = 72.dp     // past the edge, the sort button and a gap either side of the words
 private val WORDS_BESIDE = 112.dp  // what "Your turn · 10" needs beside the hand
@@ -596,7 +588,7 @@ private fun BottomBar(controller: GameController, handLeft: Dp?, above: Boolean,
         clock != null && pending is PendingRequest.Trump -> "Choose trump"
         yourTurn -> "Your turn"
         turn != null && turn != 0 && pending == null && model.phase != GamePhase.HAND_FINISHED && model.phase != GamePhase.FINISHED ->
-            (model.seatNames?.getOrNull(turn) ?: "They") + " is " + turnWord(model.phase)
+            (model.seatNames?.getOrNull(turn) ?: "They") + " is " + turnWord(model)
         pending != null -> ""
         controller.statusText == "Your turn" -> ""
         controller.statusText == "Dealing…" && model.hand.isNotEmpty() -> ""
@@ -767,7 +759,7 @@ private fun SeatMarker(controller: GameController, seat: Int, spot: Spot, ring: 
                 listOfNotNull(
                     profile.displayName,
                     spokenSeat(seat),
-                    turnWord(model.phase).takeIf { active && model.phase != GamePhase.HAND_FINISHED },
+                    turnWord(model).takeIf { active && model.phase != GamePhase.HAND_FINISHED },
                     controller.bidNotes.firstOrNull { it.seat == seat }?.text?.let { if (it == "Pass") "passed" else "bid $it" },
                 ).joinToString(", "),
             )
@@ -825,7 +817,7 @@ private fun SeatMarker(controller: GameController, seat: Int, spot: Spot, ring: 
         // A call takes over from this when it lands, beside the ring.
         val turnWidth = 110.dp
         Txt(
-            seatWord(model.phase),
+            seatWord(model),
             if (partner) {
                 Modifier.absoluteOffset(cx - ring / 2 - 8.dp - turnWidth, centreY - 10.dp).width(turnWidth).unread()
             } else {
@@ -984,30 +976,23 @@ private const val BOLD_BID = 20
 private val InkSoft = Color(0xFF6F625B)
 
 private fun stakes(bid: Int) = if (bid >= BOLD_BID) "made +2, failed −2" else "made +1, failed −1"
-private fun fmtScore(n: Int) = if (n < 0) "−${-n}" else "$n"
+internal fun fmtScore(n: Int) = if (n < 0) "−${-n}" else "$n"
 
 @Composable
-private fun MatchScorePill(
-    matchUs: Int,
-    matchThem: Int,
-    matchTarget: Int,
-    compact: Boolean = false,
-    winBonus: Int? = null,
-    modifier: Modifier = Modifier,
-) {
+private fun MatchScorePill(matchUs: Int, matchThem: Int, matchTarget: Int, winBonus: Int?) {
     val pointsLeft = matchTarget - matchUs
     val oppOnBrink = matchTarget > 0 && matchThem <= -(matchTarget - 1)
     val usOnBrink = matchTarget > 0 && matchUs <= -(matchTarget - 1)
     val bonus = if (winBonus != null && winBonus > 0) " (+$winBonus pts)" else ""
-    val labelSize = if (compact) 11 else 12
-    val scoreSize = if (compact) 12 else 13
+    val labelSize = 12
+    val scoreSize = 13
     Row(
-        modifier
+        Modifier
             .readAs("The match: you $matchUs, them $matchThem, first to $matchTarget$bonus")
-            .background(if (compact) Ink.copy(alpha = 0.055f) else PaperLight.copy(alpha = 0.78f), RoundedCornerShape(999.dp))
-            .border(1.dp, Ink.copy(alpha = if (compact) 0.12f else 0.16f), RoundedCornerShape(999.dp))
-            .padding(horizontal = if (compact) 9.dp else 12.dp, vertical = if (compact) 3.dp else 5.dp),
-        horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 5.dp, Alignment.CenterHorizontally),
+            .background(PaperLight.copy(alpha = 0.78f), RoundedCornerShape(999.dp))
+            .border(1.dp, Ink.copy(alpha = 0.16f), RoundedCornerShape(999.dp))
+            .padding(horizontal = 12.dp, vertical = 5.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         SansTxt("You", size = labelSize, weight = FontWeight.W500, color = InkSoft, maxLines = 1)
@@ -2094,14 +2079,6 @@ private fun KintsugiRankRow(
                 maxLines = 1,
             )
         }
-    }
-}
-
-@Composable
-private fun HandChip(swing: Int) {
-    val tone = if (swing > 0) Color(0xFF3F6F3F) else Red
-    Box(Modifier.border(1.dp, tone.copy(alpha = 0.5f), RoundedCornerShape(999.dp)).padding(horizontal = 9.dp, vertical = 3.dp)) {
-        SansTxt(if (swing > 0) "+$swing" else "−${-swing}", size = 13, weight = FontWeight.W600, color = tone)
     }
 }
 

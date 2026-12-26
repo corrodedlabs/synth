@@ -38,8 +38,10 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
@@ -226,17 +228,50 @@ internal fun Modifier.paperBackground(): Modifier = drawBehind {
 
 private val ENTRANCE = tween<Float>(320, easing = FastOutSlowInEasing)
 
-/** Banners settle in gently; a modifier only, so it never affects touches. A Panel has its own. */
+/** Banners and panels settle in gently; a modifier only, so it never affects touches. */
 @Composable
-internal fun Modifier.entrance(): Modifier {
+internal fun Modifier.entrance(entering: Boolean = true, compositing: CompositingStrategy = CompositingStrategy.Auto): Modifier {
     val reduce = LocalReduceMotion.current
-    val progress = remember { Animatable(if (reduce) 1f else 0f) }
+    val progress = remember { Animatable(if (entering && !reduce) 0f else 1f) }
     LaunchedEffect(Unit) { progress.animateTo(1f, ENTRANCE) }
     return graphicsLayer {
         alpha = progress.value
         val scale = 0.94f + 0.06f * progress.value
         scaleX = scale
         scaleY = scale
+        compositingStrategy = compositing
+    }
+}
+
+/** A few views in one pill, the active one raised. [tabs] holds each one's name and test tag. */
+@Composable
+internal fun SegmentedTabs(tabs: List<Pair<String, String>>, active: Int, size: Int, horizontal: Dp, onSelect: (Int) -> Unit) {
+    val pill = RoundedCornerShape(999.dp)
+    Row(
+        Modifier.background(Ink.copy(alpha = 0.08f), pill).border(1.dp, Ink.copy(alpha = 0.14f), pill).padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        tabs.forEachIndexed { index, (label, tag) ->
+            val shows = index == active
+            Box(
+                Modifier
+                    .testTag(tag)
+                    .semantics { selected = shows }
+                    .background(if (shows) PaperLight else Color.Transparent, pill)
+                    .then(if (shows) Modifier.border(1.dp, Ink.copy(alpha = 0.16f), pill) else Modifier)
+                    .clickable(role = Role.Tab) { if (!shows) onSelect(index) }
+                    .padding(horizontal = horizontal, vertical = 5.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Txt(
+                    label,
+                    size = size,
+                    weight = if (shows) FontWeight.W600 else FontWeight.W500,
+                    color = if (shows) Red else Ink,
+                    opacity = if (shows) 1f else 0.65f,
+                )
+            }
+        }
     }
 }
 
@@ -260,18 +295,9 @@ internal fun Panel(
     entering: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val reduce = LocalReduceMotion.current
-    val progress = remember { Animatable(if (entering && !reduce) 0f else 1f) }
-    LaunchedEffect(Unit) { progress.animateTo(1f, ENTRANCE) }
     Column(
         modifier
-            .graphicsLayer {
-                alpha = progress.value
-                val scale = 0.94f + 0.06f * progress.value
-                scaleX = scale
-                scaleY = scale
-                compositingStrategy = CompositingStrategy.ModulateAlpha
-            }
+            .entrance(entering, CompositingStrategy.ModulateAlpha)
             .drawBehind {
                 val corner = PANEL_CORNER.toPx()
                 val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
