@@ -1996,23 +1996,13 @@
   (define (end-match! name members)
     ;; a friends' table's invite link now says its match is over
     (unless (online-game? name) (remember-ended-room! name 'finished))
-    (hash-remove! *running-games* name)
-    (hash-remove! *online-games* name)
-    (hash-remove! *match-states* name)
     (clear-live-match! name)
-    (forget-liveness! members)
-    (for-each (λ (member)
-                (hash-remove! *last-emote* (user-email member))
-                (cond
-                  ((bot-user? member) (release-user member))
-                  ((ws-conn-closed? (user-connection member))
-                   (remove-user (user-email member)))))
-              members))
+    (forget-match! name members))
 
-  ;; a solo-vs-bot match is suspended on disconnect: keep its paused row on
-  ;; disk and in *paused-matches*, release the 3 bots and the dropped user
-  ;; struct so no idle sockets/threads stay pinned
-  (define (suspend-match! name members)
+  ;; This much is all when a solo-vs-bot match is suspended on disconnect: its
+  ;; row stays on disk and in *paused-matches*, and the 3 bots and the dropped
+  ;; user struct go, so no idle sockets/threads stay pinned.
+  (define (forget-match! name members)
     (hash-remove! *running-games* name)
     (hash-remove! *online-games* name)
     (hash-remove! *match-states* name)
@@ -2395,7 +2385,7 @@
                            (with-paused-lock
                             (λ () (hash-set! *paused-matches* (email-key email) snap)))
                            (save-live-match! name snap)
-                           (suspend-match! name members)
+                           (forget-match! name members)
                            (ensure-pause-sweeper!)
                            'game-paused)))
                       (exn:fail?
