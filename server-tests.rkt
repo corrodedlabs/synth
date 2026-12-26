@@ -615,7 +615,38 @@
        (send connection '(leave-game late-canceller))
        (until connection (tagged 'game-aborted))
        (check-equal? (ask connection '(cancel-search late-canceller)) 'search-cancelled)
-       (ws-close! connection)
+       (ws-close! connection))
+
+     (test-case "whoever leaves an online match is free at once, and leaving twice costs nothing"
+       (define leaver (join 'twice-leaver))
+       (define other (join 'twice-other))
+       (ask leaver '(find-match twice-leaver))
+       (ask other '(find-match twice-other))
+       (ask other '(play-bots-now twice-other))
+       (until leaver (tagged 'request-bid))
+       ;; back on the way out: there is no match to come back to
+       (send leaver '(leave-game twice-leaver))
+       (until leaver (tagged 'leaving))
+       (check-equal? (ask leaver '(rejoin twice-leaver) (tagged 'no-running-game 'game-snapshot))
+                     '(no-running-game))
+       (with-no-way-in
+        (λ (way-in!)
+          (sleep 1.2) ; the bot for their seat is on its way
+          (send leaver '(leave-game twice-leaver))
+          (check-equal? (until leaver (λ (m) (or (eq? m 'not-in-a-game) ((tagged 'leaving) m))))
+                        'not-in-a-game)
+          (check-equal? (ask leaver '(find-match twice-leaver)) 'searching)))
+       (check-pred (tagged 'seat-replaced) (until other (tagged 'seat-replaced 'game-aborted)))
+       ;; and they keep their seat in the next match
+       (ask leaver '(play-bots-now twice-leaver))
+       (until leaver (tagged 'request-bid))
+       (sleep 2)
+       (check-pred (tagged 'game-snapshot)
+                   (ask leaver '(rejoin twice-leaver) (tagged 'no-running-game 'game-snapshot)))
+       (for ((c (list leaver other)) (who '(twice-leaver twice-other)))
+         (send c `(leave-game ,who))
+         (until c (tagged 'game-aborted))
+         (ws-close! c))
        (putenv "SEARCH-WAIT-ALONE" "")
        (putenv "SEARCH-WAIT-RECENT" ""))
 

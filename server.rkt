@@ -1409,10 +1409,15 @@
         (raise-abort reason
                      (format "player ~a abandoned the match" lost-email)
                      lost-email))
-      (if (online-game? (user-in-running-game? lost-email))
-          ;; strangers online: a bot takes the seat at once, no vote
-          (replace-seat! players seat lost reason)
-          (abandon-gate! players seat lost others reason))))
+      (cond
+        ((online-game? (user-in-running-game? lost-email))
+         ;; Strangers online: a bot takes the seat at once, no vote. It needs a
+         ;; moment to connect, and whoever left doesn't wait for it.
+         (when (eq? reason 'leave)
+           (free-leaver! lost)
+           (hash-remove! *leavers* (user-email lost)))
+         (replace-seat! players seat lost reason))
+        (else (abandon-gate! players seat lost others reason)))))
 
   (define (seat-of players player)
     (index-where players (λ (p) (eq? p player))))
@@ -2309,8 +2314,10 @@
               (list host seated room-target))]))]))
 
   ;; From the moment a search ends its humans are in their match, though its
-  ;; bots are still on their way: they can't sit down anywhere else.
+  ;; bots are still on their way: they can't sit down anywhere else. A leave-game
+  ;; that crossed with the end of their last match doesn't count for this one.
   (define (reserve-online-match! name humans)
+    (forget-liveness! humans)
     (hash-set! *online-games* name #t)
     (hash-set! *running-games* name humans))
 
@@ -2604,8 +2611,17 @@
   ;; player has a suspended solo match, wake it transparently first.
   ;; Returns the reply still to give.
   (define (rejoin-snapshot email)
-    (unless (user-in-running-game? email)
-      (resume-paused-match! email))
+    (cond
+      ((not (user-in-running-game? email))
+       (resume-paused-match! email)
+       (match-as-it-stands email))
+      ;; They have left, and their seat is about to go. An app that searches
+      ;; again right away is refused and asks for this: it must not land back in
+      ;; the match, where nothing would reach it any more.
+      ((hash-ref *leavers* email #f) '(no-running-game))
+      (else (match-as-it-stands email))))
+
+  (define (match-as-it-stands email)
     (let* ((state (starting-match-state email))
            (player (and state
                         (findf (λ (p) (email=? (user-email p) email))
