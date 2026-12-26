@@ -1096,8 +1096,9 @@ private fun BidPanel(minBid: Int, opening: Boolean, holder: String?, room: Promp
     var picked by remember(minBid) { mutableStateOf(false) }
     var answered by remember(minBid) { mutableStateOf(false) }
     val answer = { send: () -> Unit -> if (!answered) { answered = true; send() } }
-    Panel(Modifier.width(room.panelWidth(values.size)).heightIn(max = room.bottom - room.top).testTag("bid-panel"), padding = BID_PADDING, entering = true) {
-        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(BID_GAP)) {
+    Panel(Modifier.width(room.panelWidth(values.size)).heightIn(max = room.bottom - room.top).testTag("bid-panel"), padding = 0.dp, entering = true) {
+        // The padding is inside the scroller, which would cut off what Pass's touch area takes of it.
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(BID_PADDING), verticalArrangement = Arrangement.spacedBy(BID_GAP)) {
             Row(Modifier.fillMaxWidth().height(BID_HEADER), verticalAlignment = Alignment.CenterVertically) {
                 BidLine(
                     name = holder.takeIf { !picked && !opening },
@@ -1546,7 +1547,7 @@ private fun BoxScope.MatchOverPanel(controller: GameController, width: Dp, heigh
             } else {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp), // room for both touch areas
                 ) {
                     PaperButton(
                         "Play again",

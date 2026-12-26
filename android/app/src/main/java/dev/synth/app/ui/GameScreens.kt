@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.widthIn
@@ -1076,7 +1077,7 @@ internal fun InlineNameClaimRow(placeholder: String, onSave: (String) -> Unit) {
         }
     }
     Row(
-        Modifier.fillMaxWidth(),
+        Modifier.fillMaxWidth().height(36.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1084,7 +1085,8 @@ internal fun InlineNameClaimRow(placeholder: String, onSave: (String) -> Unit) {
         BasicTextField(
             value = draft,
             onValueChange = { draft = firstCharacters(it, NAME_LIMIT) },
-            modifier = Modifier.weight(1f).semantics { contentDescription = placeholder },
+            // Taller than it looks: what a finger needs, over the space above and below. Save gets that by itself.
+            modifier = Modifier.weight(1f).requiredHeight(48.dp).semantics { contentDescription = placeholder },
             singleLine = true,
             textStyle = serif(16, align = TextAlign.Start),
             cursorBrush = SolidColor(Ink),
@@ -1093,6 +1095,7 @@ internal fun InlineNameClaimRow(placeholder: String, onSave: (String) -> Unit) {
             decorationBox = { field ->
                 Box(
                     Modifier
+                        .padding(vertical = 6.dp)
                         .height(36.dp)
                         .background(PaperLight, RoundedCornerShape(5.dp))
                         .border(1.dp, Ink.copy(alpha = 0.3f), RoundedCornerShape(5.dp))

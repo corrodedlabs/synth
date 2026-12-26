@@ -172,8 +172,9 @@ of the trick. In the screens:
 
 - `readAs` gives a drawing its words, `unread` hides what the Narrator or a neighbour already says
 - `readFirst` is where the reader starts in a panel, and `readAfter` on a panel's button is where it comes back to
-- buttons smaller than 48 dp get a touch area of 48 dp from Compose by themselves. Cards and bids side by side
-  can't: there is no room beside them.
+- buttons smaller than 48 dp get a touch area of 48 dp from Compose by themselves, where there is free room around
+  them. So buttons side by side are 48 dp themselves or stand far enough apart, and what scrolls keeps its padding inside
+  the scroller, which would cut the area off. Bids in a small window can't have it: there is no room beside them.
 
 ## Names
 
