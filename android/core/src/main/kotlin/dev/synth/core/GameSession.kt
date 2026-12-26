@@ -121,9 +121,6 @@ interface SessionCallbacks {
     // the standings arrived
     fun standings(data: StandingsData) {}
 
-    // legacy leaderboard fallback
-    fun leaderboard(rows: List<LeaderboardRow>) {}
-
     // Hold the player on a screen with no create/join actions until this is
     // null, on the way back to a match or a waiting table: a second table
     // under the same identity would corrupt both matches.
@@ -351,8 +348,6 @@ class GameSession(
         store.lobby = null
         return null
     }
-
-    fun storedPlayerName(): String? = store.playerName
 
     // the seat we gave up, while the server can still have us in it
     private fun leftSeat(): LeftSeat? {
@@ -705,16 +700,6 @@ class GameSession(
         return true
     }
 
-    fun playCardById(cardId: String): Boolean {
-        val card = callbacks.getModel().hand.firstOrNull { it.id == cardId } ?: return false
-        return playCard(card)
-    }
-
-    fun legalCards(): List<String> {
-        val model = callbacks.getModel()
-        return model.hand.filter { isLegalPlay(model, it) }.map { it.id }
-    }
-
     fun exposeTrump() {
         if (socket == null || !canExposeTrump(callbacks.getModel())) return
         justExposed = true
@@ -736,10 +721,6 @@ class GameSession(
         }
         askedNextHand = true
         send(ClientCommand.NextHand(email))
-    }
-
-    fun requestLeaderboard() {
-        send(ClientCommand.GetLeaderboard)
     }
 
     fun requestStandings(window: StandingsWindow = standingsWindow) {
@@ -1484,7 +1465,6 @@ class GameSession(
                 callbacks.seatResolved()
             }
 
-            is ServerEvent.Leaderboard -> callbacks.leaderboard(event.rows)
             is ServerEvent.Standings -> callbacks.standings(event.standings)
 
             is ServerEvent.NoRunningGame -> {
@@ -1546,8 +1526,9 @@ class GameSession(
                 return true
             }
 
-            // the start screen lists no tables now; an invite link names its table
-            is ServerEvent.ActiveRooms, is ServerEvent.ProtocolOk, ServerEvent.RoomJoined, ServerEvent.UserConnected,
+            // The start screen lists no tables now (an invite link names its table), and the standings took the
+            // leaderboard's place.
+            is ServerEvent.ActiveRooms, is ServerEvent.Leaderboard, is ServerEvent.ProtocolOk, ServerEvent.RoomJoined, ServerEvent.UserConnected,
             ServerEvent.LeaveAnswered, is ServerEvent.Ignored -> {}
         }
         return false

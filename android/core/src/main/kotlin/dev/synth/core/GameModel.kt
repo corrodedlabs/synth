@@ -445,13 +445,6 @@ fun matchWinBonus(target: Int, humans: Int): Int =
 fun matchPointsEarned(weWon: Boolean, handsWon: Int, target: Int, humans: Int): Int =
     handsWon * 2 + if (weWon) matchWinBonus(target, humans) else 0
 
-fun bustReasonNote(us: Int, them: Int, target: Int): String {
-    if (target <= 0) return ""
-    if (them <= -target) return "They busted at −${-them} — you win!"
-    if (us <= -target) return "Busted at −${-us}"
-    return ""
-}
-
 data class MatchStandingsCardData(
     val rank: Int, // 0 when unnamed/unranked
     val named: Boolean,

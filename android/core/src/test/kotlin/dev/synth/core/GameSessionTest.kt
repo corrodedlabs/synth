@@ -70,7 +70,6 @@ private class Harness(scope: CoroutineScope, val store: FakeStore = FakeStore())
     val emotes = mutableListOf<Pair<Int, String>>()
     val abandoned = mutableListOf<String>()
     var resolved = 0
-    val boards = mutableListOf<List<LeaderboardRow>>()
     val standingsList = mutableListOf<StandingsData>()
     val reconnectStates = mutableListOf<SessionPlace?>()
     val updates = mutableListOf<Int>()
@@ -107,6 +106,9 @@ private class Harness(scope: CoroutineScope, val store: FakeStore = FakeStore())
 
     val socket get() = sockets.last()
 
+    fun legalCards() = state.hand.filter { isLegalPlay(state, it) }.map { it.id }
+    fun play(cardId: String) = session.playCard(state.hand.first { it.id == cardId })
+
     override fun dispatch(action: GameAction) {
         actions.add(action)
         state = gameReducer(state, action)
@@ -118,7 +120,6 @@ private class Harness(scope: CoroutineScope, val store: FakeStore = FakeStore())
     override fun emote(seat: PlayerIndex, emote: String) { emotes.add(seat to emote) }
     override fun seatAbandoned(name: String) { abandoned.add(name) }
     override fun seatResolved() { resolved++ }
-    override fun leaderboard(rows: List<LeaderboardRow>) { boards.add(rows) }
     override fun standings(data: StandingsData) { standingsList.add(data) }
     override fun reconnecting(to: SessionPlace?) { reconnectStates.add(to) }
     override fun turnTimer(seat: PlayerIndex, deadline: Long) { turnClocks.add(seat to secondsTo(deadline)) }
@@ -237,7 +238,7 @@ class GameSessionTest {
         assertEquals(2, h.session.tableTarget)
         assertEquals("abc123", h.store.playerId)
         assertEquals("t4g", h.store.tableTag)
-        assertEquals("Asha B!", h.session.storedPlayerName())
+        assertEquals("Asha B!", h.store.playerName)
     }
 
     @Test
@@ -793,8 +794,8 @@ class GameSessionTest {
         seatedAtTwo(h)
         h.socket.receive("(play-card (cards-played) (game-state (trump-suit . #f) (first-suit . #f)))")
         settle()
-        assertEquals(listOf("clubs-J", "hearts-7"), h.session.legalCards())
-        assertTrue(h.session.playCardById("clubs-J"))
+        assertEquals(listOf("clubs-J", "hearts-7"), h.legalCards())
+        assertTrue(h.play("clubs-J"))
         assertEquals("(card-played \"$ME\" #s(card jack 7 club 3))", h.socket.sent.last())
         assertEquals(1, h.state.playedCards.size)
         assertEquals(listOf("hearts-7"), h.state.hand.map { it.id })
@@ -812,7 +813,7 @@ class GameSessionTest {
         h.socket.receive("(play-card (cards-played #s(card ace 5 club 1)) (game-state (trump-suit . #f) (first-suit . club)))")
         settle()
         val sent = h.socket.sent.size
-        assertFalse(h.session.playCardById("hearts-7"))
+        assertFalse(h.play("hearts-7"))
         assertEquals(sent, h.socket.sent.size)
 
         // void in the suit led, so the call is on offer
@@ -823,7 +824,7 @@ class GameSessionTest {
         h.socket.receive("(play-card (cards-played #s(card ace 5 spade 1)) (game-state (trump-suit . heart) (first-suit . spade)))")
         settle()
         assertEquals(PendingRequest.Play(Suit.SPADES, Suit.HEARTS, mustTrump = true), h.state.pendingRequest)
-        assertEquals(listOf("hearts-7"), h.session.legalCards())
+        assertEquals(listOf("hearts-7"), h.legalCards())
     }
 
     @Test
@@ -969,7 +970,7 @@ class GameSessionTest {
         // the retrying stops, and the restored session is fully live
         settle(REJOIN_RETRY_MS * 5)
         assertEquals(2, h.sockets.size)
-        assertTrue(h.session.playCardById("hearts-7"))
+        assertTrue(h.play("hearts-7"))
     }
 
     @Test
@@ -1111,7 +1112,7 @@ class GameSessionTest {
         seatedAtTwo(h)
         h.socket.receive("($OUR_TURN)")
         settle()
-        assertTrue(h.session.playCardById("clubs-J"))
+        assertTrue(h.play("clubs-J"))
         assertEquals(listOf("hearts-7"), h.state.hand.map { it.id })
         return "(game-snapshot ((room . \"their table\") (members \"g@x\" bot-1 \"$ME\" \"host@x\") (your-seat . 2) " +
             "(hand-number . 1) (evens . 0) (odds . 0) (target . 6) (stage . playing) (high-bid . #f) (bid-result 17 . 1) " +
@@ -1137,7 +1138,7 @@ class GameSessionTest {
         assertTrue(h.statuses.drop(said).none { it.startsWith("Reconnected") })
         assertEquals(1, h.sockets.size)
         // and the next refusal is put right too
-        assertTrue(h.session.playCardById("hearts-7"))
+        assertTrue(h.play("hearts-7"))
         h.socket.receive("(error invalid-card)")
         settle()
         assertEquals(2, h.socket.sent.count { it == "(rejoin \"$ME\")" })

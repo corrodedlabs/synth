@@ -71,9 +71,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -116,12 +114,9 @@ import dev.synth.core.MatchStandingsCardData
 import dev.synth.core.PendingRequest
 import dev.synth.core.PlayerProfile
 import dev.synth.core.SUITS
-import dev.synth.core.StandingsRow
-import dev.synth.core.bustReasonNote
 import dev.synth.core.choosingTrump
 import dev.synth.core.countHumanMembers
 import dev.synth.core.isMatchDecided
-import dev.synth.core.matchPointsEarned
 import dev.synth.core.matchStandingsCard
 import dev.synth.core.matchWinBonus
 import dev.synth.core.Suit
@@ -983,27 +978,20 @@ private fun stakes(bid: Int) = if (bid >= BOLD_BID) "made +2, failed −2" else 
 private fun fmtScore(n: Int) = if (n < 0) "−${-n}" else "$n"
 
 @Composable
-private fun MatchScorePill(
-    matchUs: Int,
-    matchThem: Int,
-    matchTarget: Int,
-    compact: Boolean = false,
-    winBonus: Int? = null,
-    modifier: Modifier = Modifier,
-) {
+private fun MatchScorePill(matchUs: Int, matchThem: Int, matchTarget: Int, winBonus: Int?) {
     val pointsLeft = matchTarget - matchUs
     val oppOnBrink = matchTarget > 0 && matchThem <= -(matchTarget - 1)
     val usOnBrink = matchTarget > 0 && matchUs <= -(matchTarget - 1)
     val bonus = if (winBonus != null && winBonus > 0) " (+$winBonus pts)" else ""
-    val labelSize = if (compact) 11 else 12
-    val scoreSize = if (compact) 12 else 13
+    val labelSize = 12
+    val scoreSize = 13
     Row(
-        modifier
+        Modifier
             .readAs("The match: you $matchUs, them $matchThem, first to $matchTarget$bonus")
-            .background(if (compact) Ink.copy(alpha = 0.055f) else PaperLight.copy(alpha = 0.78f), RoundedCornerShape(999.dp))
-            .border(1.dp, Ink.copy(alpha = if (compact) 0.12f else 0.16f), RoundedCornerShape(999.dp))
-            .padding(horizontal = if (compact) 9.dp else 12.dp, vertical = if (compact) 3.dp else 5.dp),
-        horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 5.dp, Alignment.CenterHorizontally),
+            .background(PaperLight.copy(alpha = 0.78f), RoundedCornerShape(999.dp))
+            .border(1.dp, Ink.copy(alpha = 0.16f), RoundedCornerShape(999.dp))
+            .padding(horizontal = 12.dp, vertical = 5.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         SansTxt("You", size = labelSize, weight = FontWeight.W500, color = InkSoft, maxLines = 1)
@@ -2090,14 +2078,6 @@ private fun KintsugiRankRow(
                 maxLines = 1,
             )
         }
-    }
-}
-
-@Composable
-private fun HandChip(swing: Int) {
-    val tone = if (swing > 0) Color(0xFF3F6F3F) else Red
-    Box(Modifier.border(1.dp, tone.copy(alpha = 0.5f), RoundedCornerShape(999.dp)).padding(horizontal = 9.dp, vertical = 3.dp)) {
-        SansTxt(if (swing > 0) "+$swing" else "−${-swing}", size = 13, weight = FontWeight.W600, color = tone)
     }
 }
 

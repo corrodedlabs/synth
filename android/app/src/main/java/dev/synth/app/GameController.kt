@@ -27,12 +27,9 @@ import dev.synth.core.GamePacing
 import dev.synth.core.GamePacingProfile
 import dev.synth.core.GamePhase
 import dev.synth.core.GameSession
-import dev.synth.core.LeaderboardRow
 import dev.synth.core.Narrator
 import dev.synth.core.StandingsData
-import dev.synth.core.StandingsRow
 import dev.synth.core.StandingsWindow
-import dev.synth.core.StandingsYou
 import dev.synth.core.MatchSide
 import dev.synth.core.PendingRequest
 import dev.synth.core.PlayerIndex
@@ -171,9 +168,6 @@ class GameController(context: Context) : SessionCallbacks {
         private set
     // The verdict of the hand just finished, for the between-hands panel. Null until it arrives.
     var handResult by mutableStateOf<GameAction.HandResult?>(null)
-        private set
-    // How many hands the finished match took, as the server counted them.
-    var matchHands by mutableStateOf<Int?>(null)
         private set
     // The phone's own "Remove animations", which our switch can't override.
     var phoneRemovesMotion by mutableStateOf(phoneRemovesMotion(context))
@@ -613,16 +607,6 @@ class GameController(context: Context) : SessionCallbacks {
             standingsFailed = false
         }
     }
-    override fun leaderboard(rows: List<LeaderboardRow>) {
-        standings = StandingsData(
-            window = standingsWindow,
-            you = StandingsYou(0, playerName.ifBlank { "Player" }, playerName.isNotBlank(), 0, 0, 0, 0, 0),
-            rows = rows.mapIndexed { index, row ->
-                StandingsRow(index + 1, row.name, row.won, row.played, row.won, 0, false)
-            },
-        )
-        standingsLoading = false
-    }
     override fun reconnecting(to: SessionPlace?) { returningTo = to }
     override fun replaced(place: SessionPlace) { playingElsewhere = place }
     override fun connectFailed(reason: String) { Log.w("synth", "no connection: $reason") }
@@ -692,7 +676,6 @@ class GameController(context: Context) : SessionCallbacks {
         arrangement = null
         clearMoments()
         handResult = null
-        matchHands = null
         matchStandings = null
         lastMatchEarnedPts = 0
         forgetClocks()
@@ -819,7 +802,6 @@ class GameController(context: Context) : SessionCallbacks {
                 clearMoments()
                 clearPlayHint()
                 command("clear")
-                matchHands = action.hands
                 val won = action.winner == MatchSide.US
                 val humans = countHumanMembers(current.members)
                 // 0, which shows nothing, when the server can't say: the standings below still have the total.
