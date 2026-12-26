@@ -393,6 +393,58 @@ for (const viewport of viewports) {
   await page.screenshot({ path: `${SHOTS}/${viewport.width}x${viewport.height}.png` });
 }
 
+// The score keeps over the partner and the hand, clear of the corners, however long its numbers and the bidder's name.
+for (const viewport of [
+  { width: 280, height: 653 },
+  { width: 320, height: 568 },
+  { width: 360, height: 800 },
+  { width: 390, height: 844 },
+  { width: 568, height: 320 },
+  { width: 640, height: 360 },
+  { width: 667, height: 375 },
+  { width: 844, height: 390 },
+  { width: 915, height: 412 },
+  { width: 768, height: 1024 },
+  { width: 1280, height: 800 },
+]) {
+  await page.setViewportSize(viewport);
+  await page.waitForTimeout(450);
+  const scores = await page.evaluate(() => {
+    const box = (element) => {
+      const { left, top, right, bottom } = element.getBoundingClientRect();
+      return { left, top, right, bottom };
+    };
+    const at = (id) => box(document.getElementById(id));
+    const words = ["hp-us", "hp-them", "contract-whose", "pips-us", "pips-them"].map((id) => document.getElementById(id));
+    const were = words.map((element) => element.innerHTML);
+    const match = '<i class="pip"></i>'.repeat(6) + '<span class="pip-number">−5</span>'; // the longer match
+    const long = ['28<span class="hp-goal">/28</span>', "28", "Venkatasubramanian S's bid", match, match];
+    const measured = [were, long].map((texts) => {
+      words.forEach((element, index) => (element.innerHTML = texts[index]));
+      return { parts: [at("score-pips"), at("hand-progress")], corners: [at("menu-button"), at("contract-marks"), at("contract-whose")] };
+    });
+    words.forEach((element, index) => (element.innerHTML = were[index]));
+    const ring = box(document.querySelector("#seat-label-2 .seat-marker"));
+    return { ringAt: (ring.left + ring.right) / 2, measured };
+  });
+  const name = `${viewport.width}×${viewport.height}`;
+  const middle = ({ parts }) => (Math.min(...parts.map((part) => part.left)) + Math.max(...parts.map((part) => part.right))) / 2;
+  check(
+    `${name}: the score is over the partner's ring, short or long`,
+    scores.measured.every((texts) => Math.abs(middle(texts) - scores.ringAt) <= 2),
+    scores
+  );
+  check(
+    `${name}: the score clears the menu and the contract`,
+    scores.measured.every(({ parts, corners }) =>
+      parts.every((part) =>
+        corners.every((corner) => Math.max(corner.left - part.right, part.left - corner.right, corner.top - part.bottom) >= 4)
+      )
+    ),
+    scores
+  );
+}
+
 // The local fourth card must settle into its own band above the remaining hand.
 await page.setViewportSize({ width: 390, height: 844 });
 const legal = await page.evaluate(() => window.__game.legalCards()[0]);
