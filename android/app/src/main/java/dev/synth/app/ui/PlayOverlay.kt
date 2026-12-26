@@ -254,7 +254,8 @@ internal fun PlayOverlay(controller: GameController, helpOpen: Boolean = false, 
         // For the auction, the seats give way to the prompts where there is too little room for both.
         val room = rememberPromptRoom(width, height, seated, aboveScore.dp, insetLeft, insetRight)
         val auction = model.phase == GamePhase.BIDDING || model.phase == GamePhase.CHOOSING_TRUMP
-        val aside by animateFloatAsState(if (auction) 1f else 0f, if (LocalReduceMotion.current) snap() else tween(360), label = "seats-aside")
+        val give = if (LocalReduceMotion.current) snap<Float>() else tween(360)
+        val aside by animateFloatAsState(if (auction) 1f else 0f, give, label = "seats-aside")
         // The left of the hand: where the words beside it have to end.
         val held = model.hand.size.takeIf { it > 0 } ?: FULL_HAND
         val handLeft = remember(width, height, held) { TableBridge.fan(width.value, height.value, held)[0].dp }
@@ -263,7 +264,10 @@ internal fun PlayOverlay(controller: GameController, helpOpen: Boolean = false, 
         val wordsAbove = landscape && fullLeft - insetLeft < WORDS_FROM + WORDS_BESIDE
         val ring = if (landscape || room.crowded) LANDSCAPE_RING else PORTRAIT_RING
         val prompts = remember { mutableStateMapOf<String, DpRect>() }
-        val spots = room.seats(seated, aside, width, insetLeft, insetRight)
+        // The vote on a player who left lifts the side seats as well, by no more than it needs.
+        val voteLift = prompts["vote"]?.let { sideLift(seated[1].y.dp, ring, LocalDensity.current.fontScale, it.top) } ?: 0.dp
+        val lift by animateFloatAsState(voteLift.value, give, label = "seats-lift")
+        val spots = room.seats(seated, aside, width, insetLeft, insetRight).mapIndexed { seat, spot -> if (seat % 2 == 1) spot.copy(y = spot.y - lift) else spot }
 
         Box(Modifier.fillMaxSize().behind(popover != Popover.NONE)) {
         if (!showingResult && model.hand.size + model.playedCards.size > 0) {
@@ -2161,7 +2165,8 @@ private fun HandChip(swing: Int) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AbandonPanel(name: String, controller: GameController, line: Boolean, modifier: Modifier) {
-    val size = if (line) 16 else 17
+    // On one line the window is short, and larger type would push the box up over the cards.
+    val size = if (line) (16 / LocalDensity.current.fontScale).roundToInt() else 17
     val beside = if (line) 8.dp else 10.dp
     val said = @Composable { Txt("$name abandoned the match.", Modifier.readFirst(), size = size, opacity = 0.85f) }
     val answers = @Composable {

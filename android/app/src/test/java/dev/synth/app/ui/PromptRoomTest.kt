@@ -92,6 +92,14 @@ class PromptRoomTest {
     }
 
     @Test
+    fun `the vote on a player who left lifts the side names off it, and only then`() {
+        // the smallest split screen, normal and large type: the box begins at 248, across the names
+        assertEquals(13.4.dp.value, sideLift(204.4f.dp, LANDSCAPE_RING, 1f, 248.dp).value, 0.01f)
+        assertEquals(19.1.dp.value, sideLift(204.4f.dp, LANDSCAPE_RING, 1.3f, 248.dp).value, 0.01f)
+        assertEquals(0.dp, sideLift(349.6f.dp, PORTRAIT_RING, 1.3f, 480.dp))
+    }
+
+    @Test
     fun `seats move only where there is too little room`() = check { window, text, room, _, where ->
         if (text == 1f) assertEquals(window.width == 412 && window.height == 440 || window.width == 450, room.crowded, where)
         if (window.height >= 800 || room.betweenSeats) assertFalse(room.sideY < window.sideY.dp, "$where: the side seats moved")

@@ -77,6 +77,10 @@ private fun panelHeight(rows: Int, bidHeight: Dp) = BID_PADDING * 2 + BID_HEADER
 /** From a side seat's centre to where the space beside their call begins. */
 internal fun callReach(ring: Dp, fontScale: Float): Dp = ring / 2 + NOTE_GAP + (SEAL_TEXT * fontScale).dp + SEAL_PADDING + CLEAR
 
+/** How far up the side seats have to go for their names to keep clear of a box that begins at [top]. */
+internal fun sideLift(sideY: Dp, ring: Dp, fontScale: Float, top: Dp): Dp =
+    (sideY + ring / 2 + NAME_GAP + (NAME_LINE * fontScale).dp + CLEAR - top).coerceAtLeast(0.dp)
+
 /** [fanTop] is the highest point of the hand, and [aboveScore] what a cutout takes above the score. */
 internal fun promptRoom(
     width: Dp,
