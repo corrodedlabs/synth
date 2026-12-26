@@ -153,11 +153,11 @@
         margin: 0;
         overflow: hidden;
         overflow: clip;
-        background-color: #f7f1e7;
+        background-color: var(--paper-mid);
         background-image:
-          radial-gradient(1200px 800px at 50% 30%, #fdfaf3 0%, #f7f1e7 60%, #efe5d8 100%),
+          radial-gradient(1200px 800px at 50% 30%, var(--paper) 0%, var(--paper-mid) 60%, var(--paper-dark) 100%),
           radial-gradient(1400px 1000px at 50% 45%, rgba(0, 0, 0, 0) 60%, rgba(0, 0, 0, 0.06) 100%);
-        color: #3b2f2a;
+        color: var(--ink);
         font-family: "Cormorant Garamond", "Times New Roman", serif;
         touch-action: none; /* Prevent default touch actions like pull-to-refresh */
       }
@@ -194,7 +194,7 @@
       .panel button {
         font-family: inherit;
         font-size: 20px;
-        color: #3b2f2a;
+        color: var(--ink);
         background: transparent;
         border: 1px solid rgba(59, 47, 42, 0.45);
         border-radius: 4px;
@@ -208,7 +208,7 @@
         background: rgba(59, 47, 42, 0.07);
       }
       .player-identity {
-        --avatar-accent: #6f625b;
+        --avatar-accent: var(--ink-soft);
         display: inline-flex;
         align-items: center;
         gap: 10px;
@@ -224,10 +224,10 @@
         flex: 0 0 40px;
         box-sizing: border-box;
         border-radius: 50%;
-        border: 2px solid color-mix(in srgb, var(--avatar-accent) 70%, #fdfaf3);
+        border: 2px solid color-mix(in srgb, var(--avatar-accent) 70%, var(--paper));
         background:
           radial-gradient(circle at 36% 30%, rgba(255, 255, 255, 0.92), transparent 42%),
-          color-mix(in srgb, var(--avatar-accent) 20%, #fdfaf3);
+          color-mix(in srgb, var(--avatar-accent) 20%, var(--paper));
         box-shadow:
           0 4px 12px color-mix(in srgb, var(--avatar-accent) 25%, transparent),
           inset 0 0 0 2px rgba(253, 250, 243, 0.75);
@@ -276,7 +276,7 @@
         transform: translate(-50%, -50%);
         font-size: 18px;
         letter-spacing: 0.6px;
-        color: #3b2f2a;
+        color: var(--ink);
         opacity: 0;
         transition: opacity 400ms ease;
         pointer-events: none;
@@ -412,7 +412,7 @@
         align-content: start; /* the titles in a row line up, however many lines are under them */
         justify-items: start;
         gap: 3px;
-        color: #3b2f2a;
+        color: var(--ink);
         background: rgba(255, 253, 247, 0.64);
         border: 1px solid rgba(91, 57, 42, 0.16);
         border-radius: 11px;
@@ -458,7 +458,7 @@
         font-size: 16px;
       }
       .arrange-suits .red {
-        color: #a33c2e;
+        color: var(--red);
       }
       .arrange-ranks {
         gap: 3px;
@@ -554,7 +554,7 @@
         opacity: 0.85;
       }
       #abandon-panel #end-match {
-        color: #a33c2e;
+        color: var(--red);
         border-color: rgba(163, 60, 46, 0.45);
       }
       #reconnect-panel {
@@ -583,7 +583,7 @@
         from { opacity: 0; }
       }
       #reconnect-panel.leaves #reconnect-abandon {
-        color: #a33c2e;
+        color: var(--red);
         border-color: rgba(163, 60, 46, 0.45);
       }
       /* Over everything: nothing else on the page matters until it's answered. */
@@ -673,7 +673,7 @@
         display: block;
         margin: 0 auto 12px;
         font-size: 18px;
-        color: var(--ink, #3b2f2a);
+        color: var(--ink);
         text-underline-offset: 4px;
       }
       #help-panel #help-close {
@@ -689,7 +689,7 @@
         padding: 10px 17px;
         border: 1px solid rgba(59, 47, 42, 0.46);
         border-radius: 999px;
-        color: #3b2f2a;
+        color: var(--ink);
         background: rgba(253, 250, 243, 0.98);
         box-shadow: 0 8px 24px rgba(59, 47, 42, 0.19);
         font-size: 21px;
@@ -705,14 +705,14 @@
         transform: translate(-50%, -50%) scale(1);
       }
       #trick-outcome.ours {
-        color: #2f6035;
+        color: var(--green);
         border-color: rgba(47, 96, 53, 0.55);
       }
       .red-suit {
-        color: #a33c2e;
+        color: var(--red);
       }
       .black-suit {
-        color: #3b2f2a;
+        color: var(--ink);
       }
       /* --- phone layout: the rest lives in src/ui/feel.css --- */
       @media (max-width: 700.49px) {
