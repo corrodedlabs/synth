@@ -349,12 +349,14 @@
         letter-spacing: 1px;
         text-shadow: 0 1px 7px rgba(253, 250, 243, 0.95);
       }
-      .seat-name-label.active .seat-marker {
-        opacity: 0.96;
-        animation: seat-marker-turn 900ms ease-in-out infinite alternate;
-      }
       .seat-name-label.speaking .player-avatar {
         animation: seat-avatar-speak 520ms cubic-bezier(0.18, 0.78, 0.26, 1.1) both;
+      }
+      /* The face leans in with its call. Android's SeatFace (PlayOverlay.kt) does the same. */
+      @keyframes seat-avatar-speak {
+        0% { transform: scale(0.9); }
+        55% { transform: scale(1.09); }
+        100% { transform: scale(1); }
       }
       #arrange-panel {
         position: absolute;
