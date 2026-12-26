@@ -682,38 +682,32 @@ class GameController(context: Context) : SessionCallbacks {
         trickWin = null
     }
 
+    // We left, or the connection did: nothing of that table may show at the next one.
+    private fun clearTable() {
+        command("reset")
+        shuffling = false
+        deckWaiting = false
+        abandonedName = null
+        bidNotes.clear()
+        arrangement = null
+        clearMoments()
+        handResult = null
+        matchHands = null
+        matchStandings = null
+        lastMatchEarnedPts = 0
+        forgetClocks()
+        clearPlayHint()
+    }
+
     private fun present(action: GameAction, before: GameModel) {
         when (action) {
             is GameAction.PhaseChanged -> {
                 if (action.phase == GamePhase.IDLE) {
-                    forgetClocks()
                     failStandings()  // the connection it waited on is gone
-                    command("reset")
-                    abandonedName = null
-                    bidNotes.clear()
-                    arrangement = null
-                    clearMoments()
-                    handResult = null
-                    matchHands = null
-                    matchStandings = null
-                    lastMatchEarnedPts = 0
+                    clearTable()
                 }
             }
-            is GameAction.RoomLeft -> {
-                command("reset")
-                shuffling = false
-                deckWaiting = false
-                abandonedName = null
-                bidNotes.clear()
-                arrangement = null
-                clearMoments()
-                handResult = null
-                matchHands = null
-                matchStandings = null
-                lastMatchEarnedPts = 0
-                forgetClocks()
-                clearPlayHint()
-            }
+            is GameAction.RoomLeft -> clearTable()
             // A crash report mustn't hold any of them.
             is GameAction.NamesChanged -> CrashReports.names = (CrashReports.names + action.names.values.filter(::isRealName)).distinct().takeLast(40)
             is GameAction.SearchStarted, is GameAction.SearchUpdated -> searchHeardAt = SystemClock.uptimeMillis()
