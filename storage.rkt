@@ -11,7 +11,6 @@
 
 (provide storage-start!
          storage-stop!
-         storage-running?
          storage-answers?
          save-live-match!
          clear-live-match!
@@ -24,25 +23,19 @@
          email->player-id
          email->player-name
          claim-player-id!
-         unnamed-player?
          display-player-name
          save-player-name!
          chosen-player-name
-         +hand-win-points+
-         +match-win-quick-points+
-         +match-win-classic-points+
-         +human-opponent-bonus+
          save-report!
-         recent-reports
          record-search!
-         recent-searches
-         +search-days+
          record-abandonment!
-         recent-abandonments
-         +abandonment-days+
          record-session!
          record-match-outcome!
-         ops-metrics-json)
+         ops-metrics-json
+         ;; for tests
+         recent-reports
+         recent-searches
+         recent-abandonments)
 
 (require db)
 (require (only-in file/sha1 bytes->hex-string))

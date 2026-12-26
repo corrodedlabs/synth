@@ -751,7 +751,7 @@
                             (cadr (get-active-rooms stranger)))
                        (list (public-email victim))
                        "the list of tables still works, without the host's real email")
-         (check-equal? (reply-to `(get-room-details ,victim)) '(error user-not-connected))
+         (check-equal? (reply-to `(leave-game ,victim)) '(error user-not-connected))
 
          ;; as a player in their own right, they still act only for themselves
          (check-equal? (connect-user stranger 'mallory) 'user-connected)

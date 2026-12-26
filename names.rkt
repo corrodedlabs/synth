@@ -9,8 +9,7 @@
 
 (provide clean-player-name
          tidy-text
-         reserved-name?
-         +player-name-length+)
+         reserved-name?)
 
 ;; characters as people count them: a letter with its marks, a conjunct like
 ;; ക്ഷ or a family emoji is one

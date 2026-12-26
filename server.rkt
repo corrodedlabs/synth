@@ -4,10 +4,6 @@
 
 (require racket/async-channel)
 (require racket/cmdline)
-(require racket/control)
-(require racket/port)
-(require racket/serialize)
-(require racket/match)
 (require (only-in web-server/http headers-assq* header-value))
 
 (provide start-service
@@ -544,7 +540,6 @@
        (list 'start-game-failed reason (map show away)))
       ((list (and tag (or 'game-snapshot 'search-status)) fields)
        (list tag (show-fields fields)))
-      ((list 'room-details fields) (list 'room-details (show-fields fields)))
       ((list 'player-disconnected email grace)
        (list 'player-disconnected (show email) grace))
       ((list 'player-reconnected email) (list 'player-reconnected (show email)))
@@ -787,7 +782,6 @@
 
 (module room racket
   (require net/rfc6455)
-  (require racket/serialize)
   (require (submod ".." outbox))
   (require (submod ".." user))
   (require "./names.rkt")
@@ -801,14 +795,12 @@
            room-members-message
            add-game-room
            get-active-rooms
-           get-room-details
            find-room-by-name
            find-room-asked-for
            tidy-table-name
            table-name?
            add-user-to-game-room
            add-bot-to-game-room
-           room-seat-emails
            seat-order
            room-remove-member!
            room-set-target!
@@ -823,7 +815,7 @@
   ;; members => list of members who have joined the game room and are online
   ;; target => game points to win the match this table will play
   ;;   (2 = quick, 6 = classic)
-  (serializable-struct game-room (host name members target))
+  (struct game-room (host name members target))
 
   (define game-room->list
     (lambda (room)
@@ -986,9 +978,6 @@
          (unless (equal? room-name asked)
            (send-message! (user-connection host-user) `(table-name ,room-name)))
          'room-created))))
-
-  (define (get-room-details host-email)
-    (game-room->list (hash-ref *game-rooms* host-email)))
 
   ;; a bot hosts only the health check's table, which is nobody's to join
   (define (get-active-rooms)
@@ -1163,7 +1152,6 @@
            match-running?
            paused-room?
            abandon-paused-match!
-           sweep-expired-paused-matches!
            rejoin-snapshot
            broadcast-emote
            broadcast-room-list!
@@ -1171,7 +1159,6 @@
 
   (require net/rfc6455)
   (require racket/async-channel)
-  (require racket/control)
   (require racket/list)
 
   (require (submod ".." outbox))
@@ -1233,12 +1220,8 @@
   ;; how long a suspended solo-vs-bot match stays resumable after the human
   ;; disconnects (default 6 hours). SOLO-PAUSE-SECONDS is the test hook.
   (define (solo-pause-seconds)
-    (let ([secs (getenv "SOLO-PAUSE-SECONDS")]
-          [hours (getenv "SOLO-PAUSE-HOURS")])
-      (cond
-        [(and secs (string->number secs)) => values]
-        [(and hours (string->number hours)) => (λ (h) (* h 3600))]
-        [else (* 6 3600)])))
+    (let ([configured (getenv "SOLO-PAUSE-SECONDS")])
+      (or (and configured (string->number configured)) (* 6 3600))))
 
   ;; how long a player has to play a card before the server plays a random
   ;; legal one for them, so one player who walks away can't hold up the
@@ -3336,7 +3319,7 @@
 ;; the player a message says it comes from, for the messages that say so
 (define (message-sender message)
   (case (car message)
-    ((make-room get-room-details find-match cancel-search play-bots-now rejoin leave-game emote
+    ((make-room find-match cancel-search play-bots-now rejoin leave-game emote
       put-bid selected-trump card-played turn-seen next-hand replace-with-bot close-game)
      (cadr message))
     ((join-room leave-room kick-from-room) (caddr message))
@@ -3729,9 +3712,6 @@
      result))
   ;; tagged so clients can tell the reply apart from other lists
   ((get-active-rooms) `(active-rooms ,(get-active-rooms)))
-  ((get-room-details)
-   (cadr (datum-for (cadr message)
-                    `(room-details ,(get-room-details (cadr message))))))
   ;; needs no user: an invite link asks before its join button shows
   ((room-status)
    (cond

@@ -3,9 +3,6 @@
 (require net/rfc6455)
 (require net/url)
 
-(require racket/port)
-(require racket/serialize)
-
 (require "./game.rkt")
 
 (provide connect-to-ws
@@ -30,11 +27,6 @@
   (λ ()
     (ws-connect (string->url (+ws-url+)) #:protocol protocol)))
 
-(define (recv/print c)
-  (let ((msg (ws-recv c)))
-    (displayln (format "got message ~a " msg))
-    msg))
-
 (define write-data-to-string
   (λ (data) (with-output-to-string (λ ()  (write data)))))
 
@@ -42,9 +34,7 @@
   (λ (connection data)
     (ws-send! connection (write-data-to-string data))))
 
-(define users '(akash raghav bade malla))
-
-(struct user (id connection comm))
+(struct user (id connection))
 
 ;; per-hand bot memory:
 ;; hand => cards we hold; trump => the trump suit when we know it (we chose
@@ -61,10 +51,8 @@
 (define (cards-of-suit hand suit)
   (filter (λ (c) (equal? (card-suit c) suit)) hand))
 
-(define +suits+ '(club diamond heart spade))
-
 (define (longest-suit hand)
-  (argmax (λ (suit) (length (cards-of-suit hand suit))) +suits+))
+  (argmax (λ (suit) (length (cards-of-suit hand suit))) suits))
 
 (define (hand-points hand)
   (apply + (map card-point hand)))
@@ -99,7 +87,7 @@
   (argmax (λ (suit)
             (+ (* 10 (length (cards-of-suit hand suit)))
                (hand-points (cards-of-suit hand suit))))
-          +suits+))
+          suits))
 
 ;; the card currently winning the trick (#f when leading). Approximation:
 ;; once the trump is public every trump-suit card in the trick counts.
@@ -326,7 +314,7 @@
 ;; runs the bot AI loop on its own thread for an already-connected user
 (define spawn-bot
   (lambda (bot-name connection)
-    (thread (λ () (client-lambda (user bot-name connection (make-channel)))))))
+    (thread (λ () (client-lambda (user bot-name connection))))))
 
 (define get-active-rooms
   (lambda (connection)
@@ -350,56 +338,7 @@
   (lambda (connection room-name user-email)
     (send-ws-message connection `(join-room ,room-name ,user-email))
     (receive-data connection)
-    (user user-email connection (make-channel))))
-
-;; we create a new connection for each user
-(define connect-users
-  (λ ()
-    (map (λ (user)
-           (let ((connection (connect-to-ws)))
-             (connect-user connection user)
-             connection))
-         users)))
-
-(define (setup-game-room connections room-name)
-  ;; the first user is the host
-  (let ([host-connection (car connections)]
-        [host-id (car users)])
-    (send-ws-message host-connection `(make-room ,host-id ,room-name))
-    (recv/print (car connections))
-    (cons (user host-id host-connection (make-channel))
-          (map (λ (id connection) (join-room connection room-name id))
-               (cdr users)
-               (cdr connections)))))
-
-(define simulate-game
-  (λ ()
-    (displayln "now simulating game")
-    (let* ((connections (connect-users))
-           (users (setup-game-room connections 'my-room)))
-      (send-ws-message (car connections) '(start-game my-room))
-      ;; (recv/print (car connections))
-      (for-each (lambda (user)
-                  (thread (lambda ()
-                            (client-lambda user))))
-                users)
-      ;; (for-each ws-close! connections)
-      )))
-
-
-;; (define connection (connect-to-ws))
-
-;; (define user-email 'bot-1)
-
-;; (define active-rooms  (get-active-rooms connection))
-;; (displayln (format "active rooms ~a" active-rooms))
-;; (define choosen-room-name (cdr (assoc 'name (car active-rooms))))
-
-;; (connect-user connection user-email)
-;; (join-room connection choosen-room-name user-email)
-
-;; (get-active-rooms connection)
-
+    (user user-email connection)))
 
 (module+ test
   (require rackunit)
