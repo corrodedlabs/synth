@@ -533,6 +533,20 @@ class GameSessionTest {
     }
 
     @Test
+    fun `the end of the auction lights nobody`() = runTest {
+        val h = harness()
+        seatedAtTwo(h)
+        h.socket.receive("(turn 1)", "(bid-placed 1 pass)")
+        settle(h.profile.bidPauseMs)
+        assertEquals(3, h.state.activePlayer)
+
+        h.socket.receive("(bid-result (17 . 0))")
+        settle()
+        assertEquals(17, h.state.finalBid)
+        assertNull(h.state.activePlayer)
+    }
+
+    @Test
     fun `standings ask over a live session or connect for it`() = runTest {
         val h = harness()
         h.session.showStandings("Asha")

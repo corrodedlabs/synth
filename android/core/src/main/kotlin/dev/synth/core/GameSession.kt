@@ -1340,7 +1340,11 @@ class GameSession(
                 callbacks.getPacing().bidPauseMs,
             )
 
-            is ServerEvent.BidResult -> dispatch(GameAction.BidWon(toView(event.playerIndex), event.bid))
+            is ServerEvent.BidResult -> {
+                // The last to speak would stay lit as "bidding…" while the rest of the cards are dealt.
+                dispatch(GameAction.ActivePlayerChanged(null))
+                dispatch(GameAction.BidWon(toView(event.playerIndex), event.bid))
+            }
 
             ServerEvent.ChooseTrumpRequested -> {
                 // No turn comes with this, and the last bidder would stay lit as "bidding…".
