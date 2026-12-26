@@ -127,8 +127,7 @@
      (custodian-shutdown-all own-custodian)
      ;; what it asked for before it went still counts, and must not land after
      ;; the cleaning up: that would seat a player who has gone
-     (let ((deadline (alarm-evt (+ (current-inexact-milliseconds)
-                                   (* 1000 +last-answers-seconds+)))))
+     (let ((deadline (alarm-evt (+ (now-ms) (* 1000 +last-answers-seconds+)))))
        (for ((answering (unbox answers)))
          (sync deadline answering)))
      (close-outbox! c)
@@ -151,6 +150,39 @@
   (semaphore-post finished)
   ;; the detached thread ends this one, with the rest of the connection
   (sync never-evt))
+
+;; Small things every part below needs
+
+(module basics racket/base
+  (provide env-number
+           now-ms
+           seconds-until
+           remember-for-a-day!
+           remembered-lately?)
+
+  ;; A setting from the environment, or the default when it's missing or isn't a
+  ;; number; any number is taken as it is, 0 and less included. Read again on
+  ;; every use, so that tests can change it while the server runs.
+  ;; docs/agents/commands.md lists them all.
+  (define (env-number name default)
+    (or (string->number (or (getenv name) "")) default))
+
+  (define (now-ms) (current-inexact-milliseconds))
+
+  ;; whole seconds until a time in now-ms, 0 once it's past
+  (define (seconds-until ms)
+    (max 0 (inexact->exact (ceiling (/ (- ms (now-ms)) 1000)))))
+
+  ;; key -> (cons value when), without the entries over a day old
+  (define +day-seconds+ (* 24 60 60))
+
+  (define (remembered-lately? entry)
+    (< (- (current-seconds) (cdr entry)) +day-seconds+))
+
+  (define (remember-for-a-day! table key value)
+    (for (((old entry) (in-hash (hash-copy table))))
+      (unless (remembered-lately? entry) (hash-remove! table old)))
+    (hash-set! table key (cons value (current-seconds)))))
 
 ;; Outgoing messages
 
@@ -785,6 +817,7 @@
 
 (module room racket
   (require net/rfc6455)
+  (require (submod ".." basics))
   (require (submod ".." outbox))
   (require (submod ".." user))
   (require "./names.rkt")
@@ -836,20 +869,14 @@
   ;; 'closed (the host shut it before a match) or 'finished (its match is
   ;; over). Kept a day; a new table under the same name forgets it.
   (define *ended-rooms* (make-hash))
-  (define +ended-room-days+ 1)
-
-  (define (ended-room-fresh? entry)
-    (< (- (current-seconds) (cdr entry)) (* +ended-room-days+ 24 60 60)))
 
   (define (remember-ended-room! name why)
-    (for ([(old entry) (in-hash (hash-copy *ended-rooms*))])
-      (unless (ended-room-fresh? entry) (hash-remove! *ended-rooms* old)))
-    (hash-set! *ended-rooms* name (cons why (current-seconds))))
+    (remember-for-a-day! *ended-rooms* name why))
 
   ;; 'closed, 'finished, or #f when the server knows nothing of the name
   (define (ended-room name)
     (let ((entry (hash-ref *ended-rooms* name #f)))
-      (and entry (ended-room-fresh? entry) (car entry))))
+      (and entry (remembered-lately? entry) (car entry))))
 
   ;; a connection may send anything as its target, so it is clamped to
   ;; something sane rather than trusted
@@ -877,7 +904,7 @@
   ;; Members whose connection ended while they waited at a table, which keeps
   ;; their seat for a while: user -> hold. They stay away, even connected
   ;; again, until they come back to the table itself.
-  ;; until => when the seat is given up (current-inexact-milliseconds)
+  ;; until => when the seat is given up (now-ms)
   ;; over => posted when the hold ends early
   (struct hold (until over))
   (define *holds* (make-weak-hasheq))
@@ -886,7 +913,7 @@
   ;; seating lock. It gets a procedure that says whether this hold still counts.
   (define (hold-seat! u seconds on-expiry)
     (release-hold! u)
-    (let ((h (hold (+ (current-inexact-milliseconds) (* 1000 seconds)) (make-semaphore 0))))
+    (let ((h (hold (+ (now-ms) (* 1000 seconds)) (make-semaphore 0))))
       (hash-set! *holds* u h)
       (thread (λ ()
                 (unless (sync/timeout seconds (hold-over h))
@@ -905,9 +932,7 @@
   ;; whole seconds the seat of an away member is still kept
   (define (seat-held-for u)
     (let ((h (hash-ref *holds* u #f)))
-      (if h
-          (max 0 (exact-ceiling (/ (- (hold-until h) (current-inexact-milliseconds)) 1000)))
-          0)))
+      (if h (seconds-until (hold-until h)) 0)))
 
   (define (seat-held? u) (hash-has-key? *holds* u))
 
@@ -1173,6 +1198,7 @@
   (require racket/async-channel)
   (require racket/list)
 
+  (require (submod ".." basics))
   (require (submod ".." outbox))
   (require (submod ".." user))
   (require (submod ".." room))
@@ -1217,42 +1243,29 @@
   ;; (quick 2 / classic 6), with the MATCH-TARGET environment variable as a
   ;; test override (same pattern as GAME-PORT)
   (define (match-target room-target)
-    (let ([configured (getenv "MATCH-TARGET")])
-      (or (and configured (string->number configured))
-          room-target
-          +match-target+)))
+    (env-number "MATCH-TARGET" (or room-target +match-target+)))
 
   ;; how long a dead socket may wait for its owner to come back before the
   ;; match is abandoned (or suspended, for solo-vs-bot); RECONNECT-GRACE
   ;; (seconds) is the test hook
-  (define (grace-seconds)
-    (let ([configured (getenv "RECONNECT-GRACE")])
-      (or (and configured (string->number configured)) 45)))
+  (define (grace-seconds) (env-number "RECONNECT-GRACE" 45))
 
   ;; how long a suspended solo-vs-bot match stays resumable after the human
   ;; disconnects (default 6 hours). SOLO-PAUSE-SECONDS is the test hook.
-  (define (solo-pause-seconds)
-    (let ([configured (getenv "SOLO-PAUSE-SECONDS")])
-      (or (and configured (string->number configured)) (* 6 3600))))
+  (define (solo-pause-seconds) (env-number "SOLO-PAUSE-SECONDS" (* 6 3600)))
 
   ;; how long a player has to play a card before the server plays a random
   ;; legal one for them, so one player who walks away can't hold up the
   ;; table; TURN-SECONDS is the test hook
-  (define (turn-seconds)
-    (let ([configured (getenv "TURN-SECONDS")])
-      (or (and configured (string->number configured)) 30)))
+  (define (turn-seconds) (env-number "TURN-SECONDS" 30))
 
   ;; the same for the rest of a match. BID-SECONDS: to bid, then the server
   ;; passes (or opens at 16, as the opener can't pass). TRUMP-SECONDS: to choose
   ;; the trump, then the server takes the longest suit, as a bot would.
   ;; NEXT-HAND-SECONDS: for the host to deal, then the next hand deals itself.
-  (define (seconds-setting name default)
-    (or (string->number (or (getenv name) "")) default))
-  (define (bid-seconds) (seconds-setting "BID-SECONDS" 45))
-  (define (trump-seconds) (seconds-setting "TRUMP-SECONDS" 45))
-  (define (next-hand-seconds) (seconds-setting "NEXT-HAND-SECONDS" 60))
-
-  (define (now-ms) (current-inexact-milliseconds))
+  (define (bid-seconds) (env-number "BID-SECONDS" 45))
+  (define (trump-seconds) (env-number "TRUMP-SECONDS" 45))
+  (define (next-hand-seconds) (env-number "NEXT-HAND-SECONDS" 60))
 
   (define (email-key e)
     (format "~a" e))
@@ -1295,7 +1308,7 @@
            ;; with the rejoin flow's (no-running-game) reply
            ((not name) 'not-in-a-game)
            (else
-            (let ((now (current-inexact-milliseconds))
+            (let ((now (now-ms))
                   (last (hash-ref *last-emote* email 0)))
               (cond
                 ((< (- now last) 200) 'emote-throttled)
@@ -1521,16 +1534,12 @@
                        `(seat-replaced ,seat ,(user-email player) ,(map user-email players)))
     (send-datum-to-all players `(player-reconnected ,(user-email player))))
 
-  ;; players a bot took over from while they were disconnected: email string ->
-  ;; when (seconds). They are told so if they come back within a day.
+  ;; players a bot took over from while they were disconnected, by email string.
+  ;; They are told so if they come back within a day.
   (define *taken-over* (make-hash))
-  (define +taken-over-seconds+ (* 24 60 60))
 
   (define (remember-taken-over! email)
-    (let ((now (current-seconds)))
-      (for (((old at) (in-hash (hash-copy *taken-over*))))
-        (when (> (- now at) +taken-over-seconds+) (hash-remove! *taken-over* old)))
-      (hash-set! *taken-over* (email-key email) now)))
+    (remember-for-a-day! *taken-over* (email-key email) #t))
 
   ;; the seat lives on under a bot: same struct, channel, and hand — new
   ;; identity and brain. The bot is privately re-dealt its current cards
@@ -1630,8 +1639,7 @@
   ;; whole seconds until the deadline, or #f without one
   (define (seconds-left state)
     (let ((deadline (match-state-turn-deadline state)))
-      (and deadline
-           (max 0 (exact-ceiling (/ (- deadline (now-ms)) 1000))))))
+      (and deadline (seconds-until deadline))))
 
   (define (announce-clock! players state seat)
     (let ((left (seconds-left state)))
@@ -2702,6 +2710,7 @@
                           (equal? seat (car awaiting))
                           (cdr awaiting))))))))
 
+(require 'basics)
 (require 'outbox)
 (require 'user)
 (require 'room)
@@ -2721,8 +2730,7 @@
 
 ;; how long a table keeps the seat of a player whose connection ends while they
 ;; wait there: long enough to go and share the invite link
-(define (lobby-hold-seconds)
-  (or (string->number (or (getenv "LOBBY-HOLD-SECONDS") "")) 300))
+(define (lobby-hold-seconds) (env-number "LOBBY-HOLD-SECONDS" 300))
 
 ;; Tells a waiting table's members who sits there now. One who is away hears
 ;; nothing, even once connected again: their app is on its start screen, and
@@ -3001,19 +3009,16 @@
 
 ;; The wait, in seconds. Each has an environment override (read on every
 ;; use, like MATCH-TARGET) so tests can run short waits.
-(define (search-setting name default)
-  (let ((configured (getenv name)))
-    (or (and configured (string->number configured)) default)))
 ;; first searcher, nobody else searched within (recent-window)
-(define (wait-alone) (search-setting "SEARCH-WAIT-ALONE" 5))
+(define (wait-alone) (env-number "SEARCH-WAIT-ALONE" 5))
 ;; first searcher, someone did search in that window
-(define (wait-recent) (search-setting "SEARCH-WAIT-RECENT" 10))
+(define (wait-recent) (env-number "SEARCH-WAIT-RECENT" 10))
 ;; a second or third human joins: at least this long from that moment
-(define (wait-after-join) (search-setting "SEARCH-WAIT-JOINED" 15))
+(define (wait-after-join) (env-number "SEARCH-WAIT-JOINED" 15))
 ;; never longer than this from the first searcher's start
-(define (wait-cap) (search-setting "SEARCH-WAIT-CAP" 30))
+(define (wait-cap) (env-number "SEARCH-WAIT-CAP" 30))
 ;; how far back "someone searched recently" looks
-(define (recent-window) (search-setting "SEARCH-RECENT-WINDOW" 300))
+(define (recent-window) (env-number "SEARCH-RECENT-WINDOW" 300))
 
 (define +group-size+ 4)
 
@@ -3034,8 +3039,6 @@
 (define (with-search-lock thunk)
   (call-with-semaphore *search-lock* thunk))
 
-(define (now-ms) (current-inexact-milliseconds))
-
 (define (find-searcher email)
   (and *group*
        (findf (λ (s) (email=? (user-email (searcher-user s)) email))
@@ -3049,8 +3052,7 @@
        ;; the same people's member ids, in the same order, so a client can
        ;; give each the avatar colour they will have at the table
        (members . ,(map user-email humans))
-       (seconds-left . ,(max 0 (exact-ceiling
-                               (/ (- (group-deadline-ms g) (now-ms)) 1000))))))))
+       (seconds-left . ,(seconds-until (group-deadline-ms g)))))))
 
 ;; under the lock, so pushes reach each socket in the order the group changed
 (define (push-search-status! g)
@@ -3240,9 +3242,7 @@
 ;; it connects, and anything older than this gets told to update. Raise it only when a change would
 ;; break apps already installed, and never above what the website and the released app say
 ;; (PROTOCOL_VERSION in app/src/game/GameSession.ts and in Android's Protocol.kt), or nobody gets in.
-(define (min-client-protocol)
-  (let ([configured (getenv "MIN-CLIENT-PROTOCOL")])
-    (or (and configured (string->number configured)) 1)))
+(define (min-client-protocol) (env-number "MIN-CLIENT-PROTOCOL" 1))
 
 (define (client-hello-reply version)
   (if (and (exact-integer? version) (>= version (min-client-protocol)))
@@ -3363,7 +3363,7 @@
   (define restored (make-semaphore 0))
   (set! *open-to-players*
         (choice-evt (semaphore-peek-evt restored)
-                    (alarm-evt (+ (current-inexact-milliseconds) (* 1000 hold-seconds)))))
+                    (alarm-evt (+ (now-ms) (* 1000 hold-seconds)))))
   (define stop (start-service service-port))
   (dynamic-wind
    void
