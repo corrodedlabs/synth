@@ -423,9 +423,17 @@ for (const viewport of [
       words.forEach((element, index) => (element.innerHTML = texts[index]));
       return { parts: [at("score-pips"), at("hand-progress")], corners: [at("menu-button"), at("contract-marks"), at("contract-whose")] };
     });
+    // With the ordinary score, which leaves whose bid it is the most room to grow towards the partner's name.
     words.forEach((element, index) => (element.innerHTML = were[index]));
+    const partner = document.querySelector("#seat-label-2 .player-display-name");
+    const partnerWas = partner.textContent;
+    partner.textContent = "Venkatasubramanian";
+    words[2].textContent = "Padmanabhan iyer's bid";
+    const names = [box(partner), at("contract-whose")];
+    partner.textContent = partnerWas;
+    words[2].innerHTML = were[2];
     const ring = box(document.querySelector("#seat-label-2 .seat-marker"));
-    return { ringAt: (ring.left + ring.right) / 2, measured };
+    return { ringAt: (ring.left + ring.right) / 2, measured, names };
   });
   const name = `${viewport.width}×${viewport.height}`;
   const middle = ({ parts }) => (Math.min(...parts.map((part) => part.left)) + Math.max(...parts.map((part) => part.right))) / 2;
@@ -442,6 +450,12 @@ for (const viewport of [
       )
     ),
     scores
+  );
+  const [partner, whose] = scores.names;
+  check(
+    `${name}: whose bid it is clears the partner's name`,
+    whose.left >= partner.right || whose.top >= partner.bottom || whose.bottom <= partner.top,
+    scores.names
   );
 }
 

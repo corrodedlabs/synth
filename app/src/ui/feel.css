@@ -2936,7 +2936,11 @@ input {
   .hp-goal {
     font-size: 10px;
   }
-  /* Whose bid it is goes beside the bid where both sides of the bar have room for that, and under it where not. */
+  /* Whose bid it is goes beside the bid where both sides of the bar have room for that, and under it where not.
+     Two short lines rather than a long one, which would reach the partner's name. */
+  #contract-whose {
+    max-width: 96px;
+  }
   @media (min-width: 700.5px) {
     #top-bar {
       grid-template-columns: minmax(44px, 1fr) auto minmax(max-content, 1fr);
@@ -2950,7 +2954,6 @@ input {
     #contract-whose {
       grid-column: 1;
       grid-row: 1;
-      max-width: 96px;
     }
     #contract-marks {
       grid-column: 2;
