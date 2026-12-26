@@ -42,7 +42,7 @@ describe.each(Object.entries(VIEWS))("the fan at %s", (_, view) => {
       card.mesh.userData.modelId = `card-${index}`;
       hand.addCard(card);
     }
-    controls = new DragControls(camera, scene, canvas, hand, {
+    controls = new DragControls(camera, canvas, hand, {
       mode: () => mode,
       canPlay: () => true,
       tryPlay: () => false,

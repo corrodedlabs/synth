@@ -13,7 +13,6 @@ import {
   matchStandingsCard,
   matchWinBonus,
   pipRow,
-  progressLabel,
   scoreText,
   searchSeats,
   seatsNote,
@@ -92,10 +91,7 @@ describe("hand progress", () => {
   });
 
   it("tracks both teams' progress toward their respective targets", () => {
-    expect(progressLabel(9, 3, null, false)).toBe("");
     expect(handProgress(9, 3, null, false)).toBeNull();
-    expect(progressLabel(9, 3, 18, true)).toBe("You 9/18 · Them 3/11");
-    expect(progressLabel(9, 7, 18, false)).toBe("You 9/11 · Them 7/18");
 
     const ours = handProgress(18, 4, 18, true);
     expect(ours).toEqual({
@@ -262,9 +258,9 @@ describe("bust rule & match payoff helpers", () => {
   });
 
   it("says how near the match is to its end", () => {
-    expect(matchGoalNote(1, 0, 2, 10)).toEqual({ text: "1 to win (+10 pts)", urgent: true });
-    expect(matchGoalNote(0, -1, 2, 10)).toEqual({ text: "Set them to win (+10 pts)", urgent: true });
-    expect(matchGoalNote(-1, 0, 2)).toEqual({ text: "On the brink (−2 busts)", urgent: true });
+    expect(matchGoalNote(1, 0, 2, 10)).toBe("1 to win (+10 pts)");
+    expect(matchGoalNote(0, -1, 2, 10)).toBe("Set them to win (+10 pts)");
+    expect(matchGoalNote(-1, 0, 2)).toBe("On the brink (−2 busts)");
   });
 
   it("computes standings points earned", () => {
@@ -292,8 +288,6 @@ describe("bust rule & match payoff helpers", () => {
     );
     expect(ranked.rank).toBe(2);
     expect(ranked.goalLabel).toBe("6 pts to #1 Arjun");
-    expect(ranked.neighbors.map((r) => r.name)).toEqual(["Arjun", "Asha", "Kavi"]);
-    expect(ranked.progress).toBeCloseTo(42 / 48, 3);
 
     const leader = matchStandingsCard(
       {
@@ -304,7 +298,6 @@ describe("bust rule & match payoff helpers", () => {
       14
     );
     expect(leader.rank).toBe(1);
-    expect(leader.progress).toBe(1);
     expect(leader.goalLabel).toBe("Leading this week ✦");
 
     const unnamed = matchStandingsCard(
@@ -318,7 +311,6 @@ describe("bust rule & match payoff helpers", () => {
     expect(unnamed.named).toBe(false);
     expect(unnamed.rank).toBe(0);
     expect(unnamed.goalLabel).toBe("Save a name to claim #3");
-    expect(unnamed.neighbors.length).toBe(2);
 
     const pointless = matchStandingsCard(
       {

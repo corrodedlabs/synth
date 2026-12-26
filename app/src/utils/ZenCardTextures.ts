@@ -113,8 +113,7 @@ export class ZenCardTextures {
         // Skip suit symbol cells (null entries in RANK_ORDER)
         if (rank === null) continue;
 
-        // Normalize rank key (9b -> 9 for second 9 column, J* -> painted J)
-        const rankKey = rank === '9b' ? '9' : rank === 'J*' ? 'J' : rank;
+        const rankKey = rank === 'J*' ? 'J' : rank; // see RANK_ORDER_SPADES
         const key = `${suit}-${rankKey}`;
         
         // Create canvas and slice the card (excluding borders)

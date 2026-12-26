@@ -72,8 +72,6 @@ window.addEventListener('pagehide', releasePlaying);
   cardTapPoint: (cardId: string) => gameState.cardTapPoint(cardId),
   playedCardBounds: () => gameState.playedCardScreenBounds(),
   handCardBounds: () => gameState.handCardScreenBounds(),
-  // the dealer's face-down deck and packets in flight (empty when none)
-  dealerDeckBounds: () => gameState.dealerDeckScreenBounds(),
   cardOutlines: () => gameState.cardOutlines(),
   tableMessage: (title: string, detail: string) => gameState.showTableMessage(title, detail),
   bid: (value: number) => gameState.getSession()?.submitBid(value),
@@ -99,7 +97,6 @@ window.addEventListener('pagehide', releasePlaying);
   arrangement: () => gameState.arrangementState(),
   arrange: (mode: "suit" | "strength" | "trump" | "deal" | "custom") =>
     gameState.arrangeCards(mode),
-  doneArranging: () => gameState.finishArranging(),
   emote: (id: string) => gameState.getSession()?.sendEmote(id),
   resolveAbandon: (choice: 'replace' | 'close') => gameState.getSession()?.resolveAbandon(choice),
   standings: (name: string, window?: "week" | "all") => gameState.showStandings(name ?? 'viewer', window),

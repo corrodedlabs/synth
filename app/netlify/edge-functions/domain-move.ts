@@ -3,7 +3,7 @@
 import { domainMove } from "../lib/domain-move.ts";
 
 export default (request: Request): Response | undefined => {
-  const move = domainMove(new URL(request.url), request.headers.get("user-agent") ?? "");
+  const move = domainMove(new URL(request.url));
   if (move === "pass") return undefined;
   return new Response(null, { status: 301, headers: { location: move.redirect } });
 };

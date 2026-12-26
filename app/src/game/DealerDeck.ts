@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import * as TWEEN from "@tweenjs/tween.js";
 import { CARD_GEOMETRY, CARD_OUTLINE } from "./CardShape";
-import { objectScreenBounds, screenPointOnPlane } from "./TableLayout";
+import { screenPointOnPlane } from "./TableLayout";
 import type { ResponsiveTableLayout, ScreenPoint, TableSeat } from "./TableLayout";
 
 // The dealer's shuffle, cut and deal, shown before a hand's cards arrive.
@@ -148,23 +148,6 @@ export class DealerDeck {
 
   public setKeepOut(keepOut: () => readonly ScreenRect[]) {
     this.keepOut = keepOut;
-  }
-
-  // Cards the dealer still holds: 16 during the auction (set aside, off the
-  // table, so they can't sit under a prompt), none otherwise.
-  public remaining(): number {
-    return this.stack.length;
-  }
-
-  // Screen rectangles of every card still on the table, for layout tests.
-  public screenBounds(canvas: HTMLElement) {
-    return this.tracks
-      .filter((track) => track.mesh.parent && track.mesh.visible)
-      .map((track) => objectScreenBounds(track.mesh, this.camera, canvas));
-  }
-
-  public busy(): boolean {
-    return this.tween !== null;
   }
 
   // Gather, two overhand shuffles, a cut, then the first round of packets.

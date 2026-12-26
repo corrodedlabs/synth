@@ -142,7 +142,6 @@ export type GameAction =
   | { readonly _tag: "TrumpRevealed"; readonly suit: Suit; readonly playerIndex: PlayerIndex }
   | { readonly _tag: "RequestReceived"; readonly request: PendingRequest }
   | { readonly _tag: "RequestCleared" }
-  | { readonly _tag: "TrickCleared" }
   | {
       readonly _tag: "TrickEnded";
       readonly winner: PlayerIndex | null;
@@ -346,9 +345,6 @@ export function gameReducer(state: GameModel, action: GameAction): GameModel {
 
     case "RequestCleared":
       return { ...state, pendingRequest: null };
-
-    case "TrickCleared":
-      return { ...state, playedCards: [] };
 
     case "TrickEnded": {
       const ours = action.winner === 0 || action.winner === 2;

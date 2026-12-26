@@ -38,11 +38,6 @@ export class Lighting {
     this.scene.fog = null;
   }
 
-  // Keeping this method for API compatibility, but it's a no-op now
-  public setSpotlightTarget(_position: THREE.Vector3) {
-    // No spotlight in zen style
-  }
-
   public getDirectionalLight(): THREE.DirectionalLight | null {
     return this.directionalLight;
   }

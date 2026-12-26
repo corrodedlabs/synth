@@ -166,7 +166,6 @@ export class GameState {
 
     this.dragControls = new DragControls(
       this.sceneManager.camera,
-      this.sceneManager.scene,
       this.sceneManager.domElement,
       this.hand,
       {
@@ -935,12 +934,6 @@ export class GameState {
     return this.applyArrangementPreset(mode);
   }
 
-  public finishArranging(): boolean {
-    if (!this.arranging) return false;
-    this.finishCustomArrangement();
-    return true;
-  }
-
   private say(text: string) {
     // the suit's name is there too
     this.announcer.say(text.replace(/[♠♥♦♣]\uFE0E?\s*/g, "").trim());
@@ -1411,10 +1404,6 @@ export class GameState {
       .filter((rect) => rect.width > 0 && rect.height > 0);
   }
 
-  public dealerDeckScreenBounds() {
-    return this.dealerDeck.screenBounds(this.sceneManager.domElement);
-  }
-
   public handCardScreenBounds() {
     return this.hand.cardScreenBounds(this.sceneManager.domElement);
   }
@@ -1741,11 +1730,6 @@ export class GameState {
         this.renderLegality();
         break;
 
-      case "TrickCleared":
-        this.playArea.clearTable();
-        this.ui.hideTrickOutcome();
-        break;
-
       case "TrickEnded": {
         // The prior turn prompt can otherwise say "Your turn" while another
         // player is visibly taking the trick, which undermines the outcome.
@@ -1821,13 +1805,13 @@ export class GameState {
         const showBetweenHands = () => {
           const humans = countHumanMembers(this.model.members);
           const winBonus = matchWinBonus(this.model.matchTarget, humans);
-          const goalInfo = matchGoalNote(
+          const goal = matchGoalNote(
             this.model.matchUs,
             this.model.matchThem,
             this.model.matchTarget,
             winBonus
           );
-          const note = `You ${scoreText(this.model.matchUs)} · Them ${scoreText(this.model.matchThem)} · ${goalInfo.text}`;
+          const note = `You ${scoreText(this.model.matchUs)} · Them ${scoreText(this.model.matchThem)} · ${goal}`;
           this.ui.setLeaveArmPrompt(
             this.model.matchTarget - this.model.matchUs === 1
               ? "1 from win — abandon?"
