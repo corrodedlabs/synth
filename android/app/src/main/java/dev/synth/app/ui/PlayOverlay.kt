@@ -146,6 +146,7 @@ private val EMOTES = listOf(
     "fire" to "🔥",
 )
 private val SEAT_NAME = 23.dp          // a side player's name, below the ring
+private val NAME_REACH = 56.dp         // and to either side of the seat's centre
 private const val LEAVE_ARM_MS = 4_000L
 private const val LEAVE_ARM_READER_MS = 20_000L
 private const val READER_RESULT_SECONDS = 20
@@ -264,8 +265,8 @@ internal fun PlayOverlay(controller: GameController, helpOpen: Boolean = false, 
         val wordsAbove = landscape && fullLeft - insetLeft < WORDS_FROM + WORDS_BESIDE
         val ring = if (landscape || room.crowded) LANDSCAPE_RING else PORTRAIT_RING
         val prompts = remember { mutableStateMapOf<String, DpRect>() }
-        // The vote on a player who left lifts the side seats as well, by no more than it needs.
-        val voteLift = prompts["vote"]?.let { sideLift(seated[1].y.dp, ring, LocalDensity.current.fontScale, it.top) } ?: 0.dp
+        // The vote on a player who left lifts the side seats as well, where it reaches under their names.
+        val voteLift = prompts["vote"]?.takeIf { it.left + 1.dp < seated[3].x.dp + NAME_REACH }?.let { sideLift(seated[1].y.dp, ring, LocalDensity.current.fontScale, it.top) } ?: 0.dp
         val lift by animateFloatAsState(voteLift.value, give, label = "seats-lift")
         val spots = room.seats(seated, aside, width, insetLeft, insetRight).mapIndexed { seat, spot -> if (seat % 2 == 1) spot.copy(y = spot.y - lift) else spot }
 
@@ -387,7 +388,7 @@ internal fun PlayOverlay(controller: GameController, helpOpen: Boolean = false, 
             // Where our own card goes, so the others' and the score stay in sight: on one line where the window is short,
             // between the side seats' names, or in a small window as wide as that and close to the hand.
             val line = height <= SHORT_LANDSCAPE || landscape
-            val betweenNames = width - (seated[3].x.dp + 56.dp) * 2
+            val betweenNames = width - (seated[3].x.dp + NAME_REACH) * 2
             val cramped = line && betweenNames < 370.dp
             AbandonPanel(
                 name, controller, line,
