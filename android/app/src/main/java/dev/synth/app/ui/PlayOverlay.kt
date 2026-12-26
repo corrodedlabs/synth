@@ -108,6 +108,7 @@ import dev.synth.app.TableBridge
 import dev.synth.app.TrumpReveal
 import dev.synth.core.AbandonChoice
 import dev.synth.core.ArrangementPreset
+import dev.synth.core.FULL_HAND
 import dev.synth.core.GameModel
 import dev.synth.core.GamePhase
 import dev.synth.core.MatchSide
@@ -117,6 +118,7 @@ import dev.synth.core.PlayerProfile
 import dev.synth.core.SUITS
 import dev.synth.core.StandingsRow
 import dev.synth.core.bustReasonNote
+import dev.synth.core.choosingTrump
 import dev.synth.core.countHumanMembers
 import dev.synth.core.isMatchDecided
 import dev.synth.core.matchPointsEarned
@@ -126,6 +128,7 @@ import dev.synth.core.Suit
 import dev.synth.core.playerProfile
 import dev.synth.core.spokenEmote
 import dev.synth.core.spokenSeat
+import dev.synth.core.turnWord
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -147,7 +150,6 @@ private val SHORT_RESULT = 420.dp     // below this, a phone on its side, the re
 private const val SIDEWAYS_FAN_TOP = 0.74f // a phone on its side: where the fan starts, as a fraction of the height
 private val HANDLE_CLEARANCE = 16.dp  // below a tablet's window handle
 private const val BIDDING_HAND = 4     // the auction is over the first four cards
-private const val FULL_HAND = 8
 
 // A text presentation selector keeps the suits in ink rather than emoji colours.
 internal val Suit.glyph: String
@@ -564,13 +566,7 @@ private fun secondsLeft(deadline: Long?): Int? {
 private fun turnClock(deadline: Long?): Int? = secondsLeft(deadline)?.takeIf { it <= TURN_CLOCK_SECONDS }
 
 /** Under a player's name, where "choosing trump" doesn't fit: the line at the bottom says it in full. */
-private fun seatWord(phase: GamePhase): String = if (phase == GamePhase.CHOOSING_TRUMP) "choosing…" else turnWord(phase) + "…"
-
-private fun turnWord(phase: GamePhase): String = when (phase) {
-    GamePhase.BIDDING -> "bidding"
-    GamePhase.CHOOSING_TRUMP -> "choosing trump"
-    else -> "playing"
-}
+private fun seatWord(model: GameModel): String = if (choosingTrump(model)) "choosing…" else turnWord(model) + "…"
 
 private val WORDS_FROM = 72.dp     // past the edge, the sort button and a gap either side of the words
 private val WORDS_BESIDE = 112.dp  // what "Your turn · 10" needs beside the hand
@@ -596,7 +592,7 @@ private fun BottomBar(controller: GameController, handLeft: Dp?, above: Boolean,
         clock != null && pending is PendingRequest.Trump -> "Choose trump"
         yourTurn -> "Your turn"
         turn != null && turn != 0 && pending == null && model.phase != GamePhase.HAND_FINISHED && model.phase != GamePhase.FINISHED ->
-            (model.seatNames?.getOrNull(turn) ?: "They") + " is " + turnWord(model.phase)
+            (model.seatNames?.getOrNull(turn) ?: "They") + " is " + turnWord(model)
         pending != null -> ""
         controller.statusText == "Your turn" -> ""
         controller.statusText == "Dealing…" && model.hand.isNotEmpty() -> ""
@@ -767,7 +763,7 @@ private fun SeatMarker(controller: GameController, seat: Int, spot: Spot, ring: 
                 listOfNotNull(
                     profile.displayName,
                     spokenSeat(seat),
-                    turnWord(model.phase).takeIf { active && model.phase != GamePhase.HAND_FINISHED },
+                    turnWord(model).takeIf { active && model.phase != GamePhase.HAND_FINISHED },
                     controller.bidNotes.firstOrNull { it.seat == seat }?.text?.let { if (it == "Pass") "passed" else "bid $it" },
                 ).joinToString(", "),
             )
@@ -825,7 +821,7 @@ private fun SeatMarker(controller: GameController, seat: Int, spot: Spot, ring: 
         // A call takes over from this when it lands, beside the ring.
         val turnWidth = 110.dp
         Txt(
-            seatWord(model.phase),
+            seatWord(model),
             if (partner) {
                 Modifier.absoluteOffset(cx - ring / 2 - 8.dp - turnWidth, centreY - 10.dp).width(turnWidth).unread()
             } else {
