@@ -140,7 +140,7 @@ private const val LEAVE_ARM_MS = 4_000L
 private const val LEAVE_ARM_READER_MS = 20_000L
 private const val READER_RESULT_SECONDS = 20
 private const val RESULT_HOLD_MS = 700L
-private val SHORT_LANDSCAPE = 550.dp  // seatSpots' and the table's short landscape: a phone on its side
+private val SHORT_LANDSCAPE = 550.dp  // a phone on its side, as table_layout in native/src/table.c and TableLayout.ts have it
 private val SHORT_RESULT = 420.dp     // below this, a phone on its side, the result panels tighten up to fit
 private const val SIDEWAYS_FAN_TOP = 0.74f // a phone on its side: where the fan starts, as a fraction of the height
 private val HANDLE_CLEARANCE = 16.dp  // below a tablet's window handle
@@ -268,6 +268,7 @@ internal fun PlayOverlay(controller: GameController, helpOpen: Boolean = false, 
         // Just above the hand, where our own card goes once it's played: no raised card reaches it, and the table keeps the
         // others' cards off it (fit_trick in native/src/table.c).
         val roomy = landscape && height > SHORT_LANDSCAPE
+        // Its 8 and the button's 44 are in the table's REVEAL_BAND.
         val aboveHand = Modifier.align(Alignment.BottomCenter).padding(bottom = height - raisedTop + 8.dp)
         if (controller.canExpose) {
             PaperButton(

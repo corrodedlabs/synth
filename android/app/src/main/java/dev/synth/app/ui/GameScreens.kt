@@ -253,14 +253,14 @@ private fun StatusNote(text: String, modifier: Modifier = Modifier) {
 
 // --- start ---
 
+private fun isValidPlayerName(name: String): Boolean = name.trim().isNotEmpty()
+
 /**
  * The way in is a table with your seat waiting at it. Two big buttons say plainly who you'll play with: Play online,
  * where the server finds people and bots fill in, and Play with friends, whose step holds the match types as cards
  * to pick up before opening a table. An invite link joins its table from here. The table gives way when
  * a short phone or the keyboard leaves too little room. A phone on its side has it beside the buttons instead.
  */
-private fun isValidPlayerName(name: String): Boolean = name.trim().isNotEmpty()
-
 @Composable
 private fun StartScreen(
     controller: GameController,

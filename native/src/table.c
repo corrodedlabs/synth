@@ -41,11 +41,11 @@ void table_card_name(int index, char out[16])
 }
 
 #define HUD_BAND 64.0f     /* the score along the top, with some air */
-#define SCORE_ENDS 59.0f   /* and where its last line does */
+#define SCORE_ENDS 59.0f   /* and where its last line does: PromptRoom.kt's SCORE_ENDS */
 #define SCORE_CLEAR 12.0f  /* between that and the partner's ring */
-#define PARTNER_RING 66.0f /* as PlayOverlay.kt draws it upright */
+#define PARTNER_RING 66.0f /* PromptRoom.kt's PORTRAIT_RING; the marker of a compact layout below is the same */
 #define SEAT_HALF 35.0f    /* a side seat's ring, or a short name below it, to either side of its centre */
-#define REVEAL_BAND 60.0f  /* Reveal trump, just above a raised card: 44 high, with 8 above and below */
+#define REVEAL_BAND 60.0f  /* Reveal trump, just above a raised card: 44 high, with 8 above and below (aboveHand in PlayOverlay.kt) */
 
 /* bake-atlas.mjs writes the same grid: six across, with a gutter so mips don't pick up a neighbour. */
 void table_atlas_uv(int cell, float uv[4])
@@ -60,7 +60,7 @@ void table_atlas_uv(int cell, float uv[4])
 
 TableLayout table_layout(float width, float height)
 {
-    bool short_landscape = height <= 550 && width > height;
+    bool short_landscape = height <= 550 && width > height;  /* PlayOverlay.kt's SHORT_LANDSCAPE */
     bool compact = width <= 700;
     TableLayout l;
     if (short_landscape) {
@@ -464,8 +464,8 @@ static void add_to_hand(Table *t, int card, double show_at)
     t->hand[t->hand_count++] = card;
 }
 
-/* The winner gathers the trick onto their own card, and it sinks there. Swept off toward their seat,
-   it ran over the names and the outcome on its way. */
+/* The winner gathers the trick onto their own card, and it sinks there. On the way to their seat it would run
+ * over the names and the outcome. */
 static void start_collect(Table *t, int winner)
 {
     vec3 target = t->played[winner];
@@ -601,7 +601,6 @@ static bool footprint_clear(const Table *t, const vec3 *points, int n, float hal
     return rect_clear(t, l - KEEP_CLEAR, top - KEEP_CLEAR, r + KEEP_CLEAR, b + KEEP_CLEAR);
 }
 
-/* The least step in from the lane that keeps the whole shuffle off every seat and the score. */
 /* The least step in from the lane, at the largest size, that keeps the whole shuffle off every seat and the
  * score. A narrow phone has too little room between the side seats for the full-size deck: it shrinks a little
  * there, and only there. Sets the deck's size as it goes. */

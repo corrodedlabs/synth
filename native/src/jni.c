@@ -1,4 +1,5 @@
-/* What Kotlin and the table say to each other. Commands come down as text lines; committed plays go up. */
+/* What Kotlin and the table say to each other. Commands come down as text lines. A card that is played,
+ * raised by a first tap or refused goes up. */
 #include <SDL3/SDL_system.h>
 #include <jni.h>
 #include <stdio.h>

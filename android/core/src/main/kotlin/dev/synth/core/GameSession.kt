@@ -203,8 +203,8 @@ const val PING_INTERVAL_MS = 25_000L
 // A card sent this close to the deadline could cross the one the server plays for us.
 const val TURN_MARGIN_MS = 400L
 
-// connect-user is acked with an unparseable #<void>; give the server a beat
-// so the user exists before the room is created.
+// A moment after connect-user for a refusal to arrive before we ask for anything. The server answers it with
+// user-connected, which sayWeLeft waits for; here the time alone decides.
 const val CONNECT_BEAT_MS = 300L
 
 const val REJOIN_RETRY_MS = 3_000L

@@ -55,7 +55,6 @@ import kotlinx.coroutines.SupervisorJob
 
 private val SUIT_MARKS = Regex("[♠♥♦♣]\uFE0E? ?")
 
-/** A short table message, such as "You take 4". */
 const val TRUMP_REVEAL_MS = 2_300L
 // How long "Time's up" stays on the table, saying what the server did for us.
 const val TIMED_OUT_MS = 2_600L
@@ -68,6 +67,7 @@ const val STANDINGS_WAIT_MS = 15_000L
 // The countdown to a deal the server will do itself starts to show at the same point.
 const val TURN_CLOCK_SECONDS = 10
 
+/** A short table message, such as "You take 4". */
 data class TableMoment(val title: String, val detail: String = "")
 data class BidNote(val seat: Int, val text: String)
 data class EmoteNote(val seat: Int, val glyph: String, val key: Long)
