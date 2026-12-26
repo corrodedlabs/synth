@@ -8,6 +8,7 @@ const TAB_KEY = "game28-playing-tab";
 
 // Saved elsewhere (GameSession.ts and GameState.ts), but named here because this file imports nothing: the error
 // reporter reads them, to take what they hold out of a report, and must not need the game to have started.
+// The script at the end of index.html runs before any of this loads, and spells LOBBY_KEY and ACTIVE_MATCH_KEY out.
 export const PLAYER_ID_KEY = "game28-player-id";
 export const PLAYER_NAME_KEY = "game28-player-name";
 export const ACTIVE_MATCH_KEY = "game28-active-match";

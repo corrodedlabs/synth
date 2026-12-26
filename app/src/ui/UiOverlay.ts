@@ -1049,7 +1049,7 @@ export class UiOverlay {
     this.status(YOUR_TURN);
   }
 
-  // Seconds left for our card, bid or trump, shown after "Your turn"; null takes it away.
+  // Seconds left for our card, bid or trump, shown after the line that asks for it; null takes it away.
   setTurnClock(seconds: number | null) {
     if (seconds === null) delete this.statusLine.dataset.clock;
     else this.statusLine.dataset.clock = String(seconds);
