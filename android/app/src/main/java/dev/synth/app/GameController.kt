@@ -214,11 +214,8 @@ class GameController(context: Context) : SessionCallbacks {
     val selfEmail: String get() = session.email
 
     fun updatePlayerName(name: String) {
-        val clean = name.trim()
-        savedPlayerName = clean
-        if (isRealName(clean)) {
-            store.playerName = clean
-        }
+        savedPlayerName = name.trim()
+        saveName(name)
     }
     val isActingHost: Boolean get() = actingHostEmail(uiModel.members) == session.email
     val canExpose: Boolean get() = canExposeTrump(uiModel)
@@ -285,7 +282,7 @@ class GameController(context: Context) : SessionCallbacks {
 
     /** The app came up: back to a running match if there was one, else warm standings quietly. */
     fun start() {
-        command("mute ${if (muted) 1 else 0}")
+        sendMute()
         if (playingElsewhere != null) return
         val match = session.storedActiveMatch()
         val lobby = session.storedLobby()
@@ -301,7 +298,7 @@ class GameController(context: Context) : SessionCallbacks {
 
     /** The native table is new (or newly listening): tell it everything. */
     fun resync() {
-        command("mute ${if (muted) 1 else 0}")
+        sendMute()
         sendPacing()
         command(cutout)
         command("reset")
@@ -324,19 +321,19 @@ class GameController(context: Context) : SessionCallbacks {
     fun foreground() = session.nudge()
 
     // What the screens can ask for.
-    fun createTable(name: String, target: Int) { click(); dismissJoin(); syncSavedName(name); session.createTable(name, target) }
-    fun playOnline(name: String) { click(); dismissJoin(); syncSavedName(name); session.findMatch(name) }
+    fun createTable(name: String, target: Int) { click(); dismissJoin(); saveName(name); session.createTable(name, target) }
+    fun playOnline(name: String) { click(); dismissJoin(); saveName(name); session.findMatch(name) }
     fun cancelSearch() { click(); session.cancelSearch() }
     fun playBotsNow() { click(); session.playBotsNow() }
     fun joinByLink(name: String, room: String) {
         click()
         joinTarget = null
         tableNote = null
-        syncSavedName(name)
+        saveName(name)
         session.joinByLink(name, room)
     }
 
-    private fun syncSavedName(name: String) {
+    private fun saveName(name: String) {
         val clean = name.trim()
         if (isRealName(clean)) {
             savedPlayerName = clean
@@ -348,8 +345,7 @@ class GameController(context: Context) : SessionCallbacks {
         val clean = name.trim()
         if (!isRealName(clean)) return
         click()
-        store.playerName = clean
-        savedPlayerName = clean
+        saveName(clean)
         standingsCache.clear()
         if (refreshStandings) {
             showStandings(clean, standingsWindow)
@@ -444,7 +440,7 @@ class GameController(context: Context) : SessionCallbacks {
         click()
         standingsOpen = true
         standingsWindow = window
-        syncSavedName(name)
+        saveName(name)
         standingsFailed = false
         val cached = standingsCache[window]
         if (cached != null) {
@@ -525,8 +521,10 @@ class GameController(context: Context) : SessionCallbacks {
     fun toggleMute() {
         muted = !muted
         store.muted = muted
-        command("mute ${if (muted) 1 else 0}")
+        sendMute()
     }
+
+    private fun sendMute() = command("mute ${if (muted) 1 else 0}")
 
     fun arrange(preset: ArrangementPreset) {
         click()
