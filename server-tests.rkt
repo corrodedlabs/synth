@@ -545,6 +545,18 @@
        (until again (tagged 'game-aborted))
        (ws-close! again))
 
+     (test-case "a paused match keeps its hands won when the database is gone"
+       (save-row! 'kept-room '((kept-host . #f) (b . #t) (b . #t) (b . #t)) #:paused? #t)
+       (restore-live-matches!)
+       (storage-stop!)
+       (define connection (join 'kept-host))
+       (define snapshot (ask connection '(rejoin kept-host) (tagged 'game-snapshot 'no-running-game)))
+       (storage-start! test-db)
+       (check-equal? (field snapshot 'hands-won) '((evens . 1) (odds . 3)))
+       (send connection '(leave-game kept-host))
+       (until connection (tagged 'game-aborted))
+       (ws-close! connection))
+
      (test-case "a page that reloads while its match wakes up gets it too"
        (save-row! 'reload-room '((reload-host . #f) (b . #t) (b . #t) (b . #t)) #:paused? #t)
        (restore-live-matches!)

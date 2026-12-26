@@ -2033,16 +2033,12 @@
       (deck . ,deck)
       (hands-won . ,hands-won)))
 
-  ;; The hands won so far, for a match that starts at this hand: none yet, or
-  ;; what the row it was saved in says (#f if an older server wrote it).
-  (define (saved-hands-won room hand-number)
-    (let ((row (and (> hand-number 1)
-                    (findf (λ (row) (equal? (snap-ref row 'room) room))
-                           (load-live-matches)))))
-      (cond
-        ((= hand-number 1) (cons 0 0))
-        (row (snap-ref row 'hands-won))
-        (else #f))))
+  ;; the hands won in a saved match, or #f when an older server saved it
+  ;; without them; before the second hand there are none anyway
+  (define (saved-hands-won snap)
+    (if (= (snap-ref snap 'hand 1) 1)
+        (cons 0 0)
+        (snap-ref snap 'hands-won)))
 
   ;; as clients get it: ((evens . n) (odds . n)), by server seat, or #f
   (define (hands-won-body hands-won)
@@ -2262,7 +2258,8 @@
                              #:odds odds
                              #:target target
                              #:started-at started
-                             #:next-deck deck))))
+                             #:next-deck deck
+                             #:hands-won (saved-hands-won snap)))))
       (sync/timeout 5 ready-ch)
       #t))
 
@@ -2354,12 +2351,13 @@
                      #:odds (odds0 0)
                      #:target (target +match-target+)
                      #:started-at (started-at (current-seconds))
-                     #:next-deck (next-deck #f))
+                     #:next-deck (next-deck #f)
+                     #:hands-won (hands-won0 (cons 0 0)))
     (let ((state (match-state members target first-hand evens0 odds0 'bidding
                               #f #f #f #f '() 0 (fresh-seat-alist)
                               (fresh-seat-alist) #f #f '()
                               (and next-deck (valid-deck? next-deck) next-deck)
-                              #f #f (saved-hands-won name first-hand)))
+                              #f #f hands-won0))
           (initial-humans (count human? members))
           (mode (if (online-game? name) 'online 'private)))
       (hash-set! *match-states* name state)
@@ -2598,7 +2596,8 @@
                                #:odds odds
                                #:target target
                                #:started-at started
-                               #:next-deck deck)))))))
+                               #:next-deck deck
+                               #:hands-won (saved-hands-won snapshot))))))))
 
   ;; Answers a returning player's (rejoin <email>): sends them the snapshot and,
   ;; when their table is voting on a lost seat, the question again. If the
