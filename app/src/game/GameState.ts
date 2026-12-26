@@ -221,8 +221,7 @@ export class GameState {
       onGoHome: () => window.location.reload(),
       onPlayAgain: () => {
         const name = this.ui.currentPlayerName() || this.session?.displayName || "Player";
-        this.session?.destroy();
-        this.session = null;
+        this.endSession();
         this.dispatch({ _tag: "RoomLeft" });
         this.playOnline(name);
       },
@@ -1129,9 +1128,19 @@ export class GameState {
   // word that it's gone, which clears what is stored.
   private scheduleReturn() {
     this.ui.status("Connection lost — trying to rejoin…");
-    if (this.returnTimer !== null) window.clearTimeout(this.returnTimer);
+    this.clearReturnTimer();
     const wait = this.returnTries++ === 0 ? FIRST_RETURN_MS : RETURN_MS;
     this.returnTimer = window.setTimeout(() => this.comeBack(), wait);
+  }
+
+  private clearReturnTimer() {
+    if (this.returnTimer !== null) window.clearTimeout(this.returnTimer);
+    this.returnTimer = null;
+  }
+
+  private endSession() {
+    this.session?.destroy();
+    this.session = null;
   }
 
   private comeBack() {
@@ -1151,7 +1160,7 @@ export class GameState {
   public wake() {
     if (this.session) this.session.nudge();
     else if (this.returnTimer !== null) {
-      window.clearTimeout(this.returnTimer);
+      this.clearReturnTimer();
       this.comeBack();
     }
   }
@@ -1159,8 +1168,7 @@ export class GameState {
   // Another tab is playing: everything here stops until the player asks for the seat back. Doing that by
   // ourselves would have the two tabs taking it from each other for ever.
   private playingElsewhere(place: SessionPlace) {
-    this.session?.destroy();
-    this.session = null;
+    this.endSession();
     if (place === "none") return; // nothing here to stop: a start screen, or a match that is over
     this.model = initialGameModel;
     this.clearTableScene(false);
@@ -1200,10 +1208,8 @@ export class GameState {
         // even clearing the table fails: only a fresh page will do
       }
     }
-    this.session?.destroy();
-    this.session = null;
-    if (this.returnTimer !== null) window.clearTimeout(this.returnTimer);
-    this.returnTimer = null;
+    this.endSession();
+    this.clearReturnTimer();
     const inMatch = storedActiveMatch() !== null;
     this.ui.showNotice({
       title: "Something went wrong",
@@ -1222,8 +1228,7 @@ export class GameState {
   public leaveMatch() {
     if (!this.session) return;
     this.session.leaveGame();
-    this.session.destroy();
-    this.session = null;
+    this.endSession();
     this.dispatch({ _tag: "RoomLeft" });
     this.ui.status("You left the match.");
   }
@@ -1232,8 +1237,7 @@ export class GameState {
   // table we had asked for. A retry may be mid-flight, or its connection live again: leaving a match is said on
   // it if so, and on the next one if not (see leaveGame).
   private stopWaiting() {
-    if (this.returnTimer !== null) window.clearTimeout(this.returnTimer);
-    this.returnTimer = null;
+    this.clearReturnTimer();
     const said = storedActiveMatch() ? "You left the match." : storedLobby() ? "You left the table." : "";
     if (storedActiveMatch() && this.session) this.session.leaveGame();
     else this.session?.destroy();
@@ -1442,8 +1446,7 @@ export class GameState {
       Effect.runFork(Fiber.interrupt(this.mockFiber));
       this.mockFiber = null;
     }
-    this.session?.destroy();
-    this.session = null;
+    this.endSession();
   }
 
   public getLighting(): Lighting {
@@ -1504,10 +1507,7 @@ export class GameState {
           // only dead sessions dispatch idle (connect failure, server gone):
           // drop ours so the next screen's buttons build a fresh one. The
           // reducer has already wiped the model, so clear the scene to match.
-          if (this.session) {
-            this.session.destroy();
-            this.session = null;
-          }
+          this.endSession();
           const back = storedActiveMatch() ? "match" : storedLobby() ? "lobby" : null;
           if (back) this.scheduleReturn();
           this.clearTableScene(back !== "match");
