@@ -286,6 +286,24 @@
      (sleep 0.5)
      (stop))
 
+   (test-case "a table that closes takes its seating with it"
+     (define stop (start-service test-port))
+     (define host (join 'plan-host))
+     (define guest (join 'plan-guest))
+     (check-equal? (ask host '(make-room plan-host plan-room)) 'room-created)
+     (check-equal? (ask guest '(join-room plan-room plan-guest)) 'room-joined)
+     (check-equal? (ask host '(leave-room plan-room plan-host)) 'room-left)
+     ;; the guest had seat 3; at a table of their own they are the host, at 0
+     (check-equal? (ask guest '(make-room plan-guest plan-room)) 'room-created)
+     (send guest '(add-bot-to-room plan-room 1))
+     (match-define (list _ _ _ _ (list first-seat _ ...))
+       (until guest (λ (m) (and ((tagged 'room-members) m) (= (length (caddr m)) 2)
+                                (regexp-match? #rx"^bot-" (format "~a" (car (caddr m))))))))
+     (check-equal? first-seat 'plan-guest)
+     (for-each ws-close! (list host guest))
+     (sleep 0.5)
+     (stop))
+
    ;; --- health ---
 
    (test-case "the health check makes a table, and nobody notices"

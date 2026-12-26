@@ -810,7 +810,6 @@
            add-bot-to-game-room
            room-seat-emails
            seat-order
-           forget-seats!
            room-remove-member!
            room-set-target!
            close-room!
@@ -1084,8 +1083,6 @@
            (at (or (index-of seated host eq?) (sub1 (length seated)))))
       (append (drop seated (add1 at)) (take seated (add1 at)))))
 
-  (define (forget-seats! name) (hash-remove! *seat-plans* name))
-
   (define (seat-free? room seat)
     (and (exact-nonnegative-integer? seat)
          (< seat +table-seats+)
@@ -1127,9 +1124,16 @@
               (hash-set! *game-rooms* (user-email host) (game-room host name members target))
               members)))))))
 
+  ;; Under the lock, or a bot sitting down at this moment could put the table
+  ;; back. Its seating goes with it: a later table may have the same name.
   (define (close-room! room)
     (match room
-      ((game-room host _ _ _) (hash-remove! *game-rooms* (user-email host)))))
+      ((game-room host name _ _)
+       (call-with-semaphore
+        *join-lock*
+        (λ ()
+          (hash-remove! *game-rooms* (user-email host))
+          (hash-remove! *seat-plans* name))))))
 
   ;; every room a user (by email, symbol or string) is currently seated in
   (define (rooms-with-member email)
@@ -2298,8 +2302,8 @@
            [else
             ;; the table is in play now: delist it so it stops showing as
             ;; joinable, and remember who is seated for rejoins
+            ;; (closing the table forgets the seats, so the order is read first)
             (let ((seated (seat-order name members host)))
-              (forget-seats! name)
               (hash-set! *running-games* name seated)
               ;; clients number the seats from this list, so they need the final order
               (send-datum-to-all seated
@@ -3413,7 +3417,6 @@
      (define room (find-room-by-name name))
      (when room
        (close-room! room)
-       (forget-seats! name)
        (for-each release-user (remq host (game-room-members room))))
      (release-user host))))
 
