@@ -59,8 +59,8 @@ These read production. Reading is fine. Don't change anything on the fly.io mach
   game. `rows.sh` prints rows with `sqlite3` there, and the summaries run here, from the root of this repo.
 - **Crashes and errors go to Sentry,** apart from the diagnostics reports. The website sends errors and, for 1
   visit in 20, load timings (`app/src/sentry.ts`), with players taken out by `app/src/sentryScrub.ts`. The
-  Android app sends crashes, ANRs and errors only while Diagnostics is on, never from a debug build. Versions
-  0.3 to 0.7 send them whatever the switch says.
+  Android app sends crashes, ANRs, errors and a tenth of its performance traces only while Diagnostics is on, never
+  from a debug build. Versions 0.3 to 0.7 send them whatever the switch says.
 - **A diagnostics report** goes 20 s after the table starts, after each hand and on going to the background.
 - **Reading a report:** `table` holds the GPU path and the swapchain, window and view sizes. `taps` and
   `touches` show where touches landed, and why a touch didn't count as a tap. `android/README.md`
