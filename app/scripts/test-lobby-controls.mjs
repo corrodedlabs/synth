@@ -69,12 +69,23 @@ const unavailableNote = async (page) => {
   });
 };
 
+// The start screen's red buttons. There is one: what this visitor most likely came for.
+const redButtons = (page) =>
+  page.evaluate(() =>
+    ["join-link", "play-online", "friends-button", "create-button"].filter((id) => {
+      const button = document.getElementById(id);
+      const face = getComputedStyle(button, "::before");
+      return button.getClientRects().length > 0 && face.content !== "none" && face.backgroundColor === "rgb(163, 60, 46)";
+    }).join(" ")
+  );
+
 // Whoever opens a dead table's link is told why before any join is offered, on a working start screen.
 const inviteIsDead = async (link, why = "") => {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   page.on("pageerror", (error) => errors.push(`[late] ${error}`));
   await page.goto(link);
   const note = await unavailableNote(page);
+  if (note) check("with no join offered, Play online is the red button", (await redButtons(page)) === "play-online");
   await page.close();
   return note.includes(why) ? note : "";
 };
@@ -89,6 +100,7 @@ const atStartScreen = (page) =>
 
 // --- setup: pick the QUICK card, then open a table for friends ---
 const host = await newPlayer("host", "Host");
+check("without an invite Play online is the red button", (await redButtons(host)) === "play-online");
 await openTable(host, 2);
 const roomName = await host.evaluate(() => window.__game.roomName());
 const roomLink = await host.evaluate(() => window.__game.inviteLink());
@@ -249,7 +261,19 @@ const inviteRoom = await host.evaluate(() => window.__game.state().roomName);
 check(`invite start screen names the table ("${joinLabel}")`, joinLabel.includes(inviteRoom));
 const seatsNote = await invited.evaluate(() => document.getElementById("join-note").textContent);
 check(`and says how many seats are free ("${seatsNote}")`, seatsNote === "3 seats free");
+check("and Join is the only red button", (await redButtons(invited)) === "join-link");
 await invited.fill("#player-name", "Linked");
+await invited.click("#friends-button");
+check("with friends' tables too", (await redButtons(invited)) === "join-link");
+await invited.click("#friends-back");
+// Tab goes from the name to joining, and then to the other ways to play.
+await invited.focus("#player-name");
+const tabbed = [];
+for (let i = 0; i < 3; i++) {
+  await invited.keyboard.press("Tab");
+  tabbed.push(await invited.evaluate(() => document.activeElement.id));
+}
+check(`Tab reaches Join first (${tabbed.join(", ")})`, tabbed.join() === "join-link,play-online,friends-button");
 await invited.click("#join-link");
 await invited.waitForSelector("#lobby-panel:not(.hidden)", { timeout: 15000 });
 await invited.waitForFunction(() => window.__game.state().members.length === 2, undefined, {
@@ -290,6 +314,7 @@ check(
 );
 const lateNote = await unavailableNote(late);
 check(`the failure is explained ("${lateNote}")`, lateNote.includes("was closed by its host"));
+check("and Play online is the red button again", (await redButtons(late)) === "play-online");
 await late.close();
 
 // --- disconnect: host makes a new table, then the tab dies. The table waits for them for the server's
