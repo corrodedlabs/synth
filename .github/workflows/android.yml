@@ -3,7 +3,7 @@
 #
 # Optional repository secrets:
 #   APSIS_DEPLOY_KEY      a read-only deploy key for antash-mishra/apsis, a private submodule. Without it,
-#                         only the game core's tests run.
+#                         only the game core's tests and the app's unit tests run.
 #   SYNTH_KEYSTORE_BASE64, SYNTH_KEYSTORE_PASSWORD, SYNTH_KEY_ALIAS, SYNTH_KEY_PASSWORD
 #                         sign the release bundle.
 name: Android
