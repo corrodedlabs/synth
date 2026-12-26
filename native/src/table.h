@@ -113,7 +113,6 @@ typedef struct {
     double now;
     int pending_winner;    /* of the trick being shown; collected when reveal_at passes */
     double reveal_at;
-    int deal_count;        /* of the current packet, for the stagger */
 
     TableBack backs[TABLE_DECK];
     int back_stack[TABLE_DECK];  /* the dealer's deck, bottom first; 16 set aside between the rounds */

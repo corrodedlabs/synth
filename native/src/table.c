@@ -940,13 +940,9 @@ void table_command(Table *t, const char *text)
         if (!staged) {
             /* a snapshot: no deal is in progress */
             t->back_stack_count = 0;
-            int keep[TABLE_MAX_TRICK];
-            memcpy(keep, t->trick, sizeof keep);
-            int trick_count = t->trick_count;
             for (int i = 0; i < t->hand_count; i++)
                 t->cards[t->hand[i]].state = CARD_NONE;
             t->hand_count = 0;
-            t->trick_count = trick_count;
         }
         int n = 0;
         while ((word = strtok_r(NULL, " ", &save))) {
