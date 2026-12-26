@@ -2254,6 +2254,7 @@ input {
   border-radius: 50%;
 }
 #seat-list {
+  --ring-up: 56px; /* half a seat with one line under its name */
   position: absolute;
   inset: 0;
   margin: 0;
@@ -2280,6 +2281,11 @@ input {
 #seat-list li.seat-view-1 { left: calc(100% - 56px); top: 50%; }
 #seat-list li.seat-view-2 { left: 50%; top: 18%; }
 #seat-list li.seat-view-3 { left: 56px; top: 50%; }
+/* Held by the ring, not by the middle of the seat: whatever is under them, the two stay level. */
+#seat-list li.seat-view-1,
+#seat-list li.seat-view-3 {
+  transform: translate(-50%, calc(-1 * var(--ring-up)));
+}
 #seat-list .player-identity {
   display: grid;
   justify-items: center;
@@ -3370,6 +3376,9 @@ input {
     grid-row: 2;
     align-self: start;
   }
+  #seat-list {
+    --ring-up: 45px;
+  }
   #seat-list li {
     min-height: 0;
     font-size: 16px;
@@ -3494,6 +3503,9 @@ input {
   }
   #lobby-table {
     min-height: 280px;
+  }
+  #seat-list {
+    --ring-up: 45px;
   }
   #seat-list li {
     min-height: 0;

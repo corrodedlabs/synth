@@ -256,6 +256,14 @@ await invited.waitForFunction(() => window.__game.state().members.length === 2, 
   timeout: 10000,
 });
 check("invited friend lands in the host's lobby", true);
+// The seats left and right of them: the host, with a line under the name, and an empty one.
+for (const [width, height] of [[320, 568], [390, 844], [844, 390], [1280, 800]]) {
+  await invited.setViewportSize({ width, height });
+  const [left, right] = await invited.evaluate(() =>
+    [3, 1].map((view) => document.querySelector(`#seat-list .seat-view-${view} :is(.player-avatar, .empty-ring)`).getBoundingClientRect().top)
+  );
+  check(`${width}×${height}: the side seats' rings are level (${left.toFixed(1)}, ${right.toFixed(1)})`, Math.abs(left - right) <= 1);
+}
 await host.waitForFunction(() => window.__game.state().members.length === 2, undefined, {
   timeout: 10000,
 });
