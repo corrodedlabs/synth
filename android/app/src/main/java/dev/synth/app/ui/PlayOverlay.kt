@@ -124,10 +124,13 @@ import dev.synth.core.matchStandingsCard
 import dev.synth.core.matchWinBonus
 import dev.synth.core.Suit
 import dev.synth.core.playerProfile
+import dev.synth.core.scorePair
 import dev.synth.core.spokenEmote
+import dev.synth.core.spokenMatch
 import dev.synth.core.spokenSeat
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 // ids must match the server's whitelist (UiOverlay.ts EMOTES)
 private val EMOTES = listOf(
@@ -1242,6 +1245,7 @@ private fun BoxScope.TrumpRevealOverlay(reveal: TrumpReveal, width: Dp, height: 
 private val RESULT_BESIDE = 540.dp    // a short window this wide has the match result's medallion beside the words, not above
 private val RESULT_LOWEST = 300.dp    // the match result never gets flatter than this: it scrolls
 private val MEDALLION = 256.dp
+private const val SCORE_ROOM = 0.41f  // of the medallion's width: the disc inside its gold edge, where the score goes
 
 /**
  * A quiet wash over the table, and the result on it, which gets the height there is before it has to scroll. Taps it
@@ -1421,7 +1425,7 @@ private fun BoxScope.MatchOverPanel(controller: GameController, width: Dp, heigh
     }
     val earnedPts = controller.lastMatchEarnedPts
     val standingsCard = controller.matchStandings?.let { matchStandingsCard(it, earnedPts) }
-    val scoreText = "${fmtScore(model.matchUs)} – ${fmtScore(model.matchThem)}"
+    val scores = model.matchUs to model.matchThem
 
     var claimedName by remember { mutableStateOf<String?>(null) }
 
@@ -1527,7 +1531,7 @@ private fun BoxScope.MatchOverPanel(controller: GameController, width: Dp, heigh
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(18.dp),
             ) {
-                KintsugiHero(won, scoreText, bustBadge, medallion, onStamp = thump)
+                KintsugiHero(won, scores, bustBadge, medallion, onStamp = thump)
                 DetailsColumn(Alignment.Start)
             }
         } else {
@@ -1537,7 +1541,7 @@ private fun BoxScope.MatchOverPanel(controller: GameController, width: Dp, heigh
             ) {
                 // The words and buttons take what they need, and the medallion fits in the rest.
                 BoxWithConstraints(Modifier.weight(1f, fill = false)) {
-                    KintsugiHero(won, scoreText, bustBadge, minOf(medallion, sizeNow().height), onStamp = thump)
+                    KintsugiHero(won, scores, bustBadge, minOf(medallion, sizeNow().height), onStamp = thump)
                 }
                 DetailsColumn(Alignment.CenterHorizontally)
             }
@@ -1562,7 +1566,7 @@ private class KsSprayDrop(
 @Composable
 private fun KintsugiHero(
     won: Boolean,
-    scoreText: String,
+    scores: Pair<Int, Int>,
     bustBadge: String?,
     heroSize: Dp,
     onStamp: () -> Unit,
@@ -1573,6 +1577,10 @@ private fun KintsugiHero(
     val cardW = 80.dp * scale
     val cardH = 116.dp * scale
     val fanOffsetX = 38f * scale
+    val (us, them) = scores
+    val scoreText = scorePair(us, them)
+    // Inside the disc's gold edge whatever the score and the phone's text size are. A minus sign needs room of its own.
+    val scoreSize = sizeToFit(scoreText, medallionSize * SCORE_ROOM, ((if (us < 0 || them < 0) 34 else 40) * scale).toInt(), least = 1, weight = FontWeight.W600, spacing = 0.5f)
 
     val discScale = remember(won) { Animatable(if (reduce) 1f else 1.38f) }
     val discAlpha = remember(won) { Animatable(if (reduce) 1f else 0f) }
@@ -1740,7 +1748,7 @@ private fun KintsugiHero(
     Box(
         Modifier
             .size(heroSize)
-            .readAs("The match: $scoreText")
+            .readAs(spokenMatch(us, them))
             // Only for fun, so a screen reader isn't offered it.
             .pointerInput(Unit) { detectTapGestures { flickCount++ } },
         contentAlignment = Alignment.Center,
@@ -1892,9 +1900,10 @@ private fun KintsugiHero(
                     text = scoreText,
                     style = TextStyle(
                         fontFamily = Cormorant,
-                        fontSize = (40 * scale).sp,
+                        fontSize = scoreSize.sp,
                         fontWeight = FontWeight.W600,
                         letterSpacing = 0.5.sp,
+                        fontFeatureSettings = "lnum",
                         brush = scoreBrush,
                         shadow = Shadow(
                             color = Color(0x73220E0A),
@@ -1903,6 +1912,8 @@ private fun KintsugiHero(
                         ),
                         textAlign = TextAlign.Center,
                     ),
+                    maxLines = 1,
+                    softWrap = false,
                 )
                 if (bustBadge != null) {
                     Spacer(Modifier.size(2.dp))
@@ -1914,7 +1925,7 @@ private fun KintsugiHero(
                     ) {
                         SansTxt(
                             bustBadge,
-                            size = if (scale < 1f) 8 else 9,
+                            size = ((if (scale < 1f) 8 else 9) / LocalDensity.current.fontScale).roundToInt(), // the disc doesn't grow with the text
                             weight = FontWeight.W700,
                             color = Color(0xFFF9DF9D),
                             spacing = 1.1f,
