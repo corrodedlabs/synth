@@ -4,12 +4,23 @@ Read this before changing anything under `app/`.
 
 ### Frontend (TypeScript/Three.js)
 
-Server events drive a pure reducer; rendering reacts to dispatched actions
-(no rules are implemented client-side — the server is the authority):
+Server events drive a pure reducer; rendering reacts to dispatched actions. The server decides everything. The client
+holds copies of some rules, only to show things before or without asking; whatever it sends, the server checks again.
+**A change to one of these rules in the server needs the same change here** (and in Android's `core`):
+
+| Copy | What it's for | The rule itself |
+|---|---|---|
+| `isLegalPlay`, `unplayableReason`, `canExposeTrump` (`GameModel.ts`) | dimming, why a card can't be played, the Reveal trump button. A card this calls illegal isn't sent, so a wrong copy blocks a legal card | `play-game` in `game.rkt` |
+| `actingHostEmail` (`GameModel.ts`) | who gets the deal button | `acting-host` in `server.rkt` |
+| `isMatchDecided`, `matchWinBonus`, `matchPointsEarned` (`HudModel.ts`) | the words and points of a result | `match-winner` in `game.rkt`, the points in `storage.rkt` |
+| `MAX_BID`, `stakesWords` (`UiOverlay.ts`) | the numbers to bid, and what one is worth | `+max-bid+`, `hand-game-points` in `game.rkt` |
+| `cardPoints` (`protocol.ts`), and the last trick's winner worked out from the points (`GameSession.ts`) | the running points, and where the last trick goes | `card-points` in `game.rkt` |
+
 
 - `app/src/net/` — `sexpr.ts` (s-expression codec), `protocol.ts` (typed
   `ServerEvent`/`ClientCommand` ↔ s-expr), `SocketService.ts` (Effect-based
-  WebSocket client exposing an event `Queue`)
+  WebSocket client exposing an event `Queue`), `playerKey.ts` (the secret that
+  proves the player ID is ours), `serverUrl.ts` (which game server to use)
 - `app/src/game/` — `GameModel.ts` (reducer + model; phase `idle` wipes the
   model so a dead session leaves no stale hand behind), `GameSession.ts`
   (Effect program: lobby ops, event loop, seat translation, heartbeat;
@@ -25,11 +36,18 @@ Server events drive a pure reducer; rendering reacts to dispatched actions
   `GameState.ts` (dispatch → Three.js/DOM rendering), `Card.ts` (unlit, so its
   colours are the art's own, with dimming as a tint)/`CardShape.ts` (its size
   and rounded corners, the same as Android's)/`Hand.ts`/
-  `PlayArea.ts` (scene objects), `MockGameProgram.ts` (`?mock=1` offline mode)
+  `PlayArea.ts` (scene objects), `MockGameProgram.ts` (`?mock=1` offline mode),
+  `TableLayout.ts` (where seats, cards and hand go at each window size; Android's
+  copy is `table_layout` in `native/src/table.c`), `CardArrangement.ts` (the
+  order the player keeps the hand in, which the model never sees),
+  `GamePacing.ts` (every delay and duration, by speed and Reduce motion)
+- `app/src/interaction/DragControls.ts` — mouse and touch on the cards: hover,
+  tap, drag to play, drag to arrange
 - `app/src/scene/SceneManager.ts` — draws a frame only when `DrawnState` sees
   the scene or camera differ from the last one, so nothing has to ask for a
   redraw. If a new material or light property should show, add it to
-  `DrawnState.ts`
+  `DrawnState.ts`. `Lighting.ts` holds the one light, which only casts shadows,
+  and `Table.ts` the unseen plane they fall on
 - `app/src/ui/UiOverlay.ts` — DOM overlay: start screen (Play online and
   Play with friends; the friends step holds the Quick/Classic choice; incl.
   the `?join=` invite-link entry and the standings panel), the Play online
@@ -40,6 +58,12 @@ Server events drive a pure reducer; rendering reacts to dispatched actions
   back to a match, back to a table, or still connecting), notices over the
   whole page (`#notice`: playing in another tab, no 3D graphics, an error that
   keeps coming back), emote strip + bubbles, help overlay
+- `app/src/ui/HudModel.ts` — the score, results and lobby seats as plain data,
+  without the page; `ScoreHud.ts` draws the score, the bid and the trump from it
+- `app/src/ui/GameFeel.ts` — the effects over the table: seals, ink, the trump's
+  reveal. The game never waits for one
+- `app/src/utils/ZenCardTextures.ts` — cuts the card faces out of the sprite sheet
+- `app/src/debug/DebugUI.ts` — sliders for light and shadow, loaded only with `?debug`
 - `app/src/utils/Sound.ts` — synthesized Web Audio effects (card swishes,
   turn chimes, results) reacting to dispatched actions in `GameState`; mute
   toggle persisted in localStorage; `__game.sounds()` exposes attempt counters
