@@ -18,38 +18,34 @@ export interface DragGate {
 
 export class DragControls {
   private camera: THREE.Camera;
-  // @ts-ignore
-  private scene: THREE.Scene;
   private canvas: HTMLCanvasElement;
   private hand: Hand;
   private gate: DragGate;
 
   private raycaster = new THREE.Raycaster();
   private mouse = new THREE.Vector2();
-  // @ts-ignore
-  private selectedObject: THREE.Object3D | null = null;
   private selectedCard: Card | null = null;
   private isDragging = false;
-  // @ts-ignore
-  private plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0); // Ground plane for dragging intersection
 
   private hoveredCard: Card | null = null;
   private downPoint = new THREE.Vector2();
   private dragMoved = false;
+  // Where on the table the card being dragged would land.
+  private dropPoint = new THREE.Vector3();
   private selectedMode: "play" | "arrange" | null = null;
+  // The hand's order when the press began, to go back to if the touch is cancelled.
+  private orderAtPress: string[] = [];
   // Touch plays are two-step: the first tap raises the card, a second tap
   // on the same card commits it. Mouse keeps direct click-to-play.
   private armedCard: Card | null = null;
 
   constructor(
     camera: THREE.Camera,
-    scene: THREE.Scene,
     canvas: HTMLCanvasElement,
     hand: Hand,
     gate: DragGate
   ) {
     this.camera = camera;
-    this.scene = scene;
     this.canvas = canvas;
     this.hand = hand;
     this.gate = gate;
@@ -62,6 +58,7 @@ export class DragControls {
     this.canvas.addEventListener('touchstart', this.onDown.bind(this), { passive: false });
     this.canvas.addEventListener('touchmove', this.onMove.bind(this), { passive: false });
     this.canvas.addEventListener('touchend', this.onUp.bind(this), { passive: false });
+    this.canvas.addEventListener('touchcancel', this.onCancel.bind(this));
 
     // Mouse events (for desktop testing)
     this.canvas.addEventListener('mousedown', this.onDown.bind(this));
@@ -99,9 +96,8 @@ export class DragControls {
     return this.raycaster.intersectObjects(objects, true);
   }
 
-  // Raycaster distance does not account for renderOrder. In an overlapped
-  // fan, choose the visually topmost intersected card (the highest hand
-  // index) so the card the player sees is the card they pick up.
+  // Every card in the fan lies on its left neighbour, so of the cards under
+  // the pointer the player sees the one furthest right, and picks up that one.
   private topmostCard(intersects: THREE.Intersection<THREE.Object3D>[]): Card | null {
     const handCards = this.hand.getCards();
     let topmost: Card | null = null;
@@ -112,8 +108,6 @@ export class DragControls {
         object = object.parent;
       }
       const card = object.userData.card as Card | undefined;
-      // an armed card is drawn in front of the whole fan, whatever its index
-      if (card && card === this.armedCard) return card;
       const index = card ? handCards.indexOf(card) : -1;
       if (card && index > topmostIndex) {
         topmost = card;
@@ -144,10 +138,10 @@ export class DragControls {
     if (intersects.length > 0) {
       const card = this.topmostCard(intersects);
       if (card) {
-        this.selectedObject = card.mesh;
         this.selectedCard = card;
         this.isDragging = true;
         this.selectedMode = mode;
+        this.orderAtPress = this.hand.orderIds();
         this.dragMoved = false;
         this.downPoint.copy(this.pointerPosition(event));
 
@@ -184,19 +178,7 @@ export class DragControls {
       const targetIndex = this.hand.closestSlotIndex(pointer.x, this.canvas);
       this.hand.moveCard(this.selectedCard, targetIndex);
 
-      const layout = this.hand.layoutOf(this.selectedCard);
-      if (layout) {
-        const rect = this.canvas.getBoundingClientRect();
-        this.mouse.x = ((pointer.x - rect.left) / rect.width) * 2 - 1;
-        this.mouse.y = -((pointer.y - rect.top) / rect.height) * 2 + 1;
-        this.raycaster.setFromCamera(this.mouse, this.camera);
-        const dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -(layout.position.y + 0.15));
-        const target = new THREE.Vector3();
-        if (this.raycaster.ray.intersectPlane(dragPlane, target)) {
-          this.selectedCard.setPosition(target.x, layout.position.y + 0.15, layout.position.z - 0.18, true);
-          this.selectedCard.setRotation(layout.rotation.x, layout.rotation.y, layout.rotation.z, true);
-        }
-      }
+      this.hand.floatAt(this.selectedCard, pointer.x, this.canvas);
       return;
     }
 
@@ -226,34 +208,22 @@ export class DragControls {
       target.x = Math.max(-2, Math.min(2, target.x));
       target.z = Math.max(-1, Math.min(4, target.z));
       
-      this.selectedCard.setPosition(target.x, 0.5, target.z, true);
-      // Keep the card facing the camera while dragging
-      const toCamera = this.camera.position.clone().sub(this.selectedCard.mesh.position);
+      this.dropPoint.set(target.x, 0.5, target.z);
+      // Keep the card facing the camera while dragging, and near enough to it to pass over the fan
+      const toCamera = this.camera.position.clone().sub(this.dropPoint);
+      const held = this.dropPoint.clone().addScaledVector(toCamera.clone().normalize(), 0.55);
+      this.selectedCard.setPosition(held.x, held.y, held.z, true);
       this.selectedCard.setRotation(-Math.atan2(toCamera.y, toCamera.z), 0, 0, true);
     }
   }
 
-  // Returns a hovered card to its slot in the fan. The slot is computed
-  // fresh — the hand may have been re-arranged (e.g. by the second deal)
-  // while the card was lifted.
-  private unhover(card: Card) {
-    const layout = this.hand.layoutOf(card);
-    if (layout) {
-      card.setPosition(layout.position.x, layout.position.y, layout.position.z, false, 200);
-      const renderOrder = this.hand.getCards().indexOf(card);
-      card.mesh.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) {
-          obj.renderOrder = renderOrder;
-        }
-      });
-    }
+  private clearHover() {
+    this.hoveredCard = null;
+    this.showRaised();
   }
 
-  private clearHover() {
-    if (this.hoveredCard) {
-      this.unhover(this.hoveredCard);
-      this.hoveredCard = null;
-    }
+  private showRaised() {
+    this.hand.setRaised([this.hoveredCard, this.armedCard].filter((card) => card !== null));
   }
 
   private updateHover(event: MouseEvent | TouchEvent) {
@@ -267,51 +237,19 @@ export class DragControls {
       newHovered = this.topmostCard(intersects);
     }
 
-    if (newHovered !== this.hoveredCard) {
-      if (this.hoveredCard) {
-        this.unhover(this.hoveredCard);
-      }
-
-      this.hoveredCard = newHovered;
-
-      if (this.hoveredCard) {
-        // Lift from the card's canonical fan slot toward the camera
-        const layout = this.hand.layoutOf(this.hoveredCard);
-        const basePos = layout ? layout.position : this.hoveredCard.mesh.position.clone();
-        const toCamera = this.camera.position.clone().sub(basePos).normalize();
-        const targetPos = basePos.clone().addScaledVector(toCamera, 0.4);
-
-        this.hoveredCard.setPosition(targetPos.x, targetPos.y, targetPos.z, false, 200);
-
-        // Render on top while lifted
-        this.hoveredCard.mesh.traverse((obj) => {
-          if (obj instanceof THREE.Mesh) {
-            obj.renderOrder = 100;
-          }
-        });
-      }
+    // A raised card has left its foot behind. The mouse there is still on it, or the card would bob up and down.
+    const cards = this.hand.getCards();
+    const left = this.hoveredCard;
+    if (left && (!newHovered || cards.indexOf(newHovered) < cards.indexOf(left)) && this.hand.pointsAtSlot(this.raycaster, left)) {
+      return;
     }
-  }
-
-  // Raise a card out of the fan so it reads as "about to be played".
-  private raise(card: Card) {
-    const layout = this.hand.layoutOf(card);
-    const basePos = layout ? layout.position : card.mesh.position.clone();
-    const toCamera = this.camera.position.clone().sub(basePos).normalize();
-    const targetPos = basePos.clone().addScaledVector(toCamera, 0.55);
-    card.setPosition(targetPos.x, targetPos.y, targetPos.z, false, 160);
-    card.mesh.traverse((obj) => {
-      if (obj instanceof THREE.Mesh) {
-        obj.renderOrder = 100;
-      }
-    });
+    this.hoveredCard = newHovered;
+    this.showRaised();
   }
 
   private disarm() {
-    if (this.armedCard) {
-      this.unhover(this.armedCard);
-      this.armedCard = null;
-    }
+    this.armedCard = null;
+    this.showRaised();
   }
 
   // The table moved on (request answered, new deal, room left): nothing
@@ -320,10 +258,18 @@ export class DragControls {
     if (this.selectedMode === "arrange") this.hand.arrangeCards();
     this.isDragging = false;
     this.selectedCard = null;
-    this.selectedObject = null;
     this.selectedMode = null;
     this.disarm();
     this.clearHover();
+  }
+
+  // The browser took the touch away (a call, a system gesture): nothing was
+  // played or moved, and the card goes back where it was.
+  private onCancel() {
+    if (!this.isDragging) return;
+    if (this.selectedMode === "arrange") this.hand.setOrder(this.orderAtPress);
+    this.clearSelection();
+    this.hand.arrangeCards();
   }
 
   private onUp(event: MouseEvent | TouchEvent) {
@@ -334,7 +280,6 @@ export class DragControls {
     const card = this.selectedCard;
     const mode = this.selectedMode;
     this.selectedCard = null;
-    this.selectedObject = null;
     this.selectedMode = null;
 
     if (mode === "arrange") {
@@ -348,12 +293,11 @@ export class DragControls {
       if (isTouch) {
         // fat fingers get a confirmation step: first tap arms, second plays
         if (this.armedCard === card) {
-          this.armedCard = null;
+          this.disarm();
           if (!this.gate.tryPlay(card)) this.hand.arrangeCards();
         } else if (this.gate.canPlay(card)) {
-          this.disarm();
           this.armedCard = card;
-          this.raise(card);
+          this.showRaised();
           this.gate.onCardRaised?.(card);
         } else {
           // unplayable (it is dimmed): stand everything back down and explain why
@@ -379,8 +323,8 @@ export class DragControls {
 
     // Generous drop zone: anywhere forward of the hand counts as a play
     this.disarm();
-    const currentPos = card.mesh.position;
-    const inPlayArea = currentPos.z < 2.0 && currentPos.z > -1.8 && Math.abs(currentPos.x) < 2.4;
+    const { x, z } = this.dropPoint;
+    const inPlayArea = z < 2.0 && z > -1.8 && Math.abs(x) < 2.4;
     if (!inPlayArea || !this.gate.tryPlay(card)) {
       // Not a play (or an illegal one) — return the card to the hand
       this.hand.arrangeCards();

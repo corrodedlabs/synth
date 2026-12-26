@@ -11,8 +11,11 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.BoxWithConstraintsScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -34,7 +37,12 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -43,11 +51,14 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.synth.app.R
+import dev.synth.core.tableNameParts
 
 // The web overlay's palette and shapes (app/index.html), kept as one small kit so no screen reaches for Material.
 internal val Ink = Color(0xFF3B2F2A)
@@ -102,6 +113,49 @@ internal fun sans(
     textAlign = align,
 )
 
+// Arabic, Hindi, Malayalam and their neighbours join their letters, and letter spacing would pull them apart.
+private val JOINED = Regex("[\u0590-\u109F\u1780-\u1CFF\uA8E0-\uA8FF\uFB50-\uFEFF]")
+private fun spaced(text: String, spacing: Float): Float = if (JOINED.containsMatchIn(text)) 0f else spacing
+
+/** [size], or as much smaller as [text] needs to fit on one line of [room], but never below [least]. */
+@Composable
+internal fun sizeToFit(text: String, room: Dp, size: Int, least: Int, weight: FontWeight = FontWeight.W400, spacing: Float = 0.4f): Int {
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    return remember(text, room, size, least, weight, spacing, density) {
+        val most = with(density) { room.toPx() }
+        (size downTo least + 1).firstOrNull {
+            measurer.measure(text, serif(it, weight, spacing = spaced(text, spacing)), softWrap = false, density = density).size.width <= most
+        } ?: least
+    }
+}
+
+/** A player's initial, made smaller when it is a wide one, such as ക്ഷ, so it stays inside its [ring]. */
+@Composable
+internal fun Initial(text: String, ring: Dp, size: Int, color: Color, modifier: Modifier = Modifier) {
+    val fitted = sizeToFit(text, ring * 0.62f, size, least = 1, weight = FontWeight.W600, spacing = 0f)
+    Txt(text, modifier, size = fitted, weight = FontWeight.W600, color = color, spacing = 0f)
+}
+
+/** A player's name: smaller when it is a long one, and on a second line where it is too long even then. */
+@Composable
+internal fun NameTxt(name: String, size: Int, least: Int) {
+    BoxWithConstraints { Txt(name, size = sizeToFit(name, sizeNow().width, size, least), maxLines = 2) }
+}
+
+/** A table's name on one line, made smaller first. A long one then loses the end of its player's name, never its number. */
+@Composable
+internal fun TableName(room: String, size: Int, least: Int, modifier: Modifier = Modifier, weight: FontWeight = FontWeight.W400, color: Color = Ink) {
+    val (player, number) = tableNameParts(room)
+    BoxWithConstraints(modifier.readAs(room)) {
+        val fitted = sizeToFit(room, sizeNow().width, size, least, weight)
+        Row {
+            Txt(player, Modifier.weight(1f, fill = false).alignByBaseline(), size = fitted, weight = weight, color = color, maxLines = 1)
+            Txt(number, Modifier.alignByBaseline(), size = fitted, weight = weight, color = color, maxLines = 1)
+        }
+    }
+}
+
 @Composable
 internal fun SansTxt(
     text: String,
@@ -117,7 +171,7 @@ internal fun SansTxt(
     BasicText(
         text = text,
         modifier = modifier,
-        style = sans(size, weight, color.copy(alpha = color.alpha * opacity), spacing, align),
+        style = sans(size, weight, color.copy(alpha = color.alpha * opacity), spaced(text, spacing), align),
         maxLines = maxLines,
         overflow = if (maxLines == Int.MAX_VALUE) TextOverflow.Clip else TextOverflow.Ellipsis,
     )
@@ -139,11 +193,19 @@ internal fun Txt(
     BasicText(
         text = text,
         modifier = modifier,
-        style = serif(size, weight, color.copy(alpha = color.alpha * opacity), spacing, italic, align),
+        style = serif(size, weight, color.copy(alpha = color.alpha * opacity), spaced(text, spacing), italic, align),
         maxLines = maxLines,
         overflow = if (maxLines == Int.MAX_VALUE) TextOverflow.Clip else TextOverflow.Ellipsis,
     )
 }
+
+/**
+ * maxWidth and maxHeight by the density as it is now. When the phone's display size changes, the scope's own stay
+ * a step behind, which left the seats' rings away from their cards.
+ */
+@Composable
+internal fun BoxWithConstraintsScope.sizeNow(): DpSize =
+    with(LocalDensity.current) { DpSize(constraints.maxWidth.toDp(), constraints.maxHeight.toDp()) }
 
 /** A panel or paper screen owns its touches. Everything else is left for the table underneath. */
 internal fun Modifier.takesTouches(): Modifier = pointerInput(Unit) {
@@ -166,16 +228,50 @@ internal fun Modifier.paperBackground(): Modifier = drawBehind {
 
 private val ENTRANCE = tween<Float>(320, easing = FastOutSlowInEasing)
 
-/** Banners settle in gently; a modifier only, so it never affects touches. A Panel has its own. */
+/** Banners and panels settle in gently; a modifier only, so it never affects touches. */
 @Composable
-internal fun Modifier.entrance(): Modifier {
-    val progress = remember { Animatable(0f) }
+internal fun Modifier.entrance(entering: Boolean = true, compositing: CompositingStrategy = CompositingStrategy.Auto): Modifier {
+    val reduce = LocalReduceMotion.current
+    val progress = remember { Animatable(if (entering && !reduce) 0f else 1f) }
     LaunchedEffect(Unit) { progress.animateTo(1f, ENTRANCE) }
     return graphicsLayer {
         alpha = progress.value
         val scale = 0.94f + 0.06f * progress.value
         scaleX = scale
         scaleY = scale
+        compositingStrategy = compositing
+    }
+}
+
+/** A few views in one pill, the active one raised. [tabs] holds each one's name and test tag. */
+@Composable
+internal fun SegmentedTabs(tabs: List<Pair<String, String>>, active: Int, size: Int, horizontal: Dp, onSelect: (Int) -> Unit) {
+    val pill = RoundedCornerShape(999.dp)
+    Row(
+        Modifier.background(Ink.copy(alpha = 0.08f), pill).border(1.dp, Ink.copy(alpha = 0.14f), pill).padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        tabs.forEachIndexed { index, (label, tag) ->
+            val shows = index == active
+            Box(
+                Modifier
+                    .testTag(tag)
+                    .semantics { selected = shows }
+                    .background(if (shows) PaperLight else Color.Transparent, pill)
+                    .then(if (shows) Modifier.border(1.dp, Ink.copy(alpha = 0.16f), pill) else Modifier)
+                    .clickable(role = Role.Tab) { if (!shows) onSelect(index) }
+                    .padding(horizontal = horizontal, vertical = 5.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Txt(
+                    label,
+                    size = size,
+                    weight = if (shows) FontWeight.W600 else FontWeight.W500,
+                    color = if (shows) Red else Ink,
+                    opacity = if (shows) 1f else 0.65f,
+                )
+            }
+        }
     }
 }
 
@@ -199,17 +295,9 @@ internal fun Panel(
     entering: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val progress = remember { Animatable(if (entering) 0f else 1f) }
-    LaunchedEffect(Unit) { progress.animateTo(1f, ENTRANCE) }
     Column(
         modifier
-            .graphicsLayer {
-                alpha = progress.value
-                val scale = 0.94f + 0.06f * progress.value
-                scaleX = scale
-                scaleY = scale
-                compositingStrategy = CompositingStrategy.ModulateAlpha
-            }
+            .entrance(entering, CompositingStrategy.ModulateAlpha)
             .drawBehind {
                 val corner = PANEL_CORNER.toPx()
                 val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
@@ -264,10 +352,12 @@ internal fun PaperButton(
     fill: Color = Color.Transparent,
     spacing: Float = 0.4f,
     horizontal: Dp = 16.dp,
+    spoken: String? = null,  // for a screen reader, when [text] itself keeps changing
 ) {
     val border = if (color == Ink) Ink.copy(alpha = 0.45f) else color.copy(alpha = 0.45f)
-    Pressable(onClick, modifier.defaultMinSize(minHeight = 44.dp), enabled, fill = fill, border = border) {
-        Txt(text, Modifier.padding(horizontal = horizontal, vertical = 6.dp), size = size, color = color, spacing = spacing)
+    val named = if (spoken != null) modifier.semantics { contentDescription = spoken } else modifier
+    Pressable(onClick, named.defaultMinSize(minHeight = 44.dp), enabled, fill = fill, border = border) {
+        Txt(text, (if (spoken != null) Modifier.wordless() else Modifier).padding(horizontal = horizontal, vertical = 6.dp), size = size, color = color, spacing = spacing)
     }
 }
 

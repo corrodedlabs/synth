@@ -75,6 +75,7 @@ const uiNodes = () => {
       text: node.match(/ text="([^"]*)"/)?.[1] ?? "",
       x: bounds ? (+bounds[1] + +bounds[3]) >> 1 : 0,
       y: bounds ? (+bounds[2] + +bounds[4]) >> 1 : 0,
+      height: bounds ? +bounds[4] - +bounds[2] : 0, // only the part on screen counts
     };
   });
 };
@@ -179,6 +180,22 @@ const browserActs = () =>
     return { phase: model.phase, pending, us: model.matchUs, them: model.matchThem, winner: model.matchWinner };
   });
 
+// The result at the window sizes that are short of room, in dp: phones on their side and split screens.
+const checkResultSizes = async () => {
+  for (const [width, height] of [[932, 430], [915, 412], [640, 360], [450, 400], [412, 440], [360, 640]]) {
+    adb("shell", "wm", "size", `${width * 2}x${height * 2}`);
+    adb("shell", "wm", "density", "320");
+    await sleep(3000);
+    const nodes = uiNodes();
+    const dp = (node) => (node?.height ?? 0) / 2;
+    const again = dp(nodes.find((n) => n.id === "match-play-again"));
+    const home = dp(nodes.find((n) => n.text === "Home"));
+    check(again >= 44 && home >= 20 && home <= 30,
+      `the result at ${width}x${height} shows both buttons whole, Home on one line (${again} and ${home} dp high)`);
+    shot(`5-match-over-${width}x${height}`);
+  }
+};
+
 // --- the match ---
 
 let engineLog = null;
@@ -240,53 +257,53 @@ try {
     await sleep(2500);
     shot("3-online-table");
   } else {
-  await tapTag("friends-button");
-  await sleep(800);
-  check(hasTag("target-quick") && hasTag("target-classic") && hasTag("create-button"),
-    "the friends step offers Quick, Classic and Open a table");
-  shot("0-friends");
-  await tapTag("target-quick");
-  await tapTag("create-button");
-  for (let i = 0; i < 20 && (await phoneState()).phase !== "LOBBY"; i++) await sleep(500);
-  const created = await phoneState();
-  check(created.phase === "LOBBY", "the phone created a table");
-  shot("1-lobby");
+    await tapTag("friends-button");
+    await sleep(800);
+    check(hasTag("target-quick") && hasTag("target-classic") && hasTag("create-button"),
+      "the friends step offers Quick, Classic and Open a table");
+    shot("0-friends");
+    await tapTag("target-quick");
+    await tapTag("create-button");
+    for (let i = 0; i < 20 && (await phoneState()).phase !== "LOBBY"; i++) await sleep(500);
+    const created = await phoneState();
+    check(created.phase === "LOBBY", "the phone created a table");
+    shot("1-lobby");
 
-  await page.goto(URL);
-  await page.waitForSelector("#play-online", { state: "visible", timeout: 20000 });
-  // The start screen lists no tables now: ask the server for the phone's, then follow its invite link.
-  const phoneTable = await page.evaluate((server) => new Promise((resolve, reject) => {
-    const socket = new WebSocket(server);
-    const timer = setTimeout(() => reject(new Error("no open tables reported")), 10000);
-    socket.onopen = () => {
-      socket.send(`(connect-user "lister-${Date.now()}@game.local" "none")`);
-      setTimeout(() => socket.send("(get-active-rooms)"), 300);
-    };
-    socket.onmessage = ({ data }) => {
-      const name = String(data).match(/\(name \. "((?:[^"\\]|\\.)*)"\)/);
-      if (!String(data).startsWith("(active-rooms") || !name) return;
-      clearTimeout(timer);
-      socket.close();
-      resolve(JSON.parse(`"${name[1]}"`));
-    };
-  }), (() => {
-    const params = new globalThis.URL(URL).searchParams;
-    return params.get("server") ?? `ws://localhost:${params.get("port") ?? 8081}/test`;
-  })());
-  const joinUrl = new globalThis.URL(URL);
-  joinUrl.searchParams.set("join", phoneTable);
-  await page.goto(joinUrl.toString());
-  await page.waitForSelector("#join-link:not(.hidden)", { timeout: 20000 });
-  await page.fill("#player-name", "Browser");
-  await page.click("#join-link");
-  await page.waitForFunction(() => window.__game.state().phase === "lobby", null, { timeout: 15000 });
-  console.log("ok: the browser joined the phone's table");
+    await page.goto(URL);
+    await page.waitForSelector("#play-online", { state: "visible", timeout: 20000 });
+    // The start screen lists no tables now: ask the server for the phone's, then follow its invite link.
+    const phoneTable = await page.evaluate((server) => new Promise((resolve, reject) => {
+      const socket = new WebSocket(server);
+      const timer = setTimeout(() => reject(new Error("no open tables reported")), 10000);
+      socket.onopen = () => {
+        socket.send(`(connect-user "lister-${Date.now()}@game.local" "none")`);
+        setTimeout(() => socket.send("(get-active-rooms)"), 300);
+      };
+      socket.onmessage = ({ data }) => {
+        const name = String(data).match(/\(name \. "((?:[^"\\]|\\.)*)"\)/);
+        if (!String(data).startsWith("(active-rooms") || !name) return;
+        clearTimeout(timer);
+        socket.close();
+        resolve(JSON.parse(`"${name[1]}"`));
+      };
+    }), (() => {
+      const params = new globalThis.URL(URL).searchParams;
+      return params.get("server") ?? `ws://localhost:${params.get("port") ?? 8081}/test`;
+    })());
+    const joinUrl = new globalThis.URL(URL);
+    joinUrl.searchParams.set("join", phoneTable);
+    await page.goto(joinUrl.toString());
+    await page.waitForSelector("#join-link:not(.hidden)", { timeout: 20000 });
+    await page.fill("#player-name", "Browser");
+    await page.click("#join-link");
+    await page.waitForFunction(() => window.__game.state().phase === "lobby", null, { timeout: 15000 });
+    console.log("ok: the browser joined the phone's table");
 
-  await tapTag("add-bot");
-  await sleep(1500);
-  await tapTag("add-bot");
-  await sleep(1500);
-  await tapTag("start-game");
+    await tapTag("add-bot");
+    await sleep(1500);
+    await tapTag("add-bot");
+    await sleep(1500);
+    await tapTag("start-game");
   }
 
   // The online scenario plays straight through: the drop and the background are the friends table's.
@@ -362,6 +379,7 @@ try {
   check((us === web.us && them === web.them) || (us === web.them && them === web.us), `both saw the same score (${phone.match}, ${web.us}-${web.them})`);
   check(phone.winner !== "null" && web.winner !== null, "both saw a winner");
   check(hasTag("match-over"), "the phone shows the match-over screen");
+  await checkResultSizes();
   check(phoneCardsPlayed > 0, `the phone played ${phoneCardsPlayed} cards by touch`);
   if (!ONLINE) check(dropped && backgrounded, "the drop and the background both happened");
 
@@ -375,6 +393,7 @@ try {
   shot("failure");
 } finally {
   engineLog?.kill();
+  run("shell", "wm size reset; wm density reset");
   await browser.close();
 }
 process.exit(failed ? 1 : 0);

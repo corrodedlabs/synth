@@ -1,10 +1,11 @@
 import * as THREE from 'three';
+import { CARD_CORNER, CARD_HEIGHT, CARD_WIDTH } from '../game/CardShape';
 
 /**
  * ZenCardTextures - Loads and slices the zen sprite sheet for card textures
  *
- * Sprite sheet layout (8x4 grid):
- * - Columns (ranks): J, 9, A, 10, K, Q, 8, 7
+ * Sprite sheet layout (10x4 grid):
+ * - Columns (ranks): see RANK_ORDER, and RANK_ORDER_SPADES for the last row
  * - Rows (suits): hearts, diamonds, clubs, spades
  */
 export class ZenCardTextures {
@@ -26,7 +27,7 @@ export class ZenCardTextures {
 
   // The spades row is laid out differently: there is no J♠ art at all —
   // cols 0 and 2 are plain pip cards and the ace sits at col 3.
-  // 'J*' marks the pip card used as the base for a painted-on J.
+  // 'J*' marks the pip card that gets the J of clubs' letter.
   private readonly RANK_ORDER_SPADES = ['J*', '9', null, 'A', '10', 'K', 'Q', null, '8', '7'];
   
   // Suit order in sprite sheet (top to bottom)
@@ -91,7 +92,7 @@ export class ZenCardTextures {
       });
     }
 
-    // The painted J♠ uses the page's serif webfont
+    // The inked 9s use the page's serif webfont
     await document.fonts.ready.catch(() => undefined);
 
     const cellWidth = img.width / this.COLS;
@@ -112,8 +113,7 @@ export class ZenCardTextures {
         // Skip suit symbol cells (null entries in RANK_ORDER)
         if (rank === null) continue;
 
-        // Normalize rank key (9b -> 9 for second 9 column, J* -> painted J)
-        const rankKey = rank === '9b' ? '9' : rank === 'J*' ? 'J' : rank;
+        const rankKey = rank === 'J*' ? 'J' : rank; // see RANK_ORDER_SPADES
         const key = `${suit}-${rankKey}`;
         
         // Create canvas and slice the card (excluding borders)
@@ -138,9 +138,10 @@ export class ZenCardTextures {
           cardHeight            // dest height
         );
         
-        // The J♠ has no art in the sheet — paint a rank over the pip card
+        // The J♠ has no art in the sheet — give the pip card the J of clubs' letter
         if (rank === 'J*') {
-          this.paintJackOverlay(ctx, cardWidth, cardHeight);
+          const clubs = this.SUIT_ORDER.indexOf('clubs');
+          this.paintJackOverlay(ctx, img, srcX, clubs * cellHeight + borderSize, cardWidth, cardHeight);
         }
 
         // Only the hearts 9 has corner rank digits in the sheet; the other
@@ -221,14 +222,15 @@ export class ZenCardTextures {
     const sx = w / 200;
     const sy = h / 300;
     const line = (inset: number, width: number, colour: string, radius: number) => {
+      const [left, top, right, bottom, r] = [inset * sx, inset * sy, w - inset * sx, h - inset * sy, radius * sx];
+      // By hand: browsers before 2022 (Chrome 98, Safari 15) have no ctx.roundRect.
       ctx.beginPath();
-      ctx.roundRect(
-        inset * sx,
-        inset * sy,
-        w - inset * 2 * sx,
-        h - inset * 2 * sy,
-        radius * sx
-      );
+      ctx.moveTo(left + r, top);
+      ctx.arcTo(right, top, right, bottom, r);
+      ctx.arcTo(right, bottom, left, bottom, r);
+      ctx.arcTo(left, bottom, left, top, r);
+      ctx.arcTo(left, top, right, top, r);
+      ctx.closePath();
       ctx.lineWidth = width * sx;
       ctx.strokeStyle = colour;
       ctx.stroke();
@@ -260,32 +262,26 @@ export class ZenCardTextures {
   }
 
   /**
-   * Turns the spades pip card into a J♠: covers the large centre pip with
-   * the surrounding paper tone and paints an ink-style J, keeping the
-   * hand-painted corner pips from the original art.
+   * Turns the spades pip card into a J♠: the brush-painted J of clubs, laid
+   * over the large centre pip. The patch steps round the two corner pips, so
+   * the card keeps its own spades.
    */
-  private paintJackOverlay(ctx: CanvasRenderingContext2D, width: number, height: number): void {
-    // Sample the paper tone from a quiet strip near the top centre
-    const sample = ctx.getImageData(Math.floor(width * 0.45), Math.floor(height * 0.05), 8, 8);
-    let r = 0, g = 0, b = 0;
-    const pixels = sample.data.length / 4;
-    for (let i = 0; i < sample.data.length; i += 4) {
-      r += sample.data[i];
-      g += sample.data[i + 1];
-      b += sample.data[i + 2];
-    }
+  private paintJackOverlay(
+    ctx: CanvasRenderingContext2D,
+    img: HTMLImageElement,
+    clubsX: number,
+    clubsY: number,
+    width: number,
+    height: number
+  ): void {
+    const patch = [
+      [0.29, 0.15], [0.86, 0.15], [0.86, 0.76], [0.7, 0.76], [0.7, 0.86], [0.13, 0.86], [0.13, 0.25], [0.29, 0.25],
+    ];
     ctx.save();
-    ctx.fillStyle = `rgb(${Math.round(r / pixels)}, ${Math.round(g / pixels)}, ${Math.round(b / pixels)})`;
     ctx.beginPath();
-    ctx.ellipse(width / 2, height * 0.52, width * 0.34, height * 0.40, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Ink J in the same painterly spirit as the other rank glyphs
-    ctx.fillStyle = 'rgba(32, 29, 26, 0.92)';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.font = `italic ${Math.floor(height * 0.55)}px "Cormorant Garamond", "Times New Roman", serif`;
-    ctx.fillText('J', width / 2, height * 0.52);
+    patch.forEach(([x, y]) => ctx.lineTo(x * width, y * height));
+    ctx.clip();
+    ctx.drawImage(img, clubsX, clubsY, width, height, 0, 0, width, height);
     ctx.restore();
   }
 
@@ -362,35 +358,36 @@ export class ZenCardTextures {
       }
     };
     
+    // The ink turns with the card's rounded corners (the art is stretched to
+    // the card, so a corner is an ellipse here)
+    const cornerX = (CARD_CORNER / CARD_WIDTH) * width;
+    const cornerY = (CARD_CORNER / CARD_HEIGHT) * height;
+    const inset = edgeWidth / 2;
+
     // Top edge
-    drawBrushStroke(0, edgeWidth / 2, width, edgeWidth / 2, true);
+    drawBrushStroke(cornerX, inset, width - cornerX, inset, true);
     // Bottom edge
-    drawBrushStroke(0, height - edgeWidth / 2, width, height - edgeWidth / 2, true);
+    drawBrushStroke(cornerX, height - inset, width - cornerX, height - inset, true);
     // Left edge
-    drawBrushStroke(edgeWidth / 2, 0, edgeWidth / 2, height, false);
+    drawBrushStroke(inset, cornerY, inset, height - cornerY, false);
     // Right edge
-    drawBrushStroke(width - edgeWidth / 2, 0, width - edgeWidth / 2, height, false);
-    
-    // Add corner emphasis with slightly thicker strokes
-    const cornerSize = edgeWidth * 3;
+    drawBrushStroke(width - inset, cornerY, width - inset, height - cornerY, false);
+
+    // Slightly thicker strokes round the corners, never with a gap
     ctx.lineWidth = edgeWidth * 1.2;
-    
-    // Small corner accents
     const corners = [
-      [0, 0, cornerSize, 0, 0, cornerSize],           // top-left
-      [width, 0, width - cornerSize, 0, width, cornerSize], // top-right
-      [0, height, cornerSize, height, 0, height - cornerSize], // bottom-left
-      [width, height, width - cornerSize, height, width, height - cornerSize] // bottom-right
+      [width - cornerX, height - cornerY],
+      [cornerX, height - cornerY],
+      [cornerX, cornerY],
+      [width - cornerX, cornerY],
     ];
-    
-    corners.forEach(([cx, cy, x1, y1, x2, y2]) => {
+    corners.forEach(([x, y], quarter) => {
+      const from = (quarter * Math.PI) / 2;
       ctx.beginPath();
-      ctx.moveTo(x1, y1);
-      ctx.lineTo(cx, cy);
-      ctx.lineTo(x2, y2);
+      ctx.ellipse(x, y, cornerX - inset, cornerY - inset, 0, from, from + Math.PI / 2);
       ctx.stroke();
     });
-    
+
     ctx.restore();
   }
 

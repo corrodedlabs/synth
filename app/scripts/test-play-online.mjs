@@ -94,7 +94,10 @@ await birju.screenshot({ path: `${SHOTS}/02-two-found-birju.png` });
 await Promise.all([dealt(asha, 45000), dealt(birju, 45000)]);
 const seats = await asha.evaluate(() => window.__game.state().members);
 const ashaEmail = await asha.evaluate(() => window.__game.state().seatMembers[0]);
-const birjuEmail = await birju.evaluate(() => window.__game.state().seatMembers[0]);
+// only Birju's own page has Birju's real email: Asha's has a stand-in, with the same name in front
+const birjuOwnEmail = await birju.evaluate(() => window.__game.state().seatMembers[0]);
+const birjuEmail = seats.find((member) => member.startsWith("birju-")) ?? "";
+check("asha's page isn't told birju's real email", birjuEmail !== "" && !seats.includes(birjuOwnEmail));
 console.log(`seats: ${JSON.stringify(seats)}`);
 const humanSeats = [seats.indexOf(ashaEmail), seats.indexOf(birjuEmail)].sort();
 check(`the two humans are partners in seats 0 and 2 (${humanSeats})`,
@@ -102,8 +105,9 @@ check(`the two humans are partners in seats 0 and 2 (${humanSeats})`,
 check("seats 1 and 3 are bots", isBot(seats[1] ?? "") && isBot(seats[3] ?? ""));
 check("asha's partner (top seat) is birju",
   (await asha.evaluate(() => window.__game.state().seatMembers[2])) === birjuEmail);
-check("birju's partner (top seat) is asha",
-  (await birju.evaluate(() => window.__game.state().seatMembers[2])) === ashaEmail);
+const birjuPartner = await birju.evaluate(() => window.__game.state().seatMembers[2]);
+check("birju's partner (top seat) is asha, by a stand-in too",
+  birjuPartner.startsWith("asha-") && birjuPartner !== ashaEmail);
 for (const [label, page] of [["asha", asha], ["birju", birju]]) {
   const model = await page.evaluate(() => window.__game.state());
   check(`${label}: an online quick match (online ${model.online}, to ${model.matchTarget})`,

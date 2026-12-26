@@ -1,6 +1,8 @@
+import "./telemetry";
 import { SceneManager } from "./scene/SceneManager";
 import { GameState } from "./game/GameState";
 import { storedActiveMatch, storedPlayerName } from "./game/GameSession";
+import { lobbyToReopen, releasePlaying } from "./game/seatMemory";
 import { inviteLink } from "./ui/UiOverlay";
 
 const container = document.getElementById("app")!;
@@ -27,6 +29,8 @@ if (playerNameInput && rememberedName) playerNameInput.value = rememberedName;
 
 const interrupted = storedActiveMatch();
 const joinTarget = params.get('join');
+// a friends' table we were waiting at; a link to another one is the player's newer choice
+const waitingAt = lobbyToReopen();
 // an invite link arms every start screen this load may show — including
 // the fallback one after a failed rejoin of an interrupted match
 if (joinTarget) gameState.setJoinTarget(joinTarget);
@@ -36,6 +40,8 @@ if (params.has('mock')) {
   // the previous page load was mid-match: reconnect straight into it
   // (the server answers no-running-game if it has since ended)
   gameState.rejoinMatch(interrupted.name, interrupted.email);
+} else if (waitingAt && (!joinTarget || joinTarget === waitingAt.room)) {
+  gameState.returnToTable(rememberedName ?? 'Player', waitingAt.email, waitingAt.room);
 } else if (joinTarget) {
   // an invite link: the start screen leads with "Join <table>"
   gameState.prepareJoinLink(joinTarget);
@@ -49,12 +55,13 @@ const earlyTaps = early.__earlyTaps ?? [];
 early.__earlyTaps = null;
 for (const button of earlyTaps) button.click();
 
-// A phone returning from the background pings right away, so a socket the
-// OS killed while we slept surfaces now (→ the reconnecting screen and its
-// rejoin loop) instead of lingering half-open until the next heartbeat.
+// A phone returning from the background, or a network that is back: find out at once whether the connection
+// survived, instead of showing a frozen table until the next heartbeat.
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') gameState.getSession()?.nudge();
+  if (document.visibilityState === 'visible') gameState.wake();
 });
+window.addEventListener('online', () => gameState.wake());
+window.addEventListener('pagehide', releasePlaying);
 
 // Debug/automation bridge — lets tests drive the game without 3D drag gestures.
 (window as unknown as { __game: unknown }).__game = {
@@ -65,8 +72,6 @@ document.addEventListener('visibilitychange', () => {
   cardTapPoint: (cardId: string) => gameState.cardTapPoint(cardId),
   playedCardBounds: () => gameState.playedCardScreenBounds(),
   handCardBounds: () => gameState.handCardScreenBounds(),
-  // the dealer's face-down deck and packets in flight (empty when none)
-  dealerDeckBounds: () => gameState.dealerDeckScreenBounds(),
   cardOutlines: () => gameState.cardOutlines(),
   tableMessage: (title: string, detail: string) => gameState.showTableMessage(title, detail),
   bid: (value: number) => gameState.getSession()?.submitBid(value),
@@ -92,10 +97,11 @@ document.addEventListener('visibilitychange', () => {
   arrangement: () => gameState.arrangementState(),
   arrange: (mode: "suit" | "strength" | "trump" | "deal" | "custom") =>
     gameState.arrangeCards(mode),
-  doneArranging: () => gameState.finishArranging(),
   emote: (id: string) => gameState.getSession()?.sendEmote(id),
   resolveAbandon: (choice: 'replace' | 'close') => gameState.getSession()?.resolveAbandon(choice),
   standings: (name: string, window?: "week" | "all") => gameState.showStandings(name ?? 'viewer', window),
+  // a new name on the connection we have; the page itself offers it on the start screen and after a match
+  rename: (name: string) => gameState.getSession()?.rename(name),
   joinByLink: (name: string, roomName: string) => gameState.joinTable(name, roomName),
   // sever the websocket as a backgrounded phone's OS would (tests the
   // disconnected → reconnecting-screen → auto-rejoin path)
@@ -117,14 +123,3 @@ function animate() {
 }
 
 animate();
-
-// Defer error/trace telemetry off the critical startup path so it never competes with LCP or first tap.
-const loadTelemetry = () => {
-  void import("./sentry");
-};
-if ("requestIdleCallback" in window) {
-  (window as Window & { requestIdleCallback: (cb: () => void, opts?: { timeout: number }) => number })
-    .requestIdleCallback(loadTelemetry, { timeout: 2500 });
-} else {
-  setTimeout(loadTelemetry, 1500);
-}

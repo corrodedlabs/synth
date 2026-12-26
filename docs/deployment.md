@@ -1,7 +1,5 @@
 # Deployment — Netlify (frontend) + fly.io (backend)
 
-Last updated: 2026-12-08
-
 **Live now:** https://28.corrodedlabs.com (frontend, Netlify site
 `twenty-eight-game`; respawnfi.com, its old name, and https://twenty-eight-game.netlify.app redirect to it) ·
 `wss://twenty-eight-game.fly.dev/test` (backend, fly app `twenty-eight-game`,
@@ -10,7 +8,7 @@ region sin).
 ## Auto-deploy
 
 Every push to `master` that passes CI deploys itself
-(`.github/workflows/deploy.yml`): backend first, then a WebSocket check, then
+(`.github/workflows/deploy.yml`): backend first, then a WebSocket check and a health check, then
 the frontend. If the backend or its check fails, the frontend is not deployed.
 Re-run a deploy of `master` from the Actions tab ("Deploy" → "Run workflow"),
 which skips the CI gate.
@@ -26,15 +24,60 @@ fly tokens create deploy -a twenty-eight-game -n github-actions-deploy -x 8760h 
 gh secret set NETLIFY_AUTH_TOKEN -R corrodedlabs/synth
 ```
 
-To deploy by hand from the repo root: `fly deploy --remote-only --ha=false`
-and `netlify deploy --build --prod` (path resolution breaks if run from
-`app/`).
+To deploy by hand, from the repo root: `fly deploy --remote-only --ha=false` for
+the server. For the website, run the Build and Deploy steps of `deploy.yml`:
+`netlify deploy --build --prod` alone leaves out the edge functions (invite
+previews and the old name's redirects).
 
 ```
 Browser ── https ──▶ Netlify (static Vite build, app/dist)
    │
    └── wss://<app>.fly.dev/test ──▶ fly.io (Racket server, 1 machine)
 ```
+
+### What a deploy loses
+
+- **Matches survive.** A match in play goes on from the start of its hand, with the score kept. Its players have
+  `RECONNECT-GRACE` seconds from the new start to come back, which the website and the app do by themselves. Paused
+  matches stay paused.
+- **Waiting tables and searches are lost.** They live in memory only: guests and hosts have to open a table or search
+  again, and an old invite link says its table isn't there.
+- Clients have to connect again, so pick a quiet time.
+
+### Rolling back
+
+Redeploying an old version doesn't change `master`, so the next push deploys the bad one again. Revert the commit on
+`master` too.
+
+**The server.** Find the release before in the list, and deploy its image from the repo root:
+
+```sh
+fly releases -a twenty-eight-game --image
+fly deploy -a twenty-eight-game --ha=false --image registry.fly.io/twenty-eight-game:deployment-<id>
+```
+
+The database stays as it is. Changes to it only add columns and tables, so the server before runs on it; keep it that
+way.
+
+**The website.** In the Netlify dashboard, open the site's Deploys, pick the last good one (each is named after its
+commit) and press Publish deploy. It's live at once, without a build.
+
+The website and the server are never swapped at the same moment, so each has to work with the other's previous version.
+
+### Backups
+
+fly.io takes a snapshot of the volume every day and keeps five days of them:
+
+```sh
+fly volumes list -a twenty-eight-game
+fly volumes snapshots list <volume id>
+fly volumes snapshots create <volume id>          # one more, before a risky deploy
+fly volumes create data -a twenty-eight-game --region sin --size 1 --snapshot-id <snapshot id>   # a new volume from one
+```
+
+The server uses the new volume once its machine is moved to it: see [fly's guide](https://docs.fly.io/volumes/snapshots).
+Putting an old snapshot back loses everything since: standings, names, and the keys of new players. Going back to an
+older server doesn't need it.
 
 ## Backend → fly.io
 
@@ -59,34 +102,48 @@ Notes:
   the server restores every interrupted match: human seats wait inside the
   reconnect grace (their browsers auto-rejoin; the interrupted hand is
   re-dealt with the match score carried) and bot seats get fresh bots, so
-  deploys and crashes no longer kill games. A restored match nobody
-  reclaims aborts itself when the grace runs out. The same database feeds
+  deploys and crashes no longer kill games. Players who connect while this
+  goes on wait for it, 15 seconds at most. A restored match nobody
+  comes back to ends when the grace runs out, or is paused if it was one player
+  against bots. The same database feeds
   the start screen's standings panel (humans only, keyed on the stable
   browser id so renames keep history).
 - The app name in `fly.toml` (`twenty-eight-game`) must be globally unique on
   fly — change it if taken, and update `VITE_SERVER_URL` to match.
 - Verify after deploy: `fly logs` should show `port is 8080`, and
   `wss://<app>.fly.dev/test` should accept a WebSocket connection.
+  `https://<app>.fly.dev/health` answers `ok` once a table can be made, and
+  503 with the reason when it can't. fly.io asks it every minute (`[checks]` in
+  `fly.toml`): `fly checks list -a <app>`.
 - The in-process bots dial back into the server via `GAME-PORT`, which the
   `--port` flag sets automatically — nothing to configure.
-- Clients ping every 25 s, so fly's proxy will not cull quiet lobby sockets.
+- Clients ping when a connection has been quiet for 25 s (the website for 10 s in a match), so fly's proxy will not cull
+  quiet lobby sockets.
 
 ## Frontend → Netlify
 
 `netlify.toml` does everything: base `app/`, build `npm run build`, publish
 `app/dist`, and bakes `VITE_SERVER_URL` into the bundle at build time.
 
-Either connect the repo in the Netlify UI (it picks up `netlify.toml`), or:
-
-```sh
-netlify init      # link the repo/site once
-netlify deploy --build --prod
-```
+`deploy.yml` builds and deploys it with the Netlify CLI, and moves the edge
+functions to where the CLI looks for them. To set up another site, link it once
+with `netlify init`.
 
 If your fly app name differs from `twenty-eight-game`, set
 `VITE_SERVER_URL=wss://<your-app>.fly.dev/test` — in `netlify.toml` or as a
 site environment variable (UI value wins over the toml at build time only if
 you remove it from the toml; prefer keeping one source).
+
+### Error reports (Sentry)
+
+- `app/src/sentry.ts` reports to the `twenty-eight-web` project in Sentry's EU region. `VITE_SENTRY_DSN` at build
+  time sends the reports somewhere else, such as a fake Sentry on this computer. The development server reports
+  nothing unless it's set.
+- Each release is named `twenty-eight-web@<commit>`, from Netlify's `COMMIT_REF` or the checkout
+  (`app/vite.config.ts`). With `SENTRY_AUTH_TOKEN` set, the build also uploads its source maps under that name and
+  leaves them out of the site. `deploy.yml` doesn't set it, so production's error reports show minified code.
+- Nothing about a player may be sent: `app/src/sentryScrub.ts` takes it out, and the privacy policy
+  (`app/public/privacy/index.html`) says so. Change the two together.
 
 ### Link previews
 
@@ -94,8 +151,8 @@ you remove it from the toml; prefer keeping one source).
   (an invite link). WhatsApp often shows only a square thumbnail cut from the
   middle, so everything that matters sits in the central 630×630 of the
   1200×630 image. Both are baked by `app/scripts/bake-og.mjs` from the client's
-  own card art and fonts. With the dev server up (`npm run dev -- --port 5179`),
-  run `node scripts/bake-og.mjs http://localhost:5179/ public` from `app/`.
+  fonts and the app's icon: run `node scripts/bake-og.mjs` from `app/`, with no
+  server needed.
   Keep them well under 300 KB, or WhatsApp drops them.
 - **Invite text:** the edge function `app/netlify/edge-functions/invite-preview.ts`
   runs on `/`. With a `join` param it rewrites the page's og: and twitter:
@@ -108,6 +165,18 @@ you remove it from the toml; prefer keeping one source).
 - **WhatsApp caches previews** per URL, so a link that was already shared keeps
   its old preview. Test with a fresh room name.
 
+### Security headers
+
+`netlify.toml` sends a content security policy and friends with every page. It names everything the site loads
+or talks to, so these need a matching change there:
+
+- a new game server address: `VITE_SERVER_URL` and `connect-src`;
+- another crash reporter or beacon address, also when it's set in the Netlify UI: `connect-src`;
+- an edited inline `<script>` in any page: its sha256 in `script-src` (`npm test` prints the new value).
+
+`app/scripts/test-security-headers.mjs` serves a local build under its real names with these headers and plays
+a hand. A blocked request shows in the browser's console as a policy violation.
+
 ### Domains
 
 - **28.corrodedlabs.com** is the game's name. Its DNS is in Cloudflare (zone `corrodedlabs.com`): a CNAME
@@ -119,32 +188,37 @@ you remove it from the toml; prefer keeping one source).
   0.1 Android app all use it.
 - **What the old name does** is the edge function `app/netlify/edge-functions/domain-move.ts` (rules in
   `app/netlify/lib/domain-move.ts`, tested by vitest):
-  - every page, and every crawler or link-preview bot even on `/`, gets a 301 to the same path and query
-    on the new name;
-  - a person on `/` gets the page itself. The first script in `index.html` hands their `game28-` settings
-    (name, seat id, an unfinished match) to the new name after `#`, which never reaches a server, and goes
-    there. The new name takes each one only when it has none of its own.
-    `app/scripts/test-domain-move.mjs` checks that against a local build;
+  - every page, `/` included, gets a 301 to the same path and query on the new name;
+  - a copy of `/` that still runs on the old name (the first script in `index.html`) hands the player's
+    `game28-` settings (name, seat id, an unfinished match) to the new name after `#`, which never reaches a
+    server, and goes there. The new name takes each one only when it has none of its own, and only when the
+    browser says the visit came from the old name (`document.referrer`). A browser that hides where it came
+    from hands nothing over. `app/scripts/test-domain-move.mjs` checks that against a local build;
   - `/.well-known/` keeps answering on the old name, because Android checks `assetlinks.json` there without
-    following redirects. While the old name serves it, 0.1 phones keep opening old invite links in the app;
-  - the page's own files (`/assets/`, `/fonts/`, …) keep answering too, so an old page that's still loading
-    keeps working until its script moves it on.
-- **Retiring the hand-over:** once few people still arrive on the old name's home page, give `/` the same
-  301 as everything else (drop the `/` case in `domain-move.ts`) and remove the script from `index.html`.
+    following redirects. While the old name serves it, 0.1 phones keep opening old invite links in the app.
+- **Retiring the hand-over:** `/` on the old name already gets the 301, so new visits never run the script.
+  It can be removed from `index.html`, with its check and its sha256 in `netlify.toml`.
 - **Search Console:** the new name has its own property and sitemap; respawnfi.com's property has had a
   Change of Address to it.
 
 ## Server URL resolution (client)
 
-Most specific wins (`app/src/game/GameSession.ts`):
+`app/src/net/serverUrl.ts` decides. A built site (`npm run build`, so every
+Netlify deploy) talks only to `VITE_SERVER_URL`, or `ws://localhost:8081/test`
+if it was built without one. Links can't change that: the page sends the
+player's id and secret key to its server, so a link that chose the server could
+take over the player's seat.
 
-1. `?server=ws://host:port/path` query param (any environment)
-2. `?port=9000` → `ws://localhost:9000/test` (local dev convenience)
-3. `VITE_SERVER_URL` baked at build time (production)
-4. `ws://localhost:8081/test` (dev default)
+The development server (`npm run dev`, used by every browser test) also
+accepts, most specific first:
 
-So a Netlify deploy can still be pointed at a local or staging server with
-`?server=…` for debugging.
+1. `?server=ws://host:port/path`
+2. `?port=9000` → `ws://localhost:9000/test`
+3. `VITE_SERVER_URL`
+4. `ws://localhost:8081/test`
+
+To try a built site against another server, build it with that
+`VITE_SERVER_URL`, as in the rehearsal below.
 
 ## Local production rehearsal
 
@@ -155,13 +229,14 @@ cd app && VITE_SERVER_URL=ws://localhost:8080/test npm run build && npm run prev
 
 ## Production behaviours to know
 
-- A dropped connection unseats the player everywhere: their rooms are updated
-  (or closed, if they hosted) and other members see the seat list change.
-- Tables disappear from the "open tables" list the moment their game starts,
-  and bots are released (connections closed) when a game ends, when they are
+- A player whose connection drops while waiting at a table keeps the seat for
+  `LOBBY-HOLD-SECONDS` (300). After that a guest is removed, and a host's table closes.
+- Bots are released (connections closed) when a game ends, when they are
   kicked, or when their table closes.
-- There is still no auth: identity is the self-reported email the client
-  generates. Fine for a friendly game server; do not store anything sensitive.
+- There is no login: a player is an email the app generates, plus a random key it makes on the device.
+  The server keeps a hash of the key and refuses anyone else who sends that id, and it shows an email only
+  to its owner (`docs/agents/architecture-backend.md`, "Who sees whose email"). Android apps from before
+  keys send none, so their players are recognised by id alone. Do not store anything sensitive.
 - Mid-game reconnection: a refreshed or briefly dropped player has
   `RECONNECT-GRACE` seconds (default 45) to come back. Their identity lives
   in localStorage, so the reloaded page auto-rejoins: the server rebinds the
@@ -169,20 +244,40 @@ cd app && VITE_SERVER_URL=ws://localhost:8080/test npm run build && npm run prev
   (hand, trick, scores, whose turn, pending request). Everyone else sees
   "X lost connection… / X is back" in the status line and play simply
   resumes. The server notices a dead socket within ~1s (every wait watches
-  all four seats); only when the grace expires does it abort the game
-  (`game-aborted`), release the bots, and return the remaining humans to
-  the start screen.
-- Abandonment (a deliberate "leave match", or a reconnect grace running
-  out) no longer kills the match outright when other humans remain: the
-  table is told who abandoned (`seat-abandoned`) and the survivors choose —
-  replace the seat with a bot (`replace-with-bot`; the seat keeps its hand,
-  the match plays on, and host duties pass to the next human if it was the
-  host) or end the match (`close-game` → `game-aborted`). When the last
-  human leaves, the match closes by itself. The leaver's page resets to a
-  working start screen either way.
+  all four seats).
+- When the grace runs out, or a player leaves on purpose: in Play online a bot
+  takes the seat at once. At a friends' table the others are told
+  (`seat-abandoned`) and choose: a bot in the seat (`replace-with-bot`; it gets
+  the seat's hand, and the next human deals if the host left), or the end of
+  the match (`close-game` → `game-aborted`). When the last human leaves, the
+  match closes.
+- A player alone with bots who drops out has the match paused for 6 hours
+  (`SOLO-PAUSE-SECONDS`), also over a restart, and picks it up by coming back.
 - The Android app's diagnostics reports are kept for 30 days in the `reports`
   table of `/data/game.db`. Read the newest with
-  `fly ssh console -a twenty-eight-game -C "racket /app/reports.rkt 20"`.
-- The "open tables" list is live: every room change is pushed
-  (`active-rooms`) to all connected players who are not seated anywhere, so
-  browsers never show stale tables.
+  `fly ssh console -a twenty-eight-game -C "sh /app/rows.sh reports 20"`.
+  Don't start Racket on the machine to look at the database: `rows.sh` uses
+  `sqlite3`, which takes 5 MB where a second Racket takes 130.
+
+## Deleting a player's data
+
+The privacy policy promises this on request. A player is the random part of their id: `k3x9ab` in
+`asha-k3x9ab@game.local`. Make sure the request comes from that player, and that they aren't in a match.
+Then run this on `/data/game.db` with `sqlite3` (not `-readonly`), with their id in the first line:
+
+```sql
+.parameter set :id "'k3x9ab'"
+PRAGMA busy_timeout = 5000;
+BEGIN IMMEDIATE;
+DELETE FROM standings_events WHERE player_id = :id;
+DELETE FROM standings_totals WHERE player_id = :id;
+DELETE FROM player_names WHERE player_id = :id;
+DELETE FROM player_keys WHERE player_id = :id;
+DELETE FROM sessions_daily WHERE player_id = :id;
+DELETE FROM players WHERE id = :id;
+DELETE FROM matches WHERE instr(members, '-' || :id || '@game.local') > 0;
+DELETE FROM live_matches WHERE instr(snapshot, '-' || :id || '@game.local') > 0;
+COMMIT;
+```
+
+The standings of the others in those matches stay as they are.

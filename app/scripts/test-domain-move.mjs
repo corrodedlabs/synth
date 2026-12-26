@@ -4,24 +4,32 @@
 //   HEADED=1 node scripts/test-domain-move.mjs [http://localhost:4173]
 // The redirects themselves are the edge function's, tested in netlify/lib/domain-move.test.ts.
 import { chromium } from "playwright";
+import { existsSync } from "node:fs";
 
 const BUILD = process.argv[2] ?? "http://localhost:4173";
 const OLD = "https://respawnfi.com";
 const NEW = "https://28.corrodedlabs.com";
 
-const browser = await chromium.launch({ headless: !process.env.HEADED, channel: process.env.CI ? undefined : "chrome" });
-const context = await browser.newContext();
-// Both names answer from the local build. The game server isn't needed: nothing here plays.
-await context.route(/^https:\/\/(respawnfi\.com|28\.corrodedlabs\.com)\//, async (route) => {
-  const url = new URL(route.request().url());
-  const response = await fetch(`${BUILD}${url.pathname}${url.search}`);
-  await route.fulfill({
-    status: response.status,
-    headers: Object.fromEntries(response.headers),
-    body: Buffer.from(await response.arrayBuffer()),
-  });
+const browser = await chromium.launch({
+  ...(existsSync("/usr/bin/chromium") ? { executablePath: "/usr/bin/chromium" } : { channel: "chrome" }),
+  headless: !process.env.HEADED,
+  args: process.platform === "darwin" ? [] : ["--enable-unsafe-swiftshader", "--use-angle=swiftshader"],
 });
-await context.route(/^wss?:/, (route) => route.abort());
+// Both names answer from the local build. The game server isn't needed: nothing here plays.
+const serve = async (context) => {
+  await context.route(/^https:\/\/(respawnfi\.com|28\.corrodedlabs\.com)\//, async (route) => {
+    const url = new URL(route.request().url());
+    const response = await fetch(`${BUILD}${url.pathname}${url.search}`);
+    await route.fulfill({
+      status: response.status,
+      headers: Object.fromEntries(response.headers),
+      body: Buffer.from(await response.arrayBuffer()),
+    });
+  });
+  await context.route(/^wss?:/, (route) => route.abort());
+};
+const context = await browser.newContext();
+await serve(context);
 
 let failures = 0;
 const check = (ok, what) => {
@@ -59,6 +67,23 @@ await page.evaluate(() => localStorage.setItem("game28-player-name", "Old name")
 await page.goto(`${OLD}/`);
 await page.waitForURL(`${NEW}/`, { timeout: 15_000 });
 check((await saved(page))["game28-player-name"] === "Asha", "an existing name on the new name isn't overwritten");
+
+// Anyone can write a link with settings after the #. Only a visit from the old name may bring them.
+const forged = `#handover=${encodeURIComponent(JSON.stringify({ "game28-player-name": "Someone else" }))}`;
+for (const [from, referer] of [
+  ["another site", "https://example.com/"],
+  ["a name that only looks like the old one", "https://respawnfi.com.example.com/"],
+  ["nowhere the browser tells", undefined],
+]) {
+  const visitor = await browser.newContext();
+  await serve(visitor);
+  const visit = await visitor.newPage();
+  await visit.goto(`${NEW}/${forged}`, { referer });
+  await visit.waitForTimeout(300);
+  check((await saved(visit))["game28-player-name"] === undefined, `a hand-over link from ${from} saves nothing`);
+  check(!visit.url().includes("#"), "and is dropped from the address");
+  await visitor.close();
+}
 
 await browser.close();
 if (failures) {

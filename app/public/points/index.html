@@ -102,7 +102,7 @@
       .bid select { font: inherit; padding: 0.15rem 0.4rem; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); color: var(--ink); }
       .grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.5rem; }
       .pc {
-        display: flex; align-items: baseline; justify-content: center; gap: 0.2rem; min-height: 3.1rem;
+        display: flex; flex-wrap: wrap; align-items: baseline; place-content: center; gap: 0.2rem; min-height: 3.1rem;
         font: 600 1.35rem/1 "Cormorant Garamond", Georgia, serif; font-variant-numeric: lining-nums;
         color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 7px; cursor: pointer;
       }

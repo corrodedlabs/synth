@@ -348,8 +348,6 @@ class GameModelTest {
         assertTrue(isMatchDecided(2, 0, 2))
         assertTrue(isMatchDecided(0, -2, 2))
         assertTrue(isMatchDecided(-2, 0, 2))
-        assertEquals("They busted at −2 — you win!", bustReasonNote(0, -2, 2))
-        assertEquals("Busted at −2", bustReasonNote(-2, 0, 2))
         assertEquals(14, matchPointsEarned(weWon = true, handsWon = 2, target = 2, humans = 1))
         assertEquals(20, matchWinBonus(target = 6, humans = 2))
 

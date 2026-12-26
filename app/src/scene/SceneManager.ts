@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import * as TWEEN from '@tweenjs/tween.js';
+import { DrawnState } from './DrawnState';
 
 export class SceneManager {
   public scene: THREE.Scene;
@@ -8,6 +9,9 @@ export class SceneManager {
   private renderer: THREE.WebGLRenderer | null = null;
   private webglFailed = false;
   private resizeObserver: ResizeObserver;
+  private drawn = new DrawnState();
+  // The picture may be gone or the wrong size, whatever the scene says: draw it.
+  private redraw = true;
 
   constructor(canvasContainer: HTMLElement) {
     // Scene setup
@@ -36,6 +40,27 @@ export class SceneManager {
     this.resizeObserver = new ResizeObserver(() => this.onResize());
     this.resizeObserver.observe(canvasContainer);
     window.addEventListener("resize", () => this.onResize());
+    // A phone may have dropped the picture while the tab was away.
+    const drawAgain = () => {
+      this.redraw = true;
+    };
+    document.addEventListener("visibilitychange", drawAgain);
+    window.addEventListener("pageshow", drawAgain);
+    this.domElement.addEventListener("webglcontextrestored", drawAgain);
+  }
+
+  // Whether the browser can draw the table right now. Asked again, it tries again.
+  public canDraw(): boolean {
+    this.webglFailed = false;
+    const renderer = this.ensureRenderer();
+    return renderer !== null && !renderer.getContext().isContextLost();
+  }
+
+  // Tells when the browser takes the drawing away (a graphics driver restart, a phone short of memory), and
+  // when it gives it back, which it usually does by itself.
+  public onPictureLost(changed: (lost: boolean) => void) {
+    this.domElement.addEventListener("webglcontextlost", () => changed(true));
+    this.domElement.addEventListener("webglcontextrestored", () => changed(false));
   }
 
   private ensureRenderer(): THREE.WebGLRenderer | null {
@@ -67,6 +92,7 @@ export class SceneManager {
     const height = window.innerHeight;
 
     this.updateCameraForViewport();
+    this.redraw = true; // resizing a canvas clears it
 
     if (this.renderer) {
       this.renderer.setSize(width, height);
@@ -94,8 +120,14 @@ export class SceneManager {
     this.camera.updateProjectionMatrix();
   }
 
+  // Runs every frame, and draws only when the picture would be different: a
+  // table at rest costs next to nothing.
   public update() {
     TWEEN.update();
-    this.ensureRenderer()?.render(this.scene, this.camera);
+    const renderer = this.ensureRenderer();
+    if (!renderer) return;
+    if (!this.drawn.changed(this.scene, this.camera) && !this.redraw) return;
+    this.redraw = false;
+    renderer.render(this.scene, this.camera);
   }
 }

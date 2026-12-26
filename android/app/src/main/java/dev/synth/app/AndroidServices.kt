@@ -3,8 +3,10 @@ package dev.synth.app
 import android.content.Context
 import dev.synth.core.GameSocket
 import dev.synth.core.GameSocketFactory
+import dev.synth.core.LeftSeat
 import dev.synth.core.SessionStore
 import dev.synth.core.SocketError
+import dev.synth.core.StoredLobby
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -25,12 +27,40 @@ class PrefsStore(context: Context) : SessionStore {
     override var playerId: String?
         get() = prefs.getString("player-id", null)
         set(value) = prefs.edit().putString("player-id", value).apply()
+    override var playerKey: String?
+        get() = prefs.getString("player-key", null)
+        set(value) = prefs.edit().putString("player-key", value).apply()
+    override var tableTag: String?
+        get() = prefs.getString("table-tag", null)
+        set(value) = prefs.edit().putString("table-tag", value).apply()
     override var playerName: String?
         get() = prefs.getString("player-name", null)
         set(value) = prefs.edit().putString("player-name", value).apply()
     override var activeMatch: String?
         get() = prefs.getString("active-match", null)
         set(value) = prefs.edit().putString("active-match", value).apply()
+    override var lobby: StoredLobby?
+        get() {
+            val email = prefs.getString("lobby-player", null) ?: return null
+            val room = prefs.getString("lobby-room", null) ?: return null
+            return StoredLobby(email, room, prefs.getLong("lobby-at", 0L))
+        }
+        set(value) = prefs.edit()
+            .putString("lobby-player", value?.email)
+            .putString("lobby-room", value?.room)
+            .putLong("lobby-at", value?.at ?: 0L)
+            .apply()
+    override var left: LeftSeat?
+        get() {
+            val email = prefs.getString("left-player", null) ?: return null
+            return LeftSeat(email, prefs.getString("left-room", null), prefs.getLong("left-at", 0L), prefs.getBoolean("left-told", false))
+        }
+        set(value) = prefs.edit()
+            .putString("left-player", value?.email)
+            .putString("left-room", value?.room)
+            .putLong("left-at", value?.at ?: 0L)
+            .putBoolean("left-told", value?.told ?: false)
+            .apply()
 
     var reduceMotion: Boolean
         get() = prefs.getBoolean("reduce_motion", false)
@@ -77,7 +107,7 @@ class OkHttpSocketFactory : GameSocketFactory {
 
     // OkHttp's connect timeout stops at TCP: a server that accepts and then says nothing would hang here.
     override suspend fun connect(url: String): GameSocket =
-        withTimeoutOrNull(HANDSHAKE_MS) { open(url) } ?: throw SocketError("the server didn't answer")
+        withTimeoutOrNull(HANDSHAKE_MS) { open(url) } ?: throw SocketError("no answer to the handshake in $HANDSHAKE_MS ms")
 
     private suspend fun open(url: String): GameSocket = suspendCancellableCoroutine { continuation ->
         val incoming = Channel<String>(Channel.UNLIMITED)
@@ -106,7 +136,7 @@ class OkHttpSocketFactory : GameSocketFactory {
                 socket.open = false
                 incoming.close(t)
                 if (continuation.isActive) {
-                    continuation.resumeWithException(SocketError(t.message ?: "could not connect"))
+                    continuation.resumeWithException(SocketError(t.toString()))
                 }
             }
         })

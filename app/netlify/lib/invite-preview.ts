@@ -4,11 +4,12 @@
 
 export const MAX_ROOM_CHARS = 40;
 
-// The room as it may be shown: trimmed, control characters dropped, at most MAX_ROOM_CHARS characters.
+// The room as it may be shown: trimmed, without control and direction characters, and at most MAX_ROOM_CHARS
+// characters as people count them, so a cut can't break a letter from its marks or an emoji in two.
 // Empty when there is nothing left to show.
 export function displayRoom(room: string): string {
-  const clean = room.replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trim();
-  const chars = [...clean];
+  const clean = room.replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, "").trim();
+  const chars = Array.from(new Intl.Segmenter().segment(clean), ({ segment }) => segment);
   return chars.length > MAX_ROOM_CHARS
     ? `${chars.slice(0, MAX_ROOM_CHARS - 1).join("").trimEnd()}…`
     : clean;

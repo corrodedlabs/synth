@@ -254,7 +254,7 @@ describe("gameReducer", () => {
     expect(model.matchTarget).toBe(6);
   });
 
-  it("accumulates per-hand swings for the match-over chips", () => {
+  it("accumulates per-hand swings", () => {
     // hand 1: we made +2; hand 2: they made +1 (a −1 swing for us)
     const afterHand1 = gameReducer(playing({}), {
       _tag: "HandResult", bidder: 0, bid: 20, made: true, us: 2, them: 0, target: 6,

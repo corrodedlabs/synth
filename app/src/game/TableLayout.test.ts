@@ -32,6 +32,16 @@ describe("responsiveTableLayout", () => {
     expect(responsiveTableLayout(841, 673).handCenter.y).toBeCloseTo(673 - 673 * 0.165);
   });
 
+  it("brings the trick together on a phone on its side, and keeps both side seats off a notch", () => {
+    for (const cutout of [0, 47]) {
+      const { opponentSeats, playedCards, markerSize } = responsiveTableLayout(844, 390, cutout);
+      expect(playedCards[1].x - 422).toBeCloseTo(422 - playedCards[3].x);
+      expect(playedCards[1].x - playedCards[3].x).toBeLessThan(844 / 4);
+      expect(opponentSeats[3].x - markerSize / 2).toBeGreaterThanOrEqual(cutout);
+      expect(844 - opponentSeats[1].x).toBeCloseTo(opponentSeats[3].x);
+    }
+  });
+
   it.each(viewports)("keeps side seats and their cards on one row at $width×$height", ({ width, height }) => {
     const layout = responsiveTableLayout(width, height);
     expect(layout.playedCards[1].y).toBe(layout.opponentSeats[1].y);

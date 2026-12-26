@@ -3,7 +3,7 @@
 #
 # Optional repository secrets:
 #   APSIS_DEPLOY_KEY      a read-only deploy key for antash-mishra/apsis, a private submodule. Without it,
-#                         only the game core's tests run.
+#                         only the game core's tests and the app's unit tests run.
 #   SYNTH_KEYSTORE_BASE64, SYNTH_KEYSTORE_PASSWORD, SYNTH_KEY_ALIAS, SYNTH_KEY_PASSWORD
 #                         sign the release bundle.
 name: Android
@@ -48,6 +48,10 @@ jobs:
       - name: Core tests
         working-directory: android
         run: ./gradlew :core:test
+      # The connection, what is saved on the phone, and Back. None of it needs the table.
+      - name: App tests
+        working-directory: android
+        run: ./gradlew :app:testDebugUnitTest
 
   app:
     name: Table and APK
@@ -106,6 +110,10 @@ jobs:
           trap 'rm -f "$SYNTH_KEYSTORE"' EXIT
           echo "$KEYSTORE_BASE64" | base64 -d > "$SYNTH_KEYSTORE"
           ./gradlew :app:bundleRelease
+          # Without the native symbols, Play shows a crash in the table as bare addresses.
+          unzip -l app/build/outputs/bundle/release/app-release.aab > "$RUNNER_TEMP/bundle.txt"
+          grep -q "debugsymbols/arm64-v8a/libmain.so" "$RUNNER_TEMP/bundle.txt" ||
+            { echo "::error::The bundle has no native symbols"; exit 1; }
       - uses: actions/upload-artifact@v4
         if: env.HAS_APSIS == 'true' && github.event_name == 'workflow_dispatch'
         with:

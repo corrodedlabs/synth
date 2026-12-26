@@ -1,188 +1,53 @@
-# Zen Minimalist Theme Guide
+# How the game looks
 
-This document defines the visual language for the 28 card game UI. Use this as a reference when generating mockups, assets, or implementing new features.
+Ink on paper, after Japanese brush painting: cream paper, brush-drawn cards, a lot of empty space, and one red. Read this
+before adding anything a player sees. The mockup it began as is `assets-source/textures/zen-mockup-reference.png`.
 
-![Reference Mockup](assets-source/textures/zen-mockup-reference.png)
+## Colours
 
----
+They are variables in `:root` of [`src/ui/feel.css`](src/ui/feel.css). Use those, and add a new one there rather than
+writing a colour in place.
 
-## Core Philosophy
+| Variable | For |
+|---|---|
+| `--paper`, `--paper-mid`, `--paper-dark` | Surfaces, from the lightest. Never pure white |
+| `--ink`, `--ink-soft` | Text and strokes; less important text |
+| `--red`, `--red-dark` | Your team, seals, the focus ring, the red suits |
+| `--indigo` | The other team |
+| `--green` | "Your turn", and done |
+| `--line`, `--veil` | Thin lines; the page behind a dialog |
 
-**Inspired by**: Japanese sumi-e (ink wash painting), wabi-sabi aesthetics, zen gardens
+Gold belongs to winning: the rim of the card that takes a trick (`game/Card.ts`) and the match's result. The page behind the
+table is a soft gradient of the three papers (`index.html`), and the 3D scene is transparent over it. No neon, no glow.
 
-**Principles**:
-- **Ma (間)** — Embrace negative space; let elements breathe
-- **Simplicity** — Remove the unnecessary; every element must serve a purpose
-- **Organic imperfection** — Hand-drawn qualities over digital precision
-- **Tranquility** — Calm, meditative atmosphere; no visual noise
+## Type
 
----
-
-## Color Palette
-
-| Name | Hex | Usage |
-|------|-----|-------|
-| **Cream** | `#FAF8F5` | Primary background |
-| **Warm White** | `#F5F2ED` | Card face background |
-| **Ink Black** | `#1A1A1A` | Primary text, brush strokes |
-| **Charcoal** | `#3D3D3D` | Secondary text, subtle details |
-| **Shadow** | `rgba(0,0,0,0.08)` | Soft drop shadows |
-
-**Restrictions**:
-- No saturated colors
-- No gradients (except subtle shadows)
-- No pure white (`#FFFFFF`) — always use warm cream tones
-
----
-
-## Typography
-
-| Element | Style |
-|---------|-------|
-| **Score/UI Text** | Serif font (e.g., Garamond, Palatino), regular weight |
-| **Card Values** | Brush stroke style, slightly irregular |
-| **Size Hierarchy** | Minimal variation; UI text should be understated |
-
-**Format**: `Score: 12 | Tricks: 3` — clean, separated by pipe character
-
----
+Cormorant Garamond, served from `public/fonts`, for everything, with the system's serif behind it. Numbers are as tall as
+capitals (`lnum`, set once in `feel.css`).
 
 ## Cards
 
-### Card Face
-- **Background**: Warm white/cream with subtle paper texture (washi)
-- **Art Style**: Black ink brush illustrations (sumi-e)
-- **Suit Symbols**: Simplified, brush-stroke versions of ♥ ♦ ♣ ♠
-- **Rank Display**: Hand-drawn calligraphy style numerals/letters
-- **Corners**: Slightly rounded (2-4px radius feel)
-- **No borders** — cards defined by shadow only
+- The faces and the back are brush drawings on paper, with an ensō (an open brush circle) on the back.
+- Corners are rounded by 0.08 of the card's width, as on Android (`game/CardShape.ts`).
+- They are unlit, so their colours are the art's own. The scene's one light only casts their soft shadows.
+- A card that can't be played is dimmed; the card that takes the trick grows a little.
 
-### Card Back
-- **Design**: Single enso circle (開) centered
-- **Background**: Same cream/washi texture as face
-- **Stroke**: Organic, open circle with visible brush start/end
+## The table
 
-### Card Shadows
-- **Type**: Soft drop shadow, no hard edges
-- **Offset**: Slight downward (y+4px equivalent)
-- **Blur**: Large radius for diffuse effect
-- **Color**: `rgba(0,0,0,0.08)` to `rgba(0,0,0,0.12)`
+The partner sits at the top and the opponents at the sides, each an ensō with a face in it. The trick lies in a cross in the
+middle, and the hand is a fan at the bottom. The score is at the top. `game/TableLayout.ts` places it all at every window size.
+The ensō of whoever's turn it is breathes, 1.4 s each way.
 
----
+## Movement
 
-## Layout
+- Calm, short and eased out. `game/GamePacing.ts` holds the lengths, by the player's speed setting.
+- A few moments are loud on purpose, in ink rather than light: the red seal of a bid or a result, a card landing, the
+  trump's reveal, a match won. Keep them rare.
+- The game never waits for an effect, and Reduce motion turns the movement off.
 
-### Spatial Organization
-```
-┌─────────────────────────────────────────────┐
-│                                   [Score]   │  ← Top right, minimal UI
-│                                             │
-│           ○                   ○             │  ← Opponent markers (enso)
-│                                             │
-│                 ┌───┐ ┌───┐                 │
-│           ┌───┐ │   │ │   │ ┌───┐           │  ← Play area (cross pattern)
-│           │   │ └───┘ └───┘ │   │           │
-│           └───┘             └───┘           │
-│                 ┌───┐                       │
-│                 │   │                       │
-│                 └───┘                       │
-│                                             │
-│     ┌─┬─┬─┬─┬─┬─┬─┬─┐                       │  ← Player hand (fan arc)
-│     │ │ │ │ │ │ │ │ │                       │
-│     └─┴─┴─┴─┴─┴─┴─┴─┘                       │
-│           ~~~~~~~~~~~~                      │  ← Soft arc shadow
-└─────────────────────────────────────────────┘
-```
+## The files
 
-### Player Hand
-- **Arrangement**: Fan/arc layout, cards overlap slightly
-- **Position**: Bottom center of screen
-- **Tilt**: Cards at edges tilted outward (±15°)
-- **Shadow**: Single unified shadow under entire hand arc
-
-### Play Area
-- **Position**: Center of screen
-- **Layout**: Cross/diamond pattern for 4-player trick
-- **Spacing**: Cards don't touch; maintain breathing room
-
-### Opponent Markers
-- **Symbol**: Enso circle (brush stroke)
-- **Position**: Left and right sides of play area
-- **Size**: ~15% of card height
-- **Animation**: Gentle pulse/breathe when active turn
-
----
-
-## Visual Effects
-
-### Allowed
-- Soft drop shadows
-- Subtle scale animations (hover, select)
-- Gentle opacity fades
-- Slow, eased transitions (300-500ms)
-
-### Big Moments
-The calm is broken on purpose at a few moments, in ink rather than light: a red seal that thumps down for
-a bid or a result, a small landing bounce for a played card, and an ink burst for a trump reveal or a match
-win. Keep these rare, so they keep their weight.
-
-### Not Allowed
-- Glow effects
-- Blur effects (except shadow)
-- Motion that blocks play: the game never waits for an effect, and Reduce motion turns the movement off
-- Any neon or bright colors
-
----
-
-## Lighting (3D Implementation)
-
-| Property | Value |
-|----------|-------|
-| **Ambient Light** | Soft white, intensity 0.8-1.0 |
-| **Directional Light** | None or very subtle |
-| **Shadows** | Soft shadow mapping, low intensity |
-| **Background** | Solid `#FAF8F5`, no gradient/fog |
-
----
-
-## Animation Guidelines
-
-| Action | Animation |
-|--------|-----------|
-| **Card Hover** | Lift 5%, subtle scale 1.02 |
-| **Card Select** | Lift 10%, gentle float |
-| **Card Play** | Arcs to position with ease-out, then a small landing bounce |
-| **Turn Indicator** | Enso marker pulses (scale 1.0 → 1.05 → 1.0), 2s cycle |
-| **Trick Complete** | Cards fade/slide off, 500ms |
-
-**Easing**: Use ease-out or ease-in-out. Only the big moments above may overshoot.
-
----
-
-## Prompt Template for Generating Assets
-
-When using AI image generation, include these keywords:
-
-```
-Japanese sumi-e ink brush style, minimalist zen aesthetic, 
-cream/off-white background (#FAF8F5), black ink only, 
-washi paper texture, hand-painted calligraphy, 
-soft drop shadows, lots of negative space, 
-no borders, no bright colors, tranquil meditative atmosphere
-```
-
----
-
-## File References
-
-| Asset | Path |
-|-------|------|
-| Card sprite sheet | `public/textures/zen-cards-sprite.webp` (source: `assets-source/textures/zen-cards-sprite.png`) |
-| Card back, for the 3D table | `public/textures/zen-card-back.webp` (source: `assets-source/textures/zen-card-back.png`) |
-| Card back, small, for CSS | `public/textures/zen-card-back-small.webp` (240px wide) |
-| Ensō | `public/textures/enso.webp` (512px; source: `assets-source/textures/enso.png`, 1024px) |
-| Reference mockup | `assets-source/textures/zen-mockup-reference.png` |
-
-The game loads only the `.webp` files; the `.png` files live outside `public/` under `assets-source/` so they are kept for re-exporting without being deployed to Netlify.
-Re-export with `cwebp -q 90 -m 6` (sprite), `-q 88` (back), `-q 82 -resize 240 0` (small back) and
-`-q 85 -alpha_q 90 -resize 512 512` (ensō).
+The game loads the `.webp` files in `public/textures/`. Their sources are the `.png` files in `assets-source/textures/`,
+which aren't deployed. Export again with `cwebp`: `-q 90 -m 6` for the cards (`zen-cards-sprite`), `-q 88` for the back
+(`zen-card-back`), `-q 82 -resize 240 0` for its small copy, and `-q 85 -alpha_q 90 -resize 512 512` for the ensō. When the
+card art changes, bake Android's atlas again too (`scripts/bake-atlas.mjs`).

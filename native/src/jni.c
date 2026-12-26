@@ -1,4 +1,5 @@
-/* What Kotlin and the table say to each other. Commands come down as text lines; committed plays go up. */
+/* What Kotlin and the table say to each other. Commands come down as text lines. A card that is played,
+ * raised by a first tap or refused goes up. */
 #include <SDL3/SDL_system.h>
 #include <jni.h>
 #include <stdio.h>
@@ -51,14 +52,27 @@ JNIEXPORT jstring JNICALL Java_dev_synth_app_TableBridge_nativeDiagnostics(JNIEn
 }
 
 /* Where the table puts the seats and our card for a view this size, in dp: the overlay draws the rings and
- * names there. x and y of seats 1, 2 and 3, then of our card. Pure, so any thread may ask. */
-JNIEXPORT jfloatArray JNICALL Java_dev_synth_app_TableBridge_nativeLayout(JNIEnv *env, jclass cls, jfloat width, jfloat height)
+ * names there. x and y of seats 1, 2 and 3, then of our card, and the highest a raised card of the hand reaches.
+ * Pure, so any thread may ask. */
+JNIEXPORT jfloatArray JNICALL Java_dev_synth_app_TableBridge_nativeLayout(JNIEnv *env, jclass cls, jfloat width, jfloat height, jfloat top, jfloat side)
 {
-    TableLayout l = table_fitted_layout(width, height);
-    jfloat out[8] = {l.seats[1].x, l.seats[1].y, l.seats[2].x, l.seats[2].y, l.seats[3].x, l.seats[3].y, l.played[0].x, l.played[0].y};
-    jfloatArray array = (*env)->NewFloatArray(env, 8);
+    TableLayout l = table_fitted_layout(width, height, top, side);
+    jfloat out[9] = {l.seats[1].x, l.seats[1].y, l.seats[2].x, l.seats[2].y, l.seats[3].x, l.seats[3].y, l.played[0].x, l.played[0].y,
+                     l.raised_top};
+    jfloatArray array = (*env)->NewFloatArray(env, 9);
     if (array)
-        (*env)->SetFloatArrayRegion(env, array, 0, 8, out);
+        (*env)->SetFloatArrayRegion(env, array, 0, 9, out);
+    return array;
+}
+
+/* Left, top, right and bottom of each card of a hand of `count`, in dp (table_fan_bounds). Pure too. */
+JNIEXPORT jfloatArray JNICALL Java_dev_synth_app_TableBridge_nativeFan(JNIEnv *env, jclass cls, jfloat width, jfloat height, jint count)
+{
+    float bounds[TABLE_MAX_HAND][4];
+    int found = table_fan_bounds(width, height, count, bounds);
+    jfloatArray array = (*env)->NewFloatArray(env, found * 4);
+    if (array)
+        (*env)->SetFloatArrayRegion(env, array, 0, found * 4, bounds[0]);
     return array;
 }
 

@@ -1,3 +1,21 @@
+import { monogram } from "./nameText";
+
+// What players call themselves, by the email in the server's messages: it tells us before the first message that
+// has theirs, on each connection anew. The letters in an email are only what an older server leaves us with.
+const names = new Map<string, string>();
+
+export function learnNames(news: ReadonlyArray<readonly [email: string, name: string]>) {
+  for (const [email, name] of news) names.set(email, name);
+}
+
+export function forgetNames() {
+  names.clear();
+}
+
+export function knownNames(): string[] {
+  return [...names.values()];
+}
+
 export interface PlayerProfile {
   readonly memberId: string;
   readonly displayName: string;
@@ -37,8 +55,12 @@ function botNumber(member: string): number | null {
   return match ? Number(match[1]) : null;
 }
 
+export function isBot(member: string): boolean {
+  return botNumber(member) !== null;
+}
+
 function humanName(member: string): string {
-  return member.split("@")[0].replace(/-[a-z0-9]{6}$/, "") || "Player";
+  return (names.get(member) ?? member.split("@")[0].replace(/-[a-z0-9]{6}$/, "")) || "Player";
 }
 
 function humanAccent(member: string): string {
@@ -96,7 +118,7 @@ export function playerProfiles(members: readonly string[]): ReadonlyMap<string, 
     profiles.set(member, {
       memberId: member,
       displayName,
-      avatar: displayName.slice(0, 1).toUpperCase() || "•",
+      avatar: monogram(displayName) || "•",
       accent: humanAccent(member),
       isBot: false,
       gender: null,

@@ -5,10 +5,13 @@ import type { GamePacingProfile } from "../game/GamePacing";
 import { savePlayerName } from "../game/GameSession";
 import type { TableStatus } from "../game/GameSession";
 import type { StandingsData, StandingsRow, StandingsWindow, TableState } from "../net/protocol";
-import { lobbySeats, matchGoalNote, matchStandingsCard, scoreText, searchSeats, seatsNote, secondsShown, unavailableNote } from "./HudModel";
+import { lobbySeats, matchStandingsCard, scoreText, searchSeats, seatsNote, secondsShown, unavailableNote } from "./HudModel";
 import type { HandResultCopy } from "./HudModel";
+import { inSentence, limitName, monogram } from "./nameText";
 import { memberDisplayName, playerProfile } from "./PlayerProfile";
 import type { PlayerProfile } from "./PlayerProfile";
+import { fitNames } from "./fitName";
+import { FocusKeeper } from "./FocusKeeper";
 import { suitGlyph } from "./ScoreHud";
 
 export { memberDisplayName } from "./PlayerProfile";
@@ -24,6 +27,7 @@ export interface UiCallbacks {
   // Where the top of the player's fan is on screen, or null with no cards in hand.
   readonly fanTop: () => number | null;
   readonly onStandings: (playerName: string, window?: StandingsWindow) => void;
+  readonly onStandingsClosed: () => void;
   readonly onClaimName: (playerName: string, openStandings: boolean) => void;
   readonly onAddBot: (seat?: number) => void;
   readonly onStartGame: () => void;
@@ -44,19 +48,54 @@ export interface UiCallbacks {
   readonly onArrangePreset: (preset: ArrangementPreset) => void;
   readonly onArrangeCustom: () => void;
   readonly onArrangeDone: () => void;
-  // give up on reconnecting to an interrupted match
-  readonly onAbandonReconnect: () => void;
+  // the button on a holding screen: leave, or call off, what we are waiting to get to
+  readonly onStopWaiting: () => void;
+  // for a screen reader
+  readonly say: (text: string) => void;
+  // the button of the card the keyboard goes to, while there are cards in hand
+  readonly handTarget: () => HTMLElement | null;
+  // puts down a card being moved by keyboard; false if there is none
+  readonly releaseCard: () => boolean;
 }
 
 const YOUR_TURN = "Your turn";
+export const YOUR_BID = "Your turn to bid";
+export const CHOOSE_TRUMP = "You won the bid. Choose trump.";
+
+// Holding screens, for while there is no table to show: on the way back after losing the connection or loading
+// the page again, or on the way to a new table over a slow network.
+const WAITING = {
+  match: ["Connection lost", "Your match is still running — getting you back to the table…", "Abandon the match"],
+  lobby: ["Connection lost", "Your seat is kept for a few minutes — getting you back to the table…", "Leave the table"],
+  rejoin: ["Welcome back", "Getting you back to your match…", "Abandon the match"],
+  return: ["Welcome back", "Getting you back to your table…", "Leave the table"],
+  create: ["Connecting", "Opening your table…", "Cancel"],
+  join: ["Connecting", "Joining the table…", "Cancel"],
+} as const;
+
+// Seconds before a deal the server will do itself that its countdown starts to show.
+const DEAL_CLOCK_SECONDS = 10;
+const HOST_DEALS = "waiting for the host to deal…";
+
+// Something the player must know and answer before anything else, over the whole page.
+export interface Notice {
+  readonly id?: string; // to take this one down again, and no other
+  readonly title: string;
+  readonly text: string;
+  readonly main: { readonly label: string; readonly run: () => void };
+  readonly other?: { readonly label: string; readonly run: () => void };
+  readonly offerApp?: boolean;
+}
 
 export const SEAT_NAMES = ["You", "Right", "Partner", "Left"] as const;
+const SEAT_PLACES = ["here", "on your right", "opposite you", "on your left"] as const;
 
 const MODE_KEY = "game28-match-length";
 const MAX_BID = 28;
-// Bids from here on win and lose twice the game points.
-const BOLD_BID = 20;
-const stakesWords = (bid: number) => (bid >= BOLD_BID ? "made plus 2, failed minus 2" : "made plus 1, failed minus 1");
+// Bids from 20 on win and lose twice the game points.
+const stakesWords = (bid: number) => (bid >= 20 ? "made plus 2, failed minus 2" : "made plus 1, failed minus 1");
+// The most bids that go on one line on any screen; more go in two even rows where the window is narrow.
+const BIDS_IN_A_ROW = 7;
 // px between a seat's name and a prompt, and how far a call starts above its ring's middle.
 const PROMPT_CLEARANCE = 4;
 const SEAT_CALL_RISE = 21;
@@ -80,6 +119,18 @@ export const EMOTES: Record<string, string> = {
   laugh: "😂",
   fire: "🔥",
 };
+
+const EMOTE_WORDS: Record<string, string> = {
+  nice: "thumbs up",
+  ouch: "ouch",
+  wow: "wow",
+  think: "thinking",
+  laugh: "laughing",
+  fire: "fire",
+};
+
+const NAME_REFUSED = "Please pick another name";
+const savedAs = (name: string) => `Saved as ${inSentence(name)} — you're on Standings!`;
 
 export function createPlayerIdentity(
   profile: PlayerProfile,
@@ -124,6 +175,7 @@ export function createPlayerIdentity(
 
 export class UiOverlay {
   private startScreen = element("start-screen");
+  private nameRefused = false;
   private playerNameInput = element("player-name") as HTMLInputElement;
   private nameError = element("name-error");
   private homeChoices = element("home-choices");
@@ -154,13 +206,11 @@ export class UiOverlay {
   private tableMomentDetail = element("table-moment-detail");
   private tableMomentHint = element("table-moment-hint");
   private bidPanel = element("bid-panel");
-  private bidMatch = element("bid-match");
   private bidLabel = element("bid-label");
   private bidRaise = element("bid-raise") as HTMLButtonElement;
   private bidPass = element("bid-pass") as HTMLButtonElement;
-  private bidStakes = element("bid-stakes");
-  // A touch picked a bid that a second touch on it confirms: the stakes line says so.
-  private bidConfirmHint = false;
+  // What the panel's line says until a touch picks a bid.
+  private bidToBeat: (string | Node)[] = [];
   // The bid picked, what the last press came from, and whether this prompt has been answered.
   private chosenBid = 16;
   private bidPointer = "";
@@ -175,9 +225,7 @@ export class UiOverlay {
   private resultTitle = element("result-title");
   private resultDetail = element("result-detail");
   private resultDelta = element("result-delta");
-  private resultPts = element("result-pts");
   private resultStandings = element("result-standings");
-  private resultHands = element("result-hands");
   private resultClaim = element("result-claim") as HTMLFormElement;
   private resultClaimInput = element("result-claim-input") as HTMLInputElement;
   private resultClaimSaved = element("result-claim-saved");
@@ -202,6 +250,9 @@ export class UiOverlay {
   private abandonPanel = element("abandon-panel");
   private abandonText = element("abandon-text");
   private reconnectPanel = element("reconnect-panel");
+  private saidWaiting: string | null = null;
+  private noticeLayer = element("notice");
+  private notice: Notice | null = null;
   private leaderboardPanel = element("leaderboard-panel");
   private leaderboardList = element("leaderboard-list");
   private standingsTabs = element("standings-tabs");
@@ -215,7 +266,6 @@ export class UiOverlay {
   private homeFan = element("home-fan");
   private resultSeal = element("result-seal");
   private resultNote = element("result-note");
-  private resultTeam = element("result-team");
   private bidChips = element("bid-chips");
   private lobbyControls = element("lobby-controls");
   private scoreDisplay = element("score-display");
@@ -223,6 +273,7 @@ export class UiOverlay {
   // The search's countdown: what the server last said, and when it said it.
   private searchClock: { secondsLeft: number; at: number } | null = null;
   private searchTimer: number | null = null;
+  private botAsked = false;
   private seatedMembers: ReadonlySet<string> = new Set();
   private statusTimer: number | null = null;
   private tableMomentTimer: number | null = null;
@@ -230,12 +281,18 @@ export class UiOverlay {
   private leaveArmPrompt = "abandon the match?";
   private playHintTimer: number | null = null;
   private autoDealTimer: number | null = null;
-  private autoDealRemaining = 0;
+  private autoDealAt: number | null = null; // when we deal by ourselves, as the host
+  private dealDeadline: number | null = null; // when the server does, whoever the host is
   private shareResetTimer: number | null = null;
   private joinTarget: string | null = null;
   private currentRoomName: string | null = null;
+  readonly focus: FocusKeeper;
 
   constructor(private callbacks: UiCallbacks) {
+    this.focus = new FocusKeeper(callbacks.handTarget, () => this.escape());
+    document.addEventListener("keydown", () => {
+      if (this.tableMoment.classList.contains("dismissible")) this.hideTableMoment();
+    });
     // The opening-hand cue should be easy to read, without making the player
     // wait for it before bidding. Let their next tap/click dismiss it and
     // continue to the control they intended to use.
@@ -245,6 +302,7 @@ export class UiOverlay {
     // Next frame: the seats move to their new places in a listener of their own.
     window.addEventListener("resize", () =>
       requestAnimationFrame(() => {
+        fitNames(this.uiLayer);
         this.makeRoomForPrompt();
         this.keepOffCards();
       })
@@ -280,6 +338,8 @@ export class UiOverlay {
       });
     }
     this.selectMode(this.selectedTarget);
+    limitName(this.playerNameInput);
+    limitName(this.resultClaimInput);
     this.playerNameInput.addEventListener("input", () => {
       this.refreshHomeAvatar();
       if (this.playerNameInput.value.trim()) {
@@ -304,12 +364,6 @@ export class UiOverlay {
       if (touched && bid !== this.chosenBid) this.chooseBid(bid, true);
       else this.answerBid(bid);
     });
-    this.bidChips.addEventListener("pointerover", (event) => {
-      if (event.pointerType !== "mouse") return;
-      const chip = (event.target as HTMLElement).closest<HTMLElement>("[data-bid]");
-      if (chip) this.showChosenBid(Number(chip.dataset.bid));
-    });
-    this.bidChips.addEventListener("pointerleave", () => this.showChosenBid(this.chosenBid));
     // The arrow keys walk the scale; Enter or Space bids.
     this.bidChips.addEventListener("keydown", (event) => {
       const chips = [...this.bidChips.querySelectorAll<HTMLButtonElement>("[data-bid]")];
@@ -345,7 +399,10 @@ export class UiOverlay {
       if (!this.leaveMatchButton.classList.contains("armed")) {
         this.leaveMatchButton.classList.add("armed");
         this.leaveMatchButton.textContent = this.leaveArmPrompt;
-        this.leaveArmTimer = window.setTimeout(() => this.disarmLeaveMatch(), 4000);
+        // time to hear it, for those who can't see it
+        const seconds = this.focus.active ? 10 : 4;
+        callbacks.say(`${this.leaveArmPrompt} Press again to leave.`);
+        this.leaveArmTimer = window.setTimeout(() => this.disarmLeaveMatch(), seconds * 1000);
         return;
       }
       this.disarmLeaveMatch();
@@ -386,17 +443,18 @@ export class UiOverlay {
       this.playerNameInput.value = claimed;
       this.refreshHomeAvatar();
       this.hide(this.resultClaim);
-      this.resultClaimSaved.textContent = `Saved as ${claimed} — you're on Standings!`;
+      this.resultClaimSaved.textContent = savedAs(claimed);
       this.show(this.resultClaimSaved);
       callbacks.onClaimName(claimed, false);
     });
-    element("leaderboard-close").addEventListener("click", () =>
-      this.hide(this.leaderboardPanel)
-    );
+    element("leaderboard-close").addEventListener("click", () => {
+      this.hide(this.leaderboardPanel);
+      callbacks.onStandingsClosed();
+    });
 
     // an invite link's one-tap entry into the named table; the offer is
     // one-shot so a failed join (or a later return to the start screen)
-    // falls back to the ordinary create/browse actions
+    // falls back to the ordinary actions
     this.joinLinkButton.addEventListener("click", () => {
       const target = this.joinTarget;
       if (target === null) return;
@@ -441,6 +499,7 @@ export class UiOverlay {
         return;
       }
       this.togglePopover(this.arrangePanel, this.arrangeButton);
+      this.keepOffCards();
     });
     this.arrangePanel
       .querySelectorAll<HTMLButtonElement>("[data-arrangement-preset]")
@@ -475,18 +534,26 @@ export class UiOverlay {
       callbacks.onEndMatch();
     });
     element("reconnect-abandon").addEventListener("click", () => {
-      this.hide(this.reconnectPanel);
-      callbacks.onAbandonReconnect();
+      this.hideWaiting();
+      callbacks.onStopWaiting();
     });
+    for (const [id, action] of [["notice-main", "main"], ["notice-other", "other"]] as const) {
+      element(id).addEventListener("click", () => {
+        const { notice } = this;
+        this.hideNotice();
+        notice?.[action]?.run();
+      });
+    }
     this.speedButton.addEventListener("click", () => this.setPacing(callbacks.onCyclePacing()));
     this.motionButton.addEventListener("click", () => this.setPacing(callbacks.onToggleMotion()));
     for (const [id, glyph] of Object.entries(EMOTES)) {
       const button = document.createElement("button");
       button.type = "button";
       button.textContent = glyph;
+      button.setAttribute("aria-label", EMOTE_WORDS[id] ?? id);
       button.dataset.emote = id;
       button.addEventListener("click", () => {
-        this.hide(this.emoteStrip);
+        this.closePopovers();
         callbacks.onEmote(id);
       });
       this.emoteStrip.append(button);
@@ -500,6 +567,21 @@ export class UiOverlay {
     if (!opening) return;
     this.show(panel);
     trigger.setAttribute("aria-expanded", "true");
+  }
+
+  // Escape closes what is on top, if it can be closed.
+  private escape() {
+    const showing = (id: string) => !element(id).classList.contains("hidden");
+    if (!this.noticeLayer.classList.contains("hidden")) return;
+    if (showing("help-panel")) return element("help-close").click();
+    if (showing("leaderboard-panel")) return element("leaderboard-close").click();
+    if ([this.menuPanel, this.emoteStrip, this.arrangePanel].some((panel) => !panel.classList.contains("hidden"))) {
+      this.disarmLeaveMatch();
+      return this.closePopovers();
+    }
+    if (this.callbacks.releaseCard()) return;
+    if (this.arrangeButton.classList.contains("active")) return this.callbacks.onArrangeDone();
+    if (!this.startScreen.classList.contains("hidden") && showing("friends-setup")) this.showFriendsSetup(false);
   }
 
   closePopovers() {
@@ -525,7 +607,20 @@ export class UiOverlay {
 
   // Your seat at the home table wears your initial as soon as you type it.
   refreshHomeAvatar() {
-    this.homeAvatar.textContent = this.playerNameInput.value.trim().slice(0, 1).toUpperCase();
+    this.homeAvatar.textContent = monogram(this.playerNameInput.value);
+  }
+
+  // The server's word on the name we gave: as others see it, or "" when it can't be shown.
+  nameAnswered(name: string, typed: string) {
+    this.nameRefused = name === "" && !/^(player|guest)?$/i.test(typed);
+    if (this.resultClaimSaved.classList.contains("hidden")) return;
+    if (name) this.resultClaimSaved.textContent = savedAs(name);
+    else {
+      this.hide(this.resultClaimSaved);
+      this.resultClaimInput.value = "";
+      this.resultClaimInput.placeholder = NAME_REFUSED;
+      this.show(this.resultClaim);
+    }
   }
 
   currentPlayerName(): string {
@@ -533,6 +628,7 @@ export class UiOverlay {
   }
 
   private clearNameError() {
+    this.playerNameInput.removeAttribute("aria-invalid");
     this.playerNameInput.classList.remove("invalid");
     this.hide(this.nameError);
   }
@@ -544,6 +640,7 @@ export class UiOverlay {
       return true;
     }
     this.playerNameInput.classList.add("invalid");
+    this.playerNameInput.setAttribute("aria-invalid", "true");
     this.show(this.nameError);
     this.playerNameInput.focus();
     return false;
@@ -608,7 +705,7 @@ export class UiOverlay {
         const avatar = document.createElement("span");
         avatar.className = "player-avatar";
         avatar.setAttribute("aria-hidden", "true");
-        avatar.textContent = seat.name.trim().slice(0, 1).toUpperCase() || "?";
+        avatar.textContent = monogram(seat.name) || "?";
         const name = document.createElement("span");
         name.className = "player-display-name";
         name.textContent = seat.name;
@@ -627,8 +724,9 @@ export class UiOverlay {
       })
     );
     const humans = Math.max(1, Math.min(4, search.found));
-    this.searchFoundLine.textContent =
-      humans === 1 ? "Looking for players online" : `${humans} of 4 players found`;
+    const found = humans === 1 ? "Looking for players online" : `${humans} of 4 players found`;
+    // written only when it changes, since that is when it is read out
+    if (this.searchFoundLine.textContent !== found) this.searchFoundLine.textContent = found;
     this.searchClock =
       search.secondsLeft === null ? null : { secondsLeft: search.secondsLeft, at: performance.now() };
     this.tickSearch();
@@ -653,6 +751,7 @@ export class UiOverlay {
 
   // The group is made and the server is dealing: nothing left to press.
   searchFound() {
+    this.hideWaiting();
     if (this.searchPanel.classList.contains("hidden")) return;
     this.searchPanel.classList.add("found");
     this.searchTitle.textContent = "Table ready";
@@ -743,6 +842,7 @@ export class UiOverlay {
     if (!glyph) return;
     const bubble = document.createElement("div");
     bubble.className = "emote-bubble";
+    bubble.setAttribute("aria-hidden", "true");
     bubble.dataset.emote = emote;
     bubble.textContent = glyph;
     bubble.style.left = `${x}px`;
@@ -755,7 +855,7 @@ export class UiOverlay {
 
   showStartScreen() {
     this.hide(this.lobbyPanel);
-    this.hide(this.reconnectPanel);
+    this.hideWaiting();
     this.hideSearch();
     this.showFriendsSetup(false, false);
     this.refreshHomeAvatar();
@@ -763,24 +863,57 @@ export class UiOverlay {
     this.show(this.startScreen);
   }
 
-  // The connection died mid-match: a holding screen while the session
-  // retries the rejoin — deliberately NOT the start screen, whose create
-  // and join actions could fork a second game under the same identity.
-  showReconnecting() {
+  // A holding screen, deliberately NOT the start screen, whose create and join actions could fork a second game
+  // under the same identity. It fades in, so a connection that is quick shows nothing.
+  showWaiting(what: keyof typeof WAITING) {
     this.hide(this.startScreen);
     this.hide(this.lobbyPanel);
     this.hideSearch();
+    const [title, text, button] = WAITING[what];
+    element("reconnect-title").textContent = title;
+    element("reconnect-text").textContent = text;
+    element("reconnect-abandon").textContent = button;
+    this.reconnectPanel.classList.toggle("leaves", button !== "Cancel");
     this.show(this.reconnectPanel);
+    window.setTimeout(() => {
+      const showing = !this.reconnectPanel.classList.contains("hidden") && element("reconnect-title").textContent === title;
+      if (!showing || this.saidWaiting === title) return; // once, however many tries it takes
+      this.saidWaiting = title;
+      this.callbacks.say(`${title}. ${text}`);
+    }, 1_000);
   }
 
-  hideReconnecting() {
+  hideWaiting() {
+    this.saidWaiting = null;
     this.hide(this.reconnectPanel);
+  }
+
+  showNotice(notice: Notice) {
+    this.notice = notice;
+    this.hideWaiting();
+    this.hideSearch();
+    this.closePopovers();
+    element("notice-title").textContent = notice.title;
+    element("notice-text").textContent = notice.text;
+    element("notice-main").textContent = notice.main.label;
+    element("notice-other").textContent = notice.other?.label ?? "";
+    element("notice-other").classList.toggle("hidden", !notice.other);
+    element("notice-app").classList.toggle("hidden", !notice.offerApp);
+    this.show(this.noticeLayer);
+    element("notice-main").focus({ preventScroll: true });
+  }
+
+  hideNotice(id = this.notice?.id) {
+    if (this.notice?.id !== id) return;
+    this.notice = null;
+    this.hide(this.noticeLayer);
   }
 
   updateLobby(model: GameModel, selfEmail: string) {
     // entering a lobby always hides the start screen — sessions driven via
     // the debug bridge never go through the start-button click handlers
     this.hide(this.startScreen);
+    this.hideWaiting();
     this.currentRoomName = model.roomName;
     this.lobbyTitle.textContent = model.roomName ?? "";
     const kind = model.matchTarget === 2 ? "quick match" : "match";
@@ -792,6 +925,8 @@ export class UiOverlay {
     const host = model.members[model.members.length - 1];
     const seats = lobbySeats(model.members, selfEmail, model.lobbySeats);
     const full = model.members.length >= 4;
+    const wasInList = this.botAsked || this.seatList.contains(document.activeElement);
+    this.botAsked = false;
     this.seatList.innerHTML = "";
     let offered = false;
     for (const seat of seats) {
@@ -811,6 +946,7 @@ export class UiOverlay {
           }
           offered = true;
           button.textContent = "Add a bot";
+          button.setAttribute("aria-label", `Add a bot ${SEAT_PLACES[seat.view]}`);
           button.classList.remove("hidden");
           button.disabled = false;
           if (seat.seat === undefined) delete button.dataset.seat;
@@ -823,7 +959,10 @@ export class UiOverlay {
         }
       } else {
         const profile = playerProfile(member, model.members);
+        const away = model.lobbyAway?.includes(member) ?? false;
+        item.classList.toggle("away-seat", away);
         const tags = [
+          away ? "away" : null,
           member === host ? "host" : null,
           member === selfEmail ? "you" : seat.view === 2 ? "partner" : null,
         ].filter(Boolean);
@@ -859,14 +998,21 @@ export class UiOverlay {
     this.startGameButton.disabled = !full;
     const missing = 4 - model.members.length;
     this.startGameButton.textContent = full ? "Start game" : `Waiting for ${missing} more`;
+    const someoneAway = (model.lobbyAway?.length ?? 0) > 0;
     this.lobbyHint.textContent = model.isHost
       ? full
-        ? "All seats taken. Ready when you are."
+        ? someoneAway ? "The game can start once everyone is back." : "All seats taken. Ready when you are."
         : "Friends can join from their own browser, or tap the empty seat for a bot."
       : "";
     this.leaveTableButton.textContent = model.isHost ? "Close table" : "Leave table";
 
     this.show(this.lobbyPanel);
+    fitNames(this.seatList);
+    // the button pressed went with the old list
+    if (wasInList) {
+      const next = this.seatList.querySelector<HTMLElement>("button:not(.kick-button):not(:disabled)");
+      (next ?? (full && model.isHost ? this.startGameButton : this.lobbyTitle)).focus({ preventScroll: true });
+    }
   }
 
   hideLobby() {
@@ -893,6 +1039,7 @@ export class UiOverlay {
 
   // One tap, one bot: the seat stops offering until the server answers.
   private seatBot(button: HTMLButtonElement) {
+    this.botAsked = document.activeElement === button; // a button turned off loses the focus
     button.disabled = true;
     const seat = button.dataset.seat;
     this.callbacks.onAddBot(seat === undefined ? undefined : Number(seat));
@@ -902,7 +1049,7 @@ export class UiOverlay {
     this.status(YOUR_TURN);
   }
 
-  // Seconds left on our card, shown after "Your turn"; null takes it away.
+  // Seconds left for our card, bid or trump, shown after the line that asks for it; null takes it away.
   setTurnClock(seconds: number | null) {
     if (seconds === null) delete this.statusLine.dataset.clock;
     else this.statusLine.dataset.clock = String(seconds);
@@ -917,7 +1064,7 @@ export class UiOverlay {
   // connect the winning card, seat, and point total in one glance.
   showTrickOutcome(taker: string, points: number, ours: boolean) {
     this.trickOutcome.textContent =
-      points > 0 ? `${taker} the trick · +${points}` : `${taker} the trick`;
+      points > 0 ? `${taker} the trick\u00a0·\u00a0+${points}` : `${taker} the trick`;
     this.trickOutcome.classList.toggle("ours", ours);
     this.trickOutcome.classList.add("visible");
   }
@@ -1029,40 +1176,21 @@ export class UiOverlay {
   }
 
   // minBid is the lowest bid the server will accept; the opener must bid, so has no Pass. holder is whoever
-  // has the bid to beat. The stakes shown are words only: the server keeps the score.
-  showBidPanel(
-    minBid: number,
-    isOpening: boolean,
-    holder: { name: string; partner: boolean } | null,
-    match?: { us: number; them: number; target: number }
-  ) {
-    if (match) {
-      const us = document.createElement("strong");
-      us.className = "us";
-      us.textContent = scoreText(match.us);
-      const them = document.createElement("strong");
-      them.className = "them";
-      them.textContent = scoreText(match.them);
-      const goal = document.createElement("span");
-      const goalInfo = matchGoalNote(match.us, match.them, match.target);
-      goal.className = goalInfo.urgent ? "goal match-point" : "goal";
-      goal.textContent = goalInfo.text;
-      this.bidMatch.replaceChildren("You ", us, " · Them ", them, " · ", goal);
-      this.show(this.bidMatch);
-    } else {
-      this.hide(this.bidMatch);
-    }
+  // has the bid to beat.
+  showBidPanel(minBid: number, isOpening: boolean, holder: { name: string; partner: boolean } | null) {
     const toBeat = minBid - 1;
-    this.bidLabel.replaceChildren();
+    this.bidLabel.title = "";
     if (isOpening) {
-      this.bidLabel.textContent = "Opening bid";
+      this.bidToBeat = ["Opening bid"];
     } else if (holder) {
       const who = document.createElement("strong");
       who.textContent = holder.name;
-      this.bidLabel.append(who, ` holds ${toBeat}`);
+      const holds = document.createElement("span");
+      holds.textContent = ` holds ${toBeat}`;
+      this.bidToBeat = [who, holds];
       this.bidLabel.title = `${holder.name}${holder.partner ? ", your partner," : ""} holds ${toBeat}`;
     } else {
-      this.bidLabel.textContent = `Beat ${toBeat}`;
+      this.bidToBeat = [`Beat ${toBeat}`];
     }
     // #bid-raise is the lowest bid that's allowed; any higher one is a chip beside it
     this.bidChips.querySelectorAll(".bid-extra").forEach((chip) => chip.remove());
@@ -1070,9 +1198,6 @@ export class UiOverlay {
       chip.textContent = String(value);
       chip.dataset.bid = String(value);
       chip.setAttribute("aria-label", `Bid ${value}, ${stakesWords(value)}`);
-      chip.style.setProperty("--heat", String(Math.max(0, value - 19) / (MAX_BID - 19)));
-      chip.classList.toggle("safe", value < BOLD_BID);
-      chip.classList.toggle("doubles", value === BOLD_BID && minBid < BOLD_BID);
     };
     dress(this.bidRaise, minBid);
     for (let value = minBid + 1; value <= MAX_BID; value++) {
@@ -1082,6 +1207,9 @@ export class UiOverlay {
       dress(chip, value);
       this.bidChips.append(chip);
     }
+    const bids = MAX_BID - minBid + 1;
+    this.bidPanel.style.setProperty("--bids", String(bids));
+    this.bidPanel.style.setProperty("--bids-in-two-rows", String(bids > BIDS_IN_A_ROW ? Math.ceil(bids / 2) : bids));
     this.bidPass.classList.toggle("hidden", isOpening);
     this.bidAnswered = false;
     this.chooseBid(minBid);
@@ -1089,29 +1217,15 @@ export class UiOverlay {
     this.makeRoomForPrompt();
   }
 
-  // `touched`: picked by a touch, which a second touch on the same bid confirms.
+  // `touched`: picked by a touch, which a second touch on the same bid confirms. The line says so.
   private chooseBid(value: number, touched = false) {
     this.chosenBid = value;
-    this.bidConfirmHint = touched;
     for (const chip of this.bidChips.querySelectorAll<HTMLElement>("[data-bid]")) {
-      chip.setAttribute("aria-pressed", String(Number(chip.dataset.bid) === value));
+      const chosen = Number(chip.dataset.bid) === value;
+      chip.setAttribute("aria-pressed", String(chosen));
+      chip.tabIndex = chosen ? 0 : -1; // the arrow keys go to the others
     }
-    this.showChosenBid(value);
-  }
-
-  // The stakes show the bid picked, or the one under the mouse.
-  private showChosenBid(value: number) {
-    this.bidPanel.classList.toggle("bold", value >= BOLD_BID);
-    const stakes = document.createElement("span");
-    stakes.className = "bid-stakes-pill";
-    stakes.textContent = value >= BOLD_BID ? "±2 pts" : "±1 pt";
-    this.bidStakes.replaceChildren(stakes);
-    if (this.bidConfirmHint && value === this.chosenBid) {
-      const hint = document.createElement("span");
-      hint.className = "bid-confirm-hint";
-      hint.textContent = `Tap ${value} again`;
-      this.bidStakes.append(hint);
-    }
+    this.bidLabel.replaceChildren(...(touched ? [`Tap ${value} again`] : this.bidToBeat));
   }
 
   private answerBid(bid: number | "pass") {
@@ -1177,13 +1291,16 @@ export class UiOverlay {
         return label && name ? [{ label, name, ring }] : [];
       });
       for (const { label, name, ring } of sides) {
-        // The ring reaches further in than the name on some tables, so whichever does counts.
-        const across = [name, ring].flatMap((el) => (el ? [el.getBoundingClientRect()] : []));
-        const left = Math.min(...across.map((box) => box.left)) - PROMPT_CLEARANCE;
-        const right = Math.max(...across.map((box) => box.right)) + PROMPT_CLEARANCE;
-        if (right <= span.left || left >= span.right) continue;
-        const nameBottom = label.offsetTop - label.offsetHeight / 2 + name.offsetTop + name.offsetHeight;
-        sideLift = Math.max(sideLift, Math.ceil(nameBottom + PROMPT_CLEARANCE - promptTop));
+        // The ring reaches further in than the name on some tables, and their call further still. A prompt under
+        // either of the first two has to clear the name; one that only reaches the call has to clear that.
+        const call = label.querySelector<HTMLElement>(".seat-action.visible");
+        for (const [part, lowest] of [[ring, name], [name, name], [call, call]]) {
+          if (!part || !lowest) continue;
+          const { left, right } = part.getBoundingClientRect();
+          if (right + PROMPT_CLEARANCE <= span.left || left - PROMPT_CLEARANCE >= span.right) continue;
+          const bottom = label.offsetTop - label.offsetHeight / 2 + lowest.offsetTop + lowest.offsetHeight;
+          sideLift = Math.max(sideLift, Math.ceil(bottom + PROMPT_CLEARANCE - promptTop));
+        }
       }
       if (partner && marker) {
         const markerTop = partner.offsetTop - marker.offsetHeight / 2;
@@ -1219,6 +1336,11 @@ export class UiOverlay {
     const rise = (el: HTMLElement) =>
       fanTop === null ? 0 : Math.ceil(Math.max(0, el.offsetTop + el.offsetHeight + FAN_CLEARANCE - fanTop));
     this.uiLayer.style.setProperty("--expose-rise", `${rise(this.exposeButton)}px`);
+    // the arrange panel is at the left, where a wide window has room beside the hand
+    const panel = this.arrangePanel;
+    const handLeft = document.querySelector("#hand-cards button")?.getBoundingClientRect().left ?? Infinity;
+    const besideHand = panel.offsetLeft + panel.offsetWidth <= handLeft;
+    this.uiLayer.style.setProperty("--arrange-rise", `${besideHand ? 0 : Math.min(rise(panel), panel.offsetTop - 8)}px`);
     const ownCall = document.getElementById("seat-action-0");
     if (ownCall) this.uiLayer.style.setProperty("--own-call-rise", `${rise(ownCall)}px`);
   }
@@ -1229,6 +1351,7 @@ export class UiOverlay {
       this.playHintTimer = null;
     }
     this.playHintEl.textContent = message;
+    this.callbacks.say(message);
     this.show(this.playHintEl);
     this.playHintTimer = window.setTimeout(() => this.hidePlayHint(), durationMs);
   }
@@ -1254,22 +1377,34 @@ export class UiOverlay {
     this.callbacks.onNextHand();
   }
 
-  private startAutoDeal(seconds: number) {
+  // Counts down to the next deal. autoSeconds: as the host we deal by ourselves then, or just before the server
+  // would. The server's own deadline shows in its last seconds, to everyone.
+  private startDealClock(autoSeconds: number | null) {
     this.cancelAutoDeal();
-    if (seconds <= 0) {
-      this.nextHandButton.textContent = "Next hand";
-      return;
+    this.autoDealAt = autoSeconds === null ? null : Date.now() + autoSeconds * 1000;
+    this.autoDealTimer = window.setInterval(() => this.tickDeal(), 250);
+    this.tickDeal();
+  }
+
+  private tickDeal() {
+    const secondsTo = (at: number | null) => (at === null ? null : Math.max(0, Math.ceil((at - Date.now()) / 1000)));
+    const server = secondsTo(this.dealDeadline);
+    const own = secondsTo(this.autoDealAt);
+    if (!this.nextHandButton.classList.contains("hidden")) {
+      if (own !== null && Math.min(own, server === null ? own : server - 1) <= 0) return this.triggerNextHand();
+      const left = own ?? (server !== null && server <= DEAL_CLOCK_SECONDS ? server : null);
+      this.nextHandButton.textContent = left === null ? "Next hand" : `Next hand (${left})`;
+      this.nextHandButton.setAttribute("aria-label", "Next hand"); // not read again every second
+    } else if (this.resultWait.textContent?.startsWith(HOST_DEALS)) {
+      this.resultWait.textContent =
+        server !== null && server <= DEAL_CLOCK_SECONDS ? `${HOST_DEALS} ${server}` : HOST_DEALS;
     }
-    this.autoDealRemaining = seconds;
-    this.nextHandButton.textContent = `Next hand (${this.autoDealRemaining})`;
-    this.autoDealTimer = window.setInterval(() => {
-      this.autoDealRemaining -= 1;
-      if (this.autoDealRemaining <= 0) {
-        this.triggerNextHand();
-      } else {
-        this.nextHandButton.textContent = `Next hand (${this.autoDealRemaining})`;
-      }
-    }, 1000);
+  }
+
+  // The server's own deadline for the next deal (Date.now() milliseconds). It can come before the result shows.
+  setDealDeadline(deadline: number | null) {
+    this.dealDeadline = deadline;
+    if (this.autoDealTimer !== null) this.tickDeal();
   }
 
   private cancelAutoDeal() {
@@ -1277,7 +1412,7 @@ export class UiOverlay {
       window.clearInterval(this.autoDealTimer);
       this.autoDealTimer = null;
     }
-    this.autoDealRemaining = 0;
+    this.autoDealAt = null;
   }
 
   // Between hands: the verdict, the wording of its points, and either the
@@ -1290,7 +1425,6 @@ export class UiOverlay {
     this.uiLayer.classList.remove("match-over-up");
     this.hide(this.kintsugiHero);
     this.hide(this.kintsugiFx);
-    this.hide(this.resultTeam);
     this.hide(this.resultTitle);
     this.show(this.resultSeal);
     this.show(this.resultDetail);
@@ -1300,10 +1434,7 @@ export class UiOverlay {
     this.resultDelta.textContent = copy.points ?? "";
     this.resultDelta.classList.toggle("hidden", copy.points === null);
     this.resultNote.textContent = note;
-    this.resultPts.textContent = "";
-    this.hide(this.resultPts);
     this.hide(this.resultStandings);
-    this.hide(this.resultHands);
     this.hide(this.resultClaim);
     this.hide(this.resultClaimSaved);
     this.hide(this.matchActions);
@@ -1311,12 +1442,12 @@ export class UiOverlay {
     if (isHost) {
       this.show(this.nextHandButton);
       this.hide(this.resultWait);
-      this.startAutoDeal(autoDealSeconds);
     } else {
       this.hide(this.nextHandButton);
-      this.resultWait.textContent = "waiting for the host to deal…";
+      this.resultWait.textContent = HOST_DEALS;
       this.show(this.resultWait);
     }
+    this.startDealClock(isHost ? autoDealSeconds : null);
     this.showResultPanel();
     return {
       seal: this.resultSeal,
@@ -1329,28 +1460,21 @@ export class UiOverlay {
     ourGamePoints: number,
     theirGamePoints: number,
     weWon: boolean,
-    _hands: number,
     target: number,
-    _handResults: readonly number[],
-    _team: readonly PlayerProfile[],
-    _finalHand = "",
-    unnamed = false,
-    pointsLine = ""
+    unnamed: boolean,
+    pointsLine: string
   ) {
     this.cancelAutoDeal();
     this.stopKintsugiAnim();
     this.resultPanel.classList.add("match");
     this.uiLayer.classList.add("match-over-up");
 
-    // Hide between-hand elements; keep DOM nodes intact for layout tests
-    this.hide(this.resultTeam);
+    // what the result between hands shows
     this.hide(this.resultSeal);
     this.resultDetail.textContent = "";
     this.hide(this.resultDetail);
     this.resultNote.textContent = "";
     this.hide(this.resultNote);
-    this.resultHands.innerHTML = "";
-    this.hide(this.resultHands);
 
     // Build Sumi-e Kintsugi Hero (3D flipping cards + lacquer disc + live-swept black Enso marker)
     const bustLabel =
@@ -1359,7 +1483,8 @@ export class UiOverlay {
         : target > 0 && ourGamePoints <= -target
           ? "BUSTED"
           : "";
-    const scoreStr = `${scoreText(ourGamePoints)} – ${scoreText(theirGamePoints)}`;
+    // a dash between them would read as another minus sign
+    const scoreStr = `${scoreText(ourGamePoints)} : ${scoreText(theirGamePoints)}`;
 
     const rays = document.createElement("div");
     rays.className = weWon ? "ks-rays" : "ks-rays hidden";
@@ -1399,6 +1524,7 @@ export class UiOverlay {
     overlay.className = "ks-score-overlay";
     const scoreEl = document.createElement("div");
     scoreEl.className = weWon ? "ks-score-text" : "ks-score-text loss";
+    scoreEl.classList.toggle("below-zero", ourGamePoints < 0 || theirGamePoints < 0);
     scoreEl.textContent = scoreStr;
     overlay.append(scoreEl);
     if (bustLabel) {
@@ -1410,6 +1536,8 @@ export class UiOverlay {
     medallion.append(disc, enso, sheen, overlay);
 
     this.kintsugiHero.replaceChildren(rays, fan, medallion);
+    rays.setAttribute("aria-hidden", "true");
+    fan.setAttribute("aria-hidden", "true");
     this.kintsugiHero.onclick = () => {
       this.kintsugiHero.classList.add("flick");
       window.setTimeout(() => this.kintsugiHero.classList.remove("flick"), 360);
@@ -1418,9 +1546,6 @@ export class UiOverlay {
 
     this.resultTitle.textContent = weWon ? "You Win" : "Match Lost";
     this.show(this.resultTitle);
-
-    this.resultPts.textContent = "";
-    this.hide(this.resultPts);
 
     this.hide(this.resultClaimSaved);
     if (unnamed) {
@@ -1441,14 +1566,11 @@ export class UiOverlay {
     this.show(this.goHomeButton);
     this.showResultPanel();
     this.startKintsugiAnim(weWon, enso, medallion);
-    return { team: this.resultTeam, title: this.resultTitle, seal: this.resultSeal };
   }
 
+  // The player's choice or the device's: GameState puts the class on for either.
   private isReducedMotion(): boolean {
-    return (
-      document.documentElement.classList.contains("reduced-motion") ||
-      Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches)
-    );
+    return document.documentElement.classList.contains("reduce-motion");
   }
 
   private stopKintsugiAnim() {
@@ -1649,7 +1771,6 @@ export class UiOverlay {
   updateMatchOverStandings(data: StandingsData, earnedPts: number) {
     if (!this.resultPanel.classList.contains("match")) return;
     const card = matchStandingsCard(data, earnedPts);
-    this.hide(this.resultPts);
     if (card.named) {
       this.hide(this.resultClaim);
       this.hide(this.resultClaimSaved);
@@ -1737,6 +1858,7 @@ export class UiOverlay {
 
   hideResult() {
     this.cancelAutoDeal();
+    this.dealDeadline = null;
     this.stopKintsugiAnim();
     this.hideTableMoment();
     this.hide(this.resultPanel);
@@ -1746,10 +1868,9 @@ export class UiOverlay {
   // Someone walked out (or timed out of their reconnect grace): the
   // survivors choose between a bot replacement and ending the match.
   showAbandonPanel(name: string) {
-    this.cancelAutoDeal();
-    if (!this.nextHandButton.classList.contains("hidden")) {
-      this.nextHandButton.textContent = "Next hand";
-    }
+    // nothing is dealt during the vote; after it the server says how long is left
+    this.dealDeadline = null;
+    if (!this.resultPanel.classList.contains("hidden")) this.startDealClock(null);
     this.abandonText.textContent = `${name} abandoned the match.`;
     this.show(this.abandonPanel);
   }
@@ -1764,15 +1885,14 @@ export class UiOverlay {
     if (this.resultPanel.classList.contains("hidden")) return;
     if (this.goHomeButton.classList.contains("hidden") === false) return; // match-over panel
     if (isActingHost) {
-      this.nextHandButton.textContent = "Next hand";
       this.show(this.nextHandButton);
       this.hide(this.resultWait);
     } else {
-      this.cancelAutoDeal();
       this.hide(this.nextHandButton);
-      this.resultWait.textContent = "waiting for the host to deal…";
+      this.resultWait.textContent = HOST_DEALS;
       this.show(this.resultWait);
     }
+    this.startDealClock(null);
   }
 
   private setStandingsTab(window: StandingsWindow) {
@@ -1816,7 +1936,7 @@ export class UiOverlay {
     const avatar = document.createElement("span");
     avatar.className = row.isYou ? "standings-avatar is-you" : "standings-avatar";
     if (!row.isYou) avatar.style.setProperty("--avatar-accent", this.standingsAccent(row.name));
-    avatar.textContent = row.name.slice(0, 1).toUpperCase() || "•";
+    avatar.textContent = monogram(row.name) || "•";
 
     const main = document.createElement("div");
     main.className = "standings-row-main";
@@ -1865,7 +1985,7 @@ export class UiOverlay {
 
     const avatar = document.createElement("span");
     avatar.className = you.named ? "standings-avatar is-you" : "standings-avatar";
-    avatar.textContent = you.name.slice(0, 1).toUpperCase() || "•";
+    avatar.textContent = monogram(you.name) || "•";
 
     const copy = document.createElement("div");
     copy.className = "standings-you-copy";
@@ -1911,8 +2031,8 @@ export class UiOverlay {
       form.className = "name-claim";
       const input = document.createElement("input");
       input.type = "text";
-      input.maxLength = 20;
-      input.placeholder = "Pick a name for the board";
+      limitName(input);
+      input.placeholder = this.nameRefused ? NAME_REFUSED : "Pick a name for the board";
       input.setAttribute("aria-label", "Pick a name for the board");
       input.autocomplete = "off";
       const submit = document.createElement("button");
@@ -1995,26 +2115,27 @@ export class UiOverlay {
   }
 
   // The in-game escape hatches (leave + emotes): visible only while a
-  // match is in progress.
+  // match is in progress. Every deal says so again, which mustn't undo the
+  // first of the two presses that leave.
   setLeaveMatchVisible(visible: boolean) {
-    this.disarmLeaveMatch();
+    if (visible === this.leaveMatchButton.classList.contains("hidden")) this.disarmLeaveMatch();
     this.leaveMatchButton.classList.toggle("hidden", !visible);
     this.emoteButton.classList.toggle("hidden", !visible);
     if (!visible) this.hide(this.emoteStrip);
   }
 
   // The match HUD shows from the first deal until we're back at the home page.
+  // Later deals leave an open menu alone: someone may be using it.
   setInMatch(inMatch: boolean) {
+    if (this.uiLayer.classList.contains("in-match") !== inMatch) this.closePopovers();
     this.uiLayer.classList.toggle("in-match", inMatch);
-    this.closePopovers();
   }
 
   setArrangeAvailable(available: boolean, trumpKnown: boolean) {
     this.arrangeButton.classList.toggle("hidden", !available);
     this.arrangeTrumpButton.disabled = !trumpKnown;
-    this.arrangeTrumpButton.title = trumpKnown
-      ? "Put the trump suit first"
-      : "Available when trump is known";
+    const note = this.arrangeTrumpButton.querySelector("small") as HTMLElement;
+    note.textContent = trumpKnown ? "Trump suit in front" : "Once trump is known";
     if (!available) {
       this.hide(this.arrangePanel);
       this.setArranging(false);

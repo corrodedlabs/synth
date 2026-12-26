@@ -12,8 +12,10 @@
   --paper-mid: #f7f1e7;
   --paper-dark: #efe5d8;
   --line: rgba(59, 47, 42, 0.22);
-  --ring: 66px;
+  --veil: rgba(247, 241, 231, 0.88); /* over the screen behind a dialog */
   --vh: 1vh;
+  --cutout-left: env(safe-area-inset-left, 0px); /* for GameState.ts, which lays the seats out */
+  --cutout-right: env(safe-area-inset-right, 0px);
 }
 /* On a phone 1vh ignores the browser's own bar, and the table is laid out in what's left. */
 @supports (height: 1dvh) {
@@ -28,14 +30,39 @@
   initial-value: 360deg;
 }
 
-body {
-  font-variant-numeric: lining-nums;
+/* Numbers as tall as capitals, everywhere: in this font's own, 10 reads as I O. Buttons don't take it from the
+   page by themselves. font-variant-numeric is left for the places that need every digit as wide. */
+body,
+button,
+input {
+  font-feature-settings: "lnum";
 }
 
-#ui-layer button:focus-visible,
-#player-name:focus-visible {
+#ui-layer :is(button, a, input, [tabindex]):focus-visible {
   outline: 2px solid var(--red);
   outline-offset: 3px;
+}
+
+/* For screen readers only. */
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+#ui-layer:not(.in-match) #table-words {
+  display: none;
+}
+/* The hand's buttons lie over its cards, unseen. Mouse and fingers go through them to the cards, and the card
+   with the focus is marked on the table itself (Card.setFocused). */
+#hand-cards button {
+  position: absolute;
+  margin: 0;
+  padding: 0;
+  opacity: 0;
+  pointer-events: none;
 }
 
 /* ------------------------------------------------------------- the seal */
@@ -113,7 +140,7 @@ body {
   inset: 0;
   display: grid;
   place-items: center;
-  border-radius: 6px;
+  border-radius: 8% / 5.4%; /* the table's cards: game/CardShape.ts */
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
   line-height: 1;
@@ -181,6 +208,7 @@ body {
 
 /* ------------------------------------------------------------- top bar */
 
+/* The sides are as wide as each other where there's room, so the score keeps over the partner and the hand. */
 #top-bar {
   position: absolute;
   top: calc(6px + env(safe-area-inset-top));
@@ -188,7 +216,7 @@ body {
   right: calc(12px + env(safe-area-inset-right));
   z-index: 47;
   display: grid;
-  grid-template-columns: 44px minmax(0, 1fr) 72px;
+  grid-template-columns: minmax(44px, 1fr) auto minmax(72px, 1fr);
   column-gap: 8px;
   align-items: start;
   pointer-events: none;
@@ -245,7 +273,7 @@ body {
   text-align: right;
   font-size: 15px;
   font-weight: 600;
-  font-variant-numeric: lining-nums tabular-nums;
+  font-variant-numeric: tabular-nums;
   color: var(--red);
 }
 .pip-row.them .pip-number {
@@ -256,7 +284,7 @@ body {
   grid-template-columns: auto minmax(64px, 1fr) auto;
   align-items: center;
   gap: 6px;
-  width: min(210px, 100%);
+  width: clamp(116px, calc(100vw - 184px), 206px); /* what the bar's sides leave it */
   color: var(--ink);
 }
 #hand-progress svg {
@@ -284,10 +312,10 @@ body {
   white-space: nowrap;
 }
 .hp-num.us {
-  color: rgba(163, 60, 46, 0.78);
+  color: rgba(163, 60, 46, 0.88);
 }
 .hp-num.them {
-  color: rgba(47, 88, 120, 0.78);
+  color: rgba(47, 88, 120, 0.88);
 }
 .hp-num.bidder {
   font-weight: 700;
@@ -309,7 +337,7 @@ body {
 .hp-goal {
   font-size: 10.5px;
   font-weight: 500;
-  opacity: 0.6;
+  opacity: 0.9;
 }
 #contract {
   grid-column: 3;
@@ -345,7 +373,7 @@ body {
   place-items: center;
   width: 30px;
   height: 44px;
-  border-radius: 3px;
+  border-radius: 8% / 5.4%; /* the table's cards: game/CardShape.ts */
   background-color: var(--paper);
   background-size: cover;
   background-position: center;
@@ -380,7 +408,7 @@ body {
   box-sizing: border-box;
   color: var(--ink);
   background: var(--paper);
-  border: 1px solid rgba(59, 47, 42, 0.22);
+  border: 1px solid var(--line);
   border-radius: 10px;
   box-shadow: 0 10px 26px rgba(59, 47, 42, 0.18);
   pointer-events: auto;
@@ -437,9 +465,6 @@ body {
 .menu-row:disabled {
   opacity: 0.55;
   cursor: default;
-}
-.menu-row.hidden {
-  display: none;
 }
 #sound-button .sound-icon {
   display: block;
@@ -512,8 +537,8 @@ body {
   font-weight: 600;
   opacity: 1;
 }
-/* The last seconds before the server plays a card for us. */
-#status-line.your-turn[data-clock]::after {
+/* The last seconds before the server bids, chooses or plays a card for us. */
+#status-line[data-clock]::after {
   content: " · " attr(data-clock);
   color: var(--red);
   font-variant-numeric: tabular-nums;
@@ -544,9 +569,6 @@ body {
   padding: 3px;
   border-radius: 30px;
 }
-#emote-strip.hidden {
-  display: none;
-}
 #emote-strip button {
   width: 40px;
   height: 40px;
@@ -572,12 +594,11 @@ body {
   padding: 12px;
   pointer-events: auto;
   background: var(--paper);
-  border: 1px solid rgba(59, 47, 42, 0.22);
+  border: 1px solid var(--line);
   border-radius: 10px;
   box-shadow: 0 10px 26px rgba(59, 47, 42, 0.18);
-}
-#arrange-panel::after {
-  display: none;
+  /* off the hand it arranges, where it would lie on it (UiOverlay's keepOffCards) */
+  translate: 0 calc(-1 * var(--arrange-rise, 0px));
 }
 #arrange-panel button.selected {
   background: rgba(163, 60, 46, 0.09);
@@ -664,22 +685,27 @@ body {
   transition-duration: 120ms;
 }
 
-/* A long name takes a second line, rather than losing its end or leaving the screen.
-   The side seats have little room; the partner has the width of the table. */
+/* A long name takes a second line, rather than losing its end or leaving the screen. It breaks between words:
+   fitNames (fitName.ts) makes a word that is too wide smaller. The padding is for the tall letters of some
+   scripts, which a line this close would cut. */
+#seat-list .player-display-name,
+.seat-name-label .player-display-name {
+  margin: -4px 0;
+  padding: 4px 0;
+  white-space: normal;
+}
+.seat-name-label .player-display-name {
+  line-height: 1.05;
+}
+/* The side seats have little room; the partner has the width of the table. */
 #seat-label-1 .player-copy,
 #seat-label-3 .player-copy {
   width: max-content;
   max-width: 120px;
 }
-#seat-label-1 .player-display-name,
-#seat-label-3 .player-display-name {
-  overflow: visible;
-  line-height: 1.05;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
 #seat-label-2 .player-copy {
-  max-width: min(260px, calc(100vw - 24px));
+  width: max-content;
+  text-align: left;
 }
 /* Where a prompt can't fit between the seats and the hand they make room, until it closes. */
 #seat-label-1,
@@ -748,6 +774,7 @@ body {
 #trick-outcome {
   top: var(--table-middle, 46%);
   z-index: 26;
+  text-wrap: balance;
 }
 
 #table-moment {
@@ -801,14 +828,22 @@ body {
 
 /* -------------------------------------------------------- bid and trump */
 
-/* The bid is a decision, not a form. The scale runs from the safe end to the bold one: the low bids are
-   quiet ink, and every step past 19 carries more of the seal's red. What's chosen sits in a seal of its
-   own, in ink while it's safe and in red once it's bold, and pressing the seal bids it. */
+/* One line (who holds the bid, and Pass) over the numbers, in one row or in two even ones. The numbers give
+   it its width, and it is never too narrow for a long name: what the line says doesn't change its size. */
 #bid-panel {
+  --across: var(--bids-in-two-rows);
+  --chip: 44px;
+  --chip-gap: 4px;
+  --frame: 22px; /* its padding and border, both sides */
+  --least: 360px;
   bottom: max(310px, calc(30 * var(--vh) + 100px));
   z-index: 25;
-  width: min(680px, calc(100vw - 24px));
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
   box-sizing: border-box;
+  width: max(min(var(--least), calc(100vw - 8px)), calc(var(--across) * (var(--chip) + var(--chip-gap)) - var(--chip-gap) + var(--frame)));
   padding: 8px 10px 10px;
   background: rgba(253, 250, 243, 0.95);
   animation: prompt-in 200ms ease-out both;
@@ -822,151 +857,55 @@ body {
   from { opacity: 0; transform: translate(-50%, 10px); }
   to { opacity: 1; transform: translate(-50%, 0); }
 }
-.bid-match-pill {
-  display: inline-block;
-  margin: 0 auto 7px;
-  padding: 3px 10px;
-  border-radius: 999px;
-  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  font-variant-numeric: tabular-nums;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--ink-soft);
-  background: rgba(59, 47, 42, 0.055);
-  border: 1px solid rgba(59, 47, 42, 0.12);
-}
-.bid-match-pill.hidden {
-  display: none;
-}
-.bid-match-pill .us {
-  color: var(--red);
-  font-weight: 600;
-}
-.bid-match-pill .them {
-  color: var(--indigo);
-  font-weight: 600;
-}
-.bid-match-pill .goal.match-point {
-  color: var(--red);
-  font-weight: 600;
-}
-#bid-head {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 8px;
-}
-#bid-context {
+#bid-label {
+  display: flex;
+  flex: 1;
   min-width: 0;
-  text-align: left;
-  line-height: 1.15;
-}
-#bid-panel #bid-label {
-  font-size: 18px;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  min-height: 44px; /* the opener has no Pass beside it */
+  align-items: center;
+  font-size: 20px;
+  white-space: pre;
 }
 #bid-label strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-weight: 600;
-}
-#bid-stakes {
-  margin-top: 2px;
-  font-size: 14px;
-  color: var(--ink-soft);
-  white-space: nowrap;
-}
-#bid-stakes b {
-  font-weight: 600;
-  color: var(--ink);
-}
-#bid-panel.bold #bid-stakes b {
-  color: var(--red);
-}
-/* After a touch picks a bid: a second touch on it bids. */
-.bid-confirm-hint {
-  color: var(--red);
-  font-style: italic;
 }
 #bid-panel #bid-pass {
-  justify-self: end;
   min-width: 76px;
   min-height: 44px;
   margin: 0;
   padding: 0 16px;
   font-size: 20px;
-  background: transparent;
   border: 1.5px solid rgba(59, 47, 42, 0.45);
   border-radius: 22px;
 }
-#bid-panel #bid-pass.hidden {
-  display: none;
-}
-/* The scale. --heat runs from 0 at the safe end to 1 at 28. */
 #bid-chips {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  flex-basis: 100%;
+  grid-template-columns: repeat(var(--across), var(--chip));
   justify-content: center;
-  gap: 4px;
+  gap: var(--chip-gap);
 }
 #bid-panel .bid-chip {
-  --heat: 0;
-  --tone: color-mix(in srgb, var(--red) calc(var(--heat) * 100%), var(--ink));
-  position: relative;
-  width: 44px;
   height: 48px;
   margin: 0;
-  padding: 0 0 4px;
+  padding: 0;
   font-size: 22px;
+  font-variant-numeric: tabular-nums;
   letter-spacing: 0;
-  color: var(--tone);
+  color: var(--ink);
   background: var(--paper);
-  border: 1.5px solid color-mix(in srgb, var(--tone) calc(35% + var(--heat) * 30%), transparent);
-  border-radius: 6px 8px 5px 7px;
+  border: 1.5px solid rgba(59, 47, 42, 0.35);
+  border-radius: 7px;
   transition: none;
 }
-#bid-panel .bid-chip.safe {
-  color: var(--ink-soft);
-}
-/* An ink foot under each bid, heavier the bolder it is. */
-#bid-panel .bid-chip::after {
-  content: "";
-  position: absolute;
-  left: 22%;
-  right: 22%;
-  bottom: 6px;
-  height: calc(1.5px + var(--heat) * 3.5px);
-  border-radius: 2px 3px 1px 3px;
-  background: currentColor;
-  opacity: 0.55;
-}
-/* Where the stakes double: a brush mark between 19 and 20. */
-#bid-panel .bid-chip.doubles {
-  margin-left: 9px;
-}
-#bid-panel .bid-chip.doubles::before {
-  content: "";
-  position: absolute;
-  left: -8px;
-  top: 8px;
-  bottom: 8px;
-  width: 2px;
-  border-radius: 1px;
-  background: var(--red);
-  opacity: 0.5;
-}
 #bid-panel .bid-chip:hover {
-  color: var(--tone);
   background: var(--paper-mid);
-  border-color: var(--tone);
+  border-color: var(--ink);
 }
 #bid-panel .bid-chip[aria-pressed="true"] {
   color: var(--paper);
-  background: var(--tone);
-  border-color: var(--tone);
-  transform: rotate(-3deg);
-}
-#bid-panel .bid-chip.safe[aria-pressed="true"] {
   background: var(--ink);
   border-color: var(--ink);
 }
@@ -1076,19 +1015,16 @@ body {
   box-sizing: border-box;
   width: min(460px, calc(100vw - 28px));
   max-height: calc(100 * var(--vh) - 16px);
-  overflow-y: auto;
   padding: 26px 22px;
   transform: translate(-50%, -50%);
   background: radial-gradient(closest-side, rgba(253, 250, 243, 0.97) 62%, rgba(253, 250, 243, 0));
   border: none;
   box-shadow: none;
   display: grid;
+  grid-template-columns: minmax(0, auto); /* never wider than the panel */
   justify-items: center;
   gap: 10px;
   touch-action: pan-y;
-}
-#result-panel.hidden {
-  display: none;
 }
 #result-title {
   font-size: 48px;
@@ -1099,18 +1035,10 @@ body {
 #result-seal:empty {
   display: none;
 }
-#result-panel.match #result-seal {
-  font-size: 40px;
-  padding: 10px 20px 12px;
-}
 #result-detail {
   font-size: 24px;
   line-height: 1.2;
   white-space: pre-line;
-}
-#result-panel.match #result-detail {
-  font-size: 19px;
-  color: var(--ink-soft);
 }
 #result-delta {
   font-size: 44px;
@@ -1136,29 +1064,6 @@ body {
 }
 #result-note:empty {
   display: none;
-}
-#result-panel.match #result-note {
-  font-size: 19px;
-}
-#result-hands {
-  display: flex;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-#result-hands .hand-chip {
-  font-size: 16px;
-  padding: 2px 10px;
-  border-radius: 999px;
-  border: 1px solid rgba(59, 47, 42, 0.3);
-}
-#result-hands .hand-chip.gain {
-  color: var(--green);
-  border-color: rgba(47, 96, 53, 0.5);
-}
-#result-hands .hand-chip.loss {
-  color: var(--red);
-  border-color: rgba(163, 60, 46, 0.45);
 }
 #result-panel #next-hand {
   min-height: 46px;
@@ -1209,10 +1114,6 @@ body {
   pointer-events: none;
   z-index: 4;
 }
-#kintsugi-fx.hidden,
-#kintsugi-hero.hidden {
-  display: none;
-}
 #kintsugi-hero {
   position: relative;
   width: 248px;
@@ -1221,6 +1122,14 @@ body {
   place-items: center;
   cursor: pointer;
   z-index: 2;
+}
+/* A window just too low for all of it: a smaller hero keeps Home on the panel under the box for a name. Lower
+   still, on their side, phones have a layout of their own. */
+@media (max-height: 599.49px) {
+  #kintsugi-hero {
+    margin: -34px -26px;
+    transform: scale(0.72);
+  }
 }
 .ks-rays {
   position: absolute;
@@ -1242,9 +1151,6 @@ body {
     ksRaysIn 600ms ease 180ms forwards,
     ksRaysSpin 32s linear infinite;
   pointer-events: none;
-}
-.ks-rays.hidden {
-  display: none;
 }
 .ks-fan-cards {
   position: absolute;
@@ -1382,9 +1288,6 @@ body {
   overflow: hidden;
   pointer-events: none;
 }
-.ks-medallion-sheen.hidden {
-  display: none;
-}
 .ks-medallion-sheen::after {
   content: "";
   position: absolute;
@@ -1412,6 +1315,7 @@ body {
   font-weight: 700;
   letter-spacing: 0.5px;
   line-height: 1;
+  white-space: nowrap;
   padding-bottom: 4px;
   background: linear-gradient(180deg, #fff6da 0%, #e7bf6c 55%, #b8872f 100%);
   -webkit-background-clip: text;
@@ -1419,6 +1323,10 @@ body {
   filter: drop-shadow(0 2px 4px rgba(34, 14, 10, 0.45));
   opacity: 0;
   animation: ksScorePunch 340ms cubic-bezier(0.22, 1.2, 0.36, 1) 320ms forwards;
+}
+/* A minus sign takes the room a smaller size gives back: the score keeps inside the disc's gold edge. */
+.ks-score-text.below-zero {
+  font-size: 34px;
 }
 .ks-score-text.loss {
   background: linear-gradient(180deg, #f7efe2 0%, #d5c7b2 100%);
@@ -1453,9 +1361,6 @@ body {
   min-height: 62px;
   display: grid;
   place-items: center;
-}
-#result-standings.hidden {
-  display: none;
 }
 .ks-rank-placeholder {
   font-size: 15px;
@@ -1579,13 +1484,9 @@ body {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 4px;
   margin-top: 10px;
   opacity: 0;
   animation: ksFadeUp 400ms cubic-bezier(0.22, 1, 0.36, 1) 680ms forwards;
-}
-#match-actions.hidden {
-  display: none;
 }
 #result-panel #play-again {
   min-width: 180px;
@@ -1605,7 +1506,7 @@ body {
   filter: brightness(1.06);
 }
 #result-panel #go-home {
-  min-height: 36px;
+  min-height: 44px;
   margin: 0;
   padding: 4px 16px;
   font-size: 20px;
@@ -1692,59 +1593,29 @@ body {
   to { stroke-dashoffset: 0; }
 }
 
-.reduced-motion #kintsugi-hero *,
-.reduced-motion #result-panel.match #result-title,
-.reduced-motion #match-actions,
-.reduced-motion .ks-rank-coin,
-.reduced-motion .ks-rank-nums,
-.reduced-motion .ks-pts-gain,
-.reduced-motion .ks-rank-sub {
+.reduce-motion #result-panel.match,
+.reduce-motion #result-panel.match *,
+.reduce-motion #result-panel.match *::before,
+.reduce-motion #result-panel.match *::after {
   animation: none !important;
+}
+.reduce-motion #kintsugi-hero *,
+.reduce-motion #result-panel.match #result-title,
+.reduce-motion #match-actions,
+.reduce-motion .ks-rank-coin,
+.reduce-motion .ks-rank-nums,
+.reduce-motion .ks-pts-gain,
+.reduce-motion .ks-rank-sub {
   opacity: 1 !important;
 }
-.reduced-motion .ks-card-slot.left {
+.reduce-motion .ks-card-slot.left {
   transform: translate(-36px, -2px) rotate(-16deg) !important;
 }
-.reduced-motion .ks-card-slot.right {
+.reduce-motion .ks-card-slot.right {
   transform: translate(36px, 0px) rotate(15deg) !important;
 }
-.reduced-motion .ks-brush-path {
+.reduce-motion .ks-brush-path {
   stroke-dashoffset: 0 !important;
-}
-#bid-stakes {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-}
-.bid-stakes-pill {
-  display: inline-block;
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  font-variant-numeric: tabular-nums;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--ink-soft);
-  background: rgba(59, 47, 42, 0.08);
-  border: 1px solid rgba(59, 47, 42, 0.2);
-}
-#bid-panel.bold .bid-stakes-pill {
-  color: var(--red);
-  background: rgba(163, 60, 46, 0.12);
-  border-color: rgba(163, 60, 46, 0.35);
-}
-#result-pts {
-  display: inline-block;
-  margin-top: 2px;
-  padding: 2px 10px;
-  border-radius: 999px;
-  font-size: 14px;
-  font-weight: 600;
-  letter-spacing: 0.3px;
-  color: #705421;
-  background: rgba(133, 104, 50, 0.14);
-  border: 1px solid rgba(133, 104, 50, 0.42);
 }
 .name-claim {
   display: flex;
@@ -1787,12 +1658,6 @@ body {
   font-style: italic;
   color: var(--green);
 }
-.standings-you-wrap {
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
 .standings-you-row {
   display: flex;
   align-items: center;
@@ -1802,25 +1667,6 @@ body {
   font-size: 18px;
   font-style: italic;
   opacity: 0.65;
-}
-#result-team {
-  display: flex;
-  gap: 6px;
-}
-.team-ring {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 96px;
-  height: 96px;
-  background: url("/textures/enso.webp") center / contain no-repeat;
-  font-size: 38px;
-  line-height: 1;
-}
-.team-ring.human {
-  font-weight: 600;
-  font-size: 34px;
-  color: var(--red);
 }
 
 /* ----------------------------------------------------- the home table */
@@ -1988,6 +1834,7 @@ body {
   justify-items: center;
   flex: none;
   gap: 0;
+  margin-bottom: 8px;
   font-size: 14px;
   color: var(--ink-soft);
 }
@@ -2022,17 +1869,31 @@ body {
   border-radius: 0;
   outline: none;
 }
+/* As wide as a long name needs. */
+@supports (field-sizing: content) {
+  #player-name {
+    field-sizing: content;
+    width: auto;
+    min-width: 224px;
+    max-width: min(330px, calc(100vw - 32px));
+  }
+}
+/* The red line is the frame here: one round the box would lie on the ring above it. */
+#ui-layer #player-name:focus-visible {
+  outline: none;
+}
 #player-name:focus,
 #player-name.invalid {
   border-bottom-color: var(--red);
-  border-bottom-width: 2px;
+  box-shadow: 0 1.5px 0 var(--red);
 }
 #player-name.invalid::placeholder {
   color: var(--red);
   opacity: 0.85;
 }
+/* Clear of the red line under the name, and of the button below. */
 #name-error {
-  margin-top: 2px;
+  margin: 0 0 6px;
   font-size: 14px;
   color: var(--red);
   text-align: center;
@@ -2050,24 +1911,9 @@ body {
   gap: 10px;
   width: min(340px, 100%);
 }
-#join-link {
-  width: 100%;
-  min-height: 46px;
-  padding: 6px 14px;
-  font: inherit;
-  font-size: 20px;
-  font-weight: 600;
-  color: var(--ink);
-  background: var(--paper);
-  border: 1.5px solid var(--red);
-  border-radius: 6px;
-  cursor: pointer;
-  line-height: 1.15;
-  overflow-wrap: anywhere;
-}
 /* Under the join button: how full the table is, or, in its place, why the link's table can't be joined. */
 #join-note {
-  margin: -4px 0 4px;
+  margin: 0 0 4px;
   font-size: 17px;
   font-style: italic;
   line-height: 1.3;
@@ -2085,46 +1931,80 @@ body {
   cursor: default;
   opacity: 0.6;
 }
+/* The big buttons, cut from paper by hand. The rough edge is on a layer of its own, behind the words: on an
+   ordinary screen it would tear the letters too. */
+#join-link,
 #play-online,
 #friends-button,
 #create-button,
-#start-game {
+#start-game,
+#search-bots-now {
+  --face: var(--red);
+  --edge: var(--red-dark);
+  --edge-height: 5px;
+  --tilt: -1.4deg;
   position: relative;
   width: 100%;
-  height: 72px;
+  height: 62px;
+  margin: 0;
   font: inherit;
-  font-size: 34px;
+  font-size: 28px;
   font-weight: 600;
   color: var(--paper);
-  background: var(--red);
+  background: none;
   border: none;
   border-radius: 12px 17px 11px 15px;
-  box-shadow: 0 5px 0 var(--red-dark);
-  filter: url(#rough);
-  transform: rotate(-1.4deg);
+  transform: rotate(var(--tilt));
   cursor: pointer;
 }
+#join-link::before,
+#play-online::before,
+#friends-button::before,
+#create-button::before,
+#start-game::before,
+#search-bots-now::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--face);
+  border-radius: inherit;
+  box-shadow: 0 var(--edge-height) 0 var(--edge);
+  filter: url(#rough);
+}
+#join-link:active:not(:disabled),
 #play-online:active,
-#create-button:active {
-  transform: rotate(-1.4deg) translateY(4px);
-  box-shadow: 0 1px 0 var(--red-dark);
+#friends-button:active,
+#create-button:active,
+#search-bots-now:active:not(:disabled) {
+  --edge-height: 1px;
+  transform: rotate(var(--tilt)) translateY(4px);
 }
 /* Online is the headline; friends is just as easy to reach, in ink rather than red. */
-#friends-button {
-  background: var(--ink);
-  box-shadow: 0 5px 0 #241c18;
-  transform: rotate(1.1deg);
-}
-#friends-button:active {
-  transform: rotate(1.1deg) translateY(4px);
-  box-shadow: 0 1px 0 #241c18;
-}
-#play-online,
 #friends-button,
-#create-button {
-  height: 62px;
-  font-size: 28px;
-  margin: 0;
+#search-bots-now {
+  --face: var(--ink);
+  --edge: #241c18;
+}
+#friends-button {
+  --tilt: 1.1deg;
+}
+/* As tall as the table's name needs. */
+#join-link {
+  height: auto;
+  min-height: 58px;
+  padding: 6px 16px 8px;
+  font-size: 24px;
+  line-height: 1.1;
+  overflow-wrap: anywhere;
+}
+/* Joining is what somebody with an invitation came for, so the other ways to play are quieter then. */
+#home-actions:has(#join-link:not(.hidden)) :is(#play-online, #friends-button, #create-button) {
+  --face: var(--paper-dark);
+  --edge: #b9a893;
+  height: 50px;
+  font-size: 24px;
+  color: var(--ink);
 }
 /* The drop shadow and the opposite tilts eat most of the column's gap, so give this pair its own. */
 #play-online + #friends-button {
@@ -2138,10 +2018,6 @@ body {
   align-items: center;
   gap: 10px;
   width: 100%;
-}
-#home-choices.hidden,
-#friends-setup.hidden {
-  display: none;
 }
 #friends-title {
   font-size: 22px;
@@ -2277,9 +2153,6 @@ body {
     radial-gradient(120% 75% at 50% 30%, var(--paper) 0, var(--paper-mid) 60%, var(--paper-dark) 100%);
   touch-action: pan-y;
 }
-#lobby-panel.hidden {
-  display: none;
-}
 #lobby-head {
   flex: none;
   max-width: calc(100% - 120px);
@@ -2309,6 +2182,7 @@ body {
   border-radius: 50%;
 }
 #seat-list {
+  --ring-up: 56px; /* half a seat with one line under its name */
   position: absolute;
   inset: 0;
   margin: 0;
@@ -2335,6 +2209,11 @@ body {
 #seat-list li.seat-view-1 { left: calc(100% - 56px); top: 50%; }
 #seat-list li.seat-view-2 { left: 50%; top: 18%; }
 #seat-list li.seat-view-3 { left: 56px; top: 50%; }
+/* Held by the ring, not by the middle of the seat: whatever is under them, the two stay level. */
+#seat-list li.seat-view-1,
+#seat-list li.seat-view-3 {
+  transform: translate(-50%, calc(-1 * var(--ring-up)));
+}
 #seat-list .player-identity {
   display: grid;
   justify-items: center;
@@ -2370,11 +2249,6 @@ body {
   gap: 5px;
   max-width: 100%;
 }
-#seat-list .player-display-name {
-  overflow: visible;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
 #seat-list .bot-tag {
   border: none;
   padding: 0;
@@ -2386,6 +2260,10 @@ body {
 #seat-list .seat-label {
   font-size: 14px;
   color: var(--ink-soft);
+}
+/* Their connection dropped, and their seat is kept. */
+#seat-list .away-seat .player-identity {
+  opacity: 0.45;
 }
 /* A finger's width to press; what shows is the small coin in the middle. */
 #seat-list .kick-button {
@@ -2480,7 +2358,6 @@ body {
 }
 #start-game {
   height: 64px;
-  margin: 0;
   font-size: 29px;
 }
 /* The pulse is its own layer: the button itself stays still enough to press. */
@@ -2497,21 +2374,23 @@ body {
   from { transform: scale(1); opacity: 0.9; }
   to { transform: scale(1.12, 1.3); opacity: 0; }
 }
-#lobby-panel #start-game:hover:not(:disabled) {
-  background: #8d3226;
+#start-game:hover:not(:disabled) {
+  --face: #8d3226;
 }
-#lobby-panel #start-game:disabled {
+#start-game:disabled {
   color: var(--ink-soft);
   background: var(--paper);
   border: 1px dashed rgba(59, 47, 42, 0.4);
-  box-shadow: none;
-  filter: none;
-  opacity: 1;
   font-size: 24px;
   cursor: default;
 }
+#start-game:disabled::before {
+  display: none;
+}
+/* Clear of the button's lower edge and of the ring that pulses from it. */
 #lobby-hint {
   min-height: 20px;
+  margin-top: 8px;
   font-size: 16px;
   text-align: center;
   color: var(--ink-soft);
@@ -2572,9 +2451,6 @@ body {
     radial-gradient(120% 75% at 50% 30%, var(--paper) 0, var(--paper-mid) 60%, var(--paper-dark) 100%);
   pointer-events: auto;
   touch-action: pan-y;
-}
-#search-panel.hidden {
-  display: none;
 }
 #search-head {
   flex: none;
@@ -2685,7 +2561,7 @@ body {
   top: 50%;
   display: grid;
   justify-items: center;
-  width: 150px;
+  width: min(150px, calc(100% - 192px)); /* between what the side seats say */
   transform: translate(-50%, -50%);
   text-align: center;
 }
@@ -2719,25 +2595,9 @@ body {
   color: var(--ink-soft);
 }
 #search-bots-now {
-  position: relative;
-  width: 100%;
+  --tilt: -0.8deg;
   height: 60px;
-  margin: 0;
-  font: inherit;
   font-size: 27px;
-  font-weight: 600;
-  color: var(--paper);
-  background: var(--ink);
-  border: none;
-  border-radius: 12px 17px 11px 15px;
-  box-shadow: 0 5px 0 #241c18;
-  filter: url(#rough);
-  transform: rotate(-0.8deg);
-  cursor: pointer;
-}
-#search-bots-now:active:not(:disabled) {
-  transform: rotate(-0.8deg) translateY(4px);
-  box-shadow: 0 1px 0 #241c18;
 }
 #search-bots-now:disabled {
   opacity: 0.7;
@@ -2764,7 +2624,10 @@ body {
 }
 
 /* A short window, or a phone on its side: the table on the left, the rest beside it. */
-@media (max-height: 740px) and (min-width: 600px), (max-height: 550px) and (orientation: landscape) {
+/* On a scaled or zoomed screen a window can be a fraction of a pixel wider or taller than a whole number. One
+   layout ends at .49 and the next starts at .5, where innerWidth rounds too, so each window gets one of them,
+   and the one TableLayout picks. */
+@media (max-height: 740px) and (min-width: 599.5px), (max-height: 550.49px) and (orientation: landscape) {
   #search-panel {
     display: grid;
     grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
@@ -2835,7 +2698,7 @@ body {
   }
 }
 /* A short phone held upright: the seats come in closer. */
-@media (orientation: portrait) and (max-width: 599px) and (max-height: 739px) {
+@media (orientation: portrait) and (max-width: 599.49px) and (max-height: 739px) {
   #search-panel {
     padding-top: 6px;
   }
@@ -2878,35 +2741,19 @@ body {
 
 /* -------------------------------------------------------------- phones */
 
-@media (max-width: 700px) {
-  /* Seven bids to a row wherever they stay a finger wide: the prompt has only the
-     gap over the hand, and the seal's row and two rows of bids fit it. */
+@media (max-width: 700.49px) {
+  /* Seven numbers across a phone, each a finger wide. */
   #bid-panel {
+    --chip-gap: 3px;
+    --frame: 14px;
+    --least: 320px;
+    --chip: min(48px, calc((100vw - 4px - var(--frame) + var(--chip-gap)) / var(--across) - var(--chip-gap)));
     bottom: calc(31 * var(--vh));
-    width: calc(100vw - 8px);
+    gap: 5px;
     padding: 5px 6px 7px;
   }
-  #bid-head {
-    gap: 6px;
-    margin-bottom: 6px;
-  }
-  #bid-panel #bid-label {
-    font-size: 16px;
-  }
-  #bid-stakes {
-    font-size: 13px;
-  }
-  #bid-panel #bid-pass {
-    min-width: 64px;
-    padding: 0 12px;
-  }
-  #bid-chips {
-    gap: 3px;
-  }
   #bid-panel .bid-chip {
-    width: clamp(40px, calc((100vw - 52px) / 7), 50px);
     height: 46px;
-    font-size: 21px;
   }
   #trump-panel {
     bottom: calc(32 * var(--vh));
@@ -2956,22 +2803,14 @@ body {
   #result-panel .seal.big {
     font-size: 58px;
   }
-  .team-ring {
-    width: 84px;
-    height: 84px;
-    font-size: 32px;
-  }
-  #result-title {
-    font-size: 42px;
-  }
 }
 
 /* Wider screens have room for the score on one line, which also keeps it clear
    of the partner's seat in short windows. */
-@media (min-width: 701px) {
+@media (min-width: 700.5px) {
   #top-bar {
     top: calc(10px + env(safe-area-inset-top));
-    grid-template-columns: 44px minmax(0, 1fr) 96px;
+    grid-template-columns: minmax(44px, 1fr) auto minmax(96px, 1fr);
   }
   #score-display {
     display: flex;
@@ -2987,13 +2826,16 @@ body {
     left: calc(16px + env(safe-area-inset-left));
     right: calc(16px + env(safe-area-inset-right));
   }
-  /* Narrow but tall windows: the prompt stays between the calls at each side. */
-  #bid-panel {
-    width: min(680px, max(calc(100vw - 440px), min(420px, calc(100vw - 390px))));
-  }
   /* The fan is taller here, and its top card is what this asks about. */
   #expose-button {
     bottom: calc(34 * var(--vh) + 8px);
+  }
+}
+
+/* All the numbers in one row, where that stays between the calls at each side. */
+@media (min-width: 1082px), (min-width: 832px) and (max-height: 550.49px) and (orientation: landscape) {
+  #bid-panel {
+    --across: var(--bids);
   }
 }
 
@@ -3003,7 +2845,7 @@ body {
    it, so their card can lie just under the ring and read as theirs, rather than
    down in the middle of the trick under their name. (Phones held sideways set
    their own offsets below.) */
-@media (min-width: 701px) {
+@media (min-width: 700.5px) {
   #seat-label-2 .player-copy {
     top: calc(50% - 22px);
     left: calc(50% + 54px);
@@ -3025,22 +2867,14 @@ body {
   }
 }
 
-@media (max-width: 700px) {
+@media (max-width: 700.49px) {
   /* Held from below, so a long name wraps upwards, clear of the tag under it. */
   #seat-label-2 .player-copy {
     top: auto;
     bottom: 50%;
     left: calc(50% + 41px);
-    /* as wide as the name, up to the edge: "anywhere" would otherwise shrink it to one letter a line */
-    width: max-content;
     max-width: calc(50vw - 52px);
     transform: none;
-  }
-  #seat-label-2 .player-display-name {
-    overflow: visible;
-    line-height: 1.05;
-    white-space: normal;
-    overflow-wrap: anywhere;
   }
   #seat-label-2 .partner-tag {
     top: calc(50% + 3px);
@@ -3059,15 +2893,15 @@ body {
 
 /* -------------------------------------- short windows, phones held sideways */
 
-@media (max-height: 550px) and (orientation: landscape) {
+@media (max-height: 550.49px) and (orientation: landscape) {
   #top-bar {
     top: calc(4px + env(safe-area-inset-top));
-    grid-template-columns: 44px minmax(0, 1fr) 170px;
   }
   /* The cross has no room for it here: it goes between the partner and their card, so it is a phone's size. */
   #trick-outcome {
     padding: 6px 14px;
     font-size: 17px;
+    border-radius: 18px; /* round ends on one line, and still a box on two */
   }
   /* One line, under the partner's ring. */
   #score-display {
@@ -3102,18 +2936,28 @@ body {
   .hp-goal {
     font-size: 10px;
   }
-  #contract {
-    grid-template-columns: auto auto;
-    align-items: center;
-    column-gap: 6px;
-  }
+  /* Whose bid it is goes beside the bid where both sides of the bar have room for that, and under it where not.
+     Two short lines rather than a long one, which would reach the partner's name. */
   #contract-whose {
-    grid-column: 1;
-    grid-row: 1;
     max-width: 96px;
   }
-  #contract-marks {
-    grid-column: 2;
+  @media (min-width: 700.5px) {
+    #top-bar {
+      grid-template-columns: minmax(44px, 1fr) auto minmax(max-content, 1fr);
+    }
+    #contract {
+      grid-template-columns: auto auto;
+      justify-content: end;
+      align-items: center;
+      column-gap: 6px;
+    }
+    #contract-whose {
+      grid-column: 1;
+      grid-row: 1;
+    }
+    #contract-marks {
+      grid-column: 2;
+    }
   }
   .mini-card {
     width: 26px;
@@ -3220,26 +3064,18 @@ body {
   }
   /* Under the partner's ring, between the calls at each side. */
   #bid-panel {
+    --chip: 40px;
+    --chip-gap: 3px;
+    --frame: 14px;
+    --least: 300px;
     top: calc(clamp(72px, 20 * var(--vh), 88px) + 38px);
     bottom: auto;
-    width: min(620px, calc(100vw - 252px));
+    gap: 4px;
     padding: 4px 6px 6px;
   }
-  .bid-match-pill {
-    margin-bottom: 4px;
-    padding: 2px 8px;
-    font-size: 11px;
-  }
-  #bid-head {
-    gap: 8px;
-    margin-bottom: 4px;
-  }
   #bid-panel #bid-label {
-    font-size: 16px;
-  }
-  #bid-stakes {
-    margin-top: 0;
-    font-size: 13px;
+    min-height: 40px;
+    font-size: 18px;
   }
   #bid-panel #bid-pass {
     min-width: 64px;
@@ -3247,13 +3083,9 @@ body {
     padding: 0 12px;
     font-size: 18px;
   }
-  #bid-panel #bid-chips {
-    gap: 3px;
-  }
   #bid-panel .bid-chip {
-    width: 40px;
     height: 42px;
-    font-size: 19px;
+    font-size: 20px;
   }
   #trump-panel {
     top: calc(clamp(72px, 20 * var(--vh), 88px) + 36px);
@@ -3300,17 +3132,18 @@ body {
   #leaderboard-list {
     margin-bottom: 6px;
   }
-  #expose-button {
-    left: auto;
-    right: calc(66px + env(safe-area-inset-right));
-    bottom: calc(8px + env(safe-area-inset-bottom));
-    padding: 6px 12px;
-    font-size: 16px;
-    transform: none;
+  /* Just above the hand, where our own card goes once it's played: no raised card reaches it, and the
+     table keeps the others' cards off it (GameState.ts's layTrick). */
+  #expose-button,
+  #play-hint {
+    bottom: calc(100 * var(--vh) - var(--raised-top) + 11px);
     translate: none;
   }
-  #expose-button:active {
-    transform: translateY(2px);
+  /* the others' cards lie just above the button, so what a tap says goes beside it */
+  #expose-button:not(.hidden) ~ #play-hint {
+    left: calc(50% + 84px);
+    bottom: calc(100 * var(--vh) - var(--raised-top) + 18px);
+    transform: none;
   }
 
   /* results read across the screen rather than down it, and say whose bid it was */
@@ -3321,9 +3154,9 @@ body {
     width: min(620px, calc(100vw - 120px));
     padding: 10px 16px;
     gap: 2px 18px;
-    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-columns: auto minmax(0, auto);
     align-items: center;
-    align-content: center;
+    place-content: center;
     background: radial-gradient(closest-side, rgba(253, 250, 243, 0.97) 74%, rgba(253, 250, 243, 0));
   }
   #result-panel .seal.big {
@@ -3331,7 +3164,7 @@ body {
     font-size: 44px;
     padding: 9px 16px 11px;
   }
-  #result-panel > :not(.seal):not(#result-team):not(#kintsugi-hero):not(#kintsugi-fx) {
+  #result-panel > :not(.seal):not(#kintsugi-hero):not(#kintsugi-fx) {
     grid-column: 2;
   }
   #kintsugi-hero {
@@ -3340,21 +3173,18 @@ body {
     transform: scale(0.72);
     margin: -34px -26px;
   }
-  #result-team {
-    grid-row: 1 / span 2;
-  }
-  .team-ring {
-    width: 62px;
-    height: 62px;
-    font-size: 24px;
-  }
-  #result-panel.match #result-seal {
-    grid-row: 3 / span 2;
+  #result-title,
+  #result-panel.match #result-title {
     font-size: 30px;
-    padding: 7px 14px 9px;
   }
-  #result-title {
-    font-size: 30px;
+  /* side by side, so both keep on the screen under the box for a name */
+  #match-actions {
+    flex-direction: row;
+  }
+  #result-panel #play-again {
+    min-width: 0;
+    padding: 8px 20px;
+    white-space: nowrap;
   }
   #result-detail {
     font-size: 20px;
@@ -3374,7 +3204,7 @@ body {
 }
 
 /* The home page and lobby go side by side whenever a column won't fit. */
-@media (max-height: 740px) and (min-width: 600px), (max-height: 550px) and (orientation: landscape) {
+@media (max-height: 740px) and (min-width: 599.5px), (max-height: 550.49px) and (orientation: landscape) {
   /* The help button keeps the top right corner. */
   #start-screen {
     flex-direction: row;
@@ -3427,8 +3257,9 @@ body {
   #lobby-panel {
     display: grid;
     grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
-    column-gap: 24px;
+    /* what's beside the table sits a third of the way down, not all at the top */
+    grid-template-rows: minmax(min-content, 1fr) minmax(min-content, 2fr);
+    gap: 14px 24px;
     align-items: center;
     justify-items: center;
     padding: 6px 60px 8px 12px;
@@ -3451,6 +3282,9 @@ body {
     grid-column: 2;
     grid-row: 2;
     align-self: start;
+  }
+  #seat-list {
+    --ring-up: 45px;
   }
   #seat-list li {
     min-height: 0;
@@ -3477,7 +3311,7 @@ body {
     height: 56px;
     font-size: 26px;
   }
-  #lobby-panel #start-game:disabled {
+  #start-game:disabled {
     font-size: 21px;
   }
   /* The left of this page is all table: a message goes under the buttons instead. */
@@ -3501,6 +3335,11 @@ body {
     #lobby-hint {
       display: none;
     }
+    /* the last button keeps above the message at the foot */
+    #lobby-panel {
+      grid-template-rows: auto minmax(0, 1fr);
+      row-gap: 10px;
+    }
   }
   /* A long host's name takes the title to two lines, and the buttons under it reach the foot,
      where the message goes: while it's up, the line under the title steps aside for it. */
@@ -3522,13 +3361,21 @@ body {
     height: 50px;
     font-size: 24px;
   }
+  #join-link {
+    min-height: 50px;
+    font-size: 21px;
+  }
+  #home-actions:has(#join-link:not(.hidden)) :is(#play-online, #friends-button, #create-button) {
+    height: 44px;
+    font-size: 21px;
+  }
   #start-game {
     height: 50px;
     font-size: 24px;
   }
 }
 
-@media (orientation: portrait) and (max-width: 599px) and (max-height: 739px) {
+@media (orientation: portrait) and (max-width: 599.49px) and (max-height: 739px) {
   #home-tagline {
     display: none;
   }
@@ -3571,6 +3418,9 @@ body {
   }
   #lobby-table {
     min-height: 280px;
+  }
+  #seat-list {
+    --ring-up: 45px;
   }
   #seat-list li {
     min-height: 0;
@@ -3619,21 +3469,21 @@ body {
     padding: 12px 14px;
     gap: 6px;
   }
-  .team-ring {
-    width: 64px;
-    height: 64px;
-    font-size: 26px;
-  }
-  #result-title {
-    font-size: 32px;
-  }
   #result-panel .seal.big {
     font-size: 44px;
     padding: 9px 18px 11px;
   }
-  #result-panel.match #result-seal {
-    font-size: 32px;
-    padding: 7px 14px 9px;
+  /* room for the box that asks for a name, with both buttons still on the screen under it */
+  #result-panel.match {
+    gap: 4px;
+    padding: 10px 8px;
+  }
+  #result-panel.match #result-title {
+    font-size: 38px;
+  }
+  #kintsugi-hero {
+    margin: -34px -26px;
+    transform: scale(0.72);
   }
   #result-detail {
     font-size: 20px;
@@ -3642,13 +3492,13 @@ body {
     font-size: 34px;
   }
 }
-@media (orientation: portrait) and (max-width: 599px) and (max-height: 640px) {
+@media (orientation: portrait) and (max-width: 599.49px) and (max-height: 640px) {
   #trump-panel .suit-card {
     width: 60px;
     font-size: 34px;
   }
 }
-@media (orientation: portrait) and (max-width: 599px) and (max-height: 600px) {
+@media (orientation: portrait) and (max-width: 599.49px) and (max-height: 600px) {
   #start-screen h1 {
     font-size: 52px;
   }
@@ -3676,30 +3526,26 @@ body {
     top: calc(var(--table-middle, 46%) - 16px);
   }
 }
-/* The smallest phones on their side: three rows of bids would reach the partner, or the hand. Eight to a
-   row keeps them to two, and every bid can still be tapped. */
-@media (max-height: 340px) and (orientation: landscape),
-  (max-width: 639px) and (max-height: 370px) and (orientation: landscape) {
-  #bid-panel #bid-chips {
+/* The lowest phones on their side: smaller numbers keep two rows off the partner and the hand. */
+@media (max-height: 340px) and (orientation: landscape) {
+  /* its rows alone reach down to the hand */
+  #arrange-panel .arrange-panel-heading {
+    display: none;
+  }
+  #bid-panel {
+    --chip: 36px;
+    --chip-gap: 2px;
+    --frame: 12px;
     gap: 2px;
+    padding: 3px 5px 4px;
   }
   #bid-panel .bid-chip {
-    width: 36px;
     height: 36px;
-    font-size: 17px;
-  }
-  #bid-panel .bid-chip.doubles {
-    margin-left: 6px;
-  }
-  #bid-panel .bid-chip.doubles::before {
-    left: -5px;
-  }
-  #bid-panel #bid-pass {
-    min-height: 40px;
+    font-size: 18px;
   }
 }
 /* Not enough width for the pips at their full size beside the contract. */
-@media (max-width: 300px) {
+@media (max-width: 340px) {
   #score-pips {
     gap: 3px 5px;
   }
@@ -3713,8 +3559,30 @@ body {
   .pip-number {
     min-width: 16px;
   }
+}
+@media (max-width: 300px) {
+  #top-bar {
+    grid-template-columns: minmax(44px, 1fr) auto minmax(64px, 1fr);
+    column-gap: 6px;
+  }
+  #contract-marks {
+    gap: 4px;
+  }
+  .mini-card {
+    width: 26px;
+    height: 38px;
+    font-size: 18px;
+  }
+  .pip {
+    width: 8px;
+    height: 8px;
+  }
+  #bid-panel {
+    --chip-gap: 2px;
+    --frame: 10px;
+    padding: 5px 4px;
+  }
   #hand-progress {
-    width: 146px;
     gap: 4px;
   }
   .hp-num {
@@ -3735,40 +3603,15 @@ body {
 
 /* A low window that isn't a phone on its side. Counted up from the bottom the prompts would
    land on the partner, so they start under the partner's tag (a 112px seat line). */
-@media (min-width: 701px) and (min-height: 551px) and (max-height: 699px) {
+@media (min-width: 700.5px) and (min-height: 550.5px) and (max-height: 699px) {
   #bid-panel,
   #trump-panel {
     top: 212px;
     bottom: auto;
   }
 }
-/* The lowest of them only has room over the hand for two rows of a phone's chips. */
-@media (min-width: 701px) and (min-height: 551px) and (max-height: 599px) {
-  #bid-panel {
-    width: min(420px, calc(100vw - 300px));
-    padding: 4px 6px 6px;
-  }
-  #bid-head {
-    margin-bottom: 4px;
-  }
-  #bid-panel #bid-label {
-    font-size: 16px;
-  }
-  #bid-stakes {
-    margin-top: 0;
-    font-size: 13px;
-  }
-  #bid-panel #bid-chips {
-    gap: 3px;
-  }
-  #bid-panel .bid-chip {
-    width: 40px;
-    height: 42px;
-    font-size: 19px;
-  }
-}
 /* The hand reaches down to the bottom bar here: the status keeps to the bottom of its row, and a little under it. */
-@media (min-width: 701px) and (min-height: 551px) and (max-height: 767px) {
+@media (min-width: 700.5px) and (min-height: 550.5px) and (max-height: 767.49px) {
   /* Under the fan it would lie on the hand's shadow, so it keeps to the side of the bar, as on a
      phone on its side. */
   #status-line {
@@ -3787,89 +3630,18 @@ body {
 
 /* Whoever opens the bidding gets the opening-hand cue with their prompt up. It goes above
    the prompt, or where there's no room above it, gives way. */
-@media (min-width: 701px) and (min-height: 768px) {
+@media (min-width: 700.5px) and (min-height: 767.5px) {
   #ui-layer:has(#bid-panel:not(.hidden)) #table-moment {
     top: calc(100% - max(310px, calc(30 * var(--vh) + 100px)) - var(--prompt-height, 148px) - 44px - var(--prompt-rise, 0px));
   }
 }
-/* A phone has no room for it. On its side, under 844 wide the chips take two rows, and wider than that
+/* A phone has no room for it. On its side, under 832 wide the numbers take two rows, and wider than that
    the panel still reaches the side seats; upright, the side seats rise to clear the panel, into its place. */
-@media (min-width: 701px) and (min-height: 551px) and (max-height: 767px),
-  (max-height: 550px) and (orientation: landscape),
-  (orientation: portrait) and (max-width: 599px) {
+@media (min-width: 700.5px) and (min-height: 550.5px) and (max-height: 767.49px),
+  (max-height: 550.49px) and (orientation: landscape),
+  (max-width: 700.49px) {
   #ui-layer:has(#bid-panel:not(.hidden)) #table-moment {
     display: none;
-  }
-}
-
-/* The cramped windows: too low for the seal's row over the scale. The seal goes, what's at stake joins the line
-   over the scale, and Pass ends it. The picked bid is the seal now: a touch picks, and a second touch bids. */
-@media (orientation: portrait) and (max-height: 520px),
-  (orientation: landscape) and (max-height: 340px) and (max-width: 799px),
-  (orientation: landscape) and (max-height: 400px) and (max-width: 599px),
-  (min-width: 701px) and (max-width: 767px) and (min-height: 551px) and (max-height: 699px),
-  (min-width: 701px) and (min-height: 551px) and (max-height: 599px) {
-  #bid-panel:not(.hidden) {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 3px;
-  }
-  #bid-head,
-  #bid-chips {
-    display: contents;
-  }
-  #bid-context {
-    display: flex;
-    flex-basis: 100%;
-    justify-content: center;
-    align-items: baseline;
-    gap: 8px;
-    margin-bottom: 1px;
-  }
-  #bid-panel #bid-label {
-    font-size: 16px;
-  }
-  #bid-stakes {
-    margin-top: 0;
-  }
-  #bid-panel .bid-chip {
-    order: 1;
-    width: 40px;
-    height: 40px;
-    padding-bottom: 3px;
-    font-size: 18px;
-  }
-  #bid-panel .bid-chip::after {
-    bottom: 5px;
-  }
-  #bid-panel #bid-pass {
-    order: 2;
-    min-width: 0;
-    min-height: 40px;
-    padding: 0 14px;
-    font-size: 18px;
-  }
-}
-@media (max-height: 340px) and (orientation: landscape),
-  (max-width: 639px) and (max-height: 370px) and (orientation: landscape) {
-  /* eight bids to a row, which keeps them to two */
-  #bid-panel:not(.hidden) {
-    gap: 2px;
-    padding: 3px 4px 4px;
-  }
-  #bid-panel .bid-chip {
-    width: 36px;
-    height: 36px;
-  }
-  #bid-panel .bid-chip.doubles {
-    margin-left: 4px;
-  }
-  #bid-panel .bid-chip.doubles::before {
-    left: -4px;
-  }
-  #bid-panel #bid-pass {
-    min-height: 40px;
   }
 }
 
@@ -3915,7 +3687,15 @@ html.reduce-motion #trick-outcome {
 }
 
 /* These open over the home screen, whose red button would otherwise show through,
-   and over the table's own bars. A long list scrolls; the way out stays on screen. */
+   and over the table's own bars: all of that fades. A long list scrolls; the way out stays on screen. */
+#ui-layer:has(#help-panel:not(.hidden), #leaderboard-panel:not(.hidden))::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 48;
+  background: var(--veil);
+  pointer-events: auto;
+}
 #leaderboard-panel {
   z-index: 48;
   display: flex;
@@ -3957,7 +3737,7 @@ html.reduce-motion #trick-outcome {
   border: 1px solid transparent;
   border-radius: 999px;
   background: transparent;
-  color: rgba(59, 47, 42, 0.65);
+  color: rgba(59, 47, 42, 0.74);
   font-size: 15px;
   font-weight: 500;
   letter-spacing: 0.2px;
@@ -4037,7 +3817,7 @@ html.reduce-motion #trick-outcome {
   display: flex;
   align-items: baseline;
   gap: 3px;
-  font-variant-numeric: lining-nums tabular-nums;
+  font-variant-numeric: tabular-nums;
 }
 .standings-points-num {
   font-size: 22px;
@@ -4101,7 +3881,7 @@ html.reduce-motion #trick-outcome {
   font-weight: 600;
   color: rgba(59, 47, 42, 0.55);
   border-radius: 50%;
-  font-variant-numeric: lining-nums tabular-nums;
+  font-variant-numeric: tabular-nums;
 }
 .standings-rank.rank-1 {
   background: rgba(133, 104, 50, 0.16);
@@ -4186,7 +3966,7 @@ html.reduce-motion #trick-outcome {
 .standings-legend {
   flex: none;
   font-size: 13px;
-  color: rgba(59, 47, 42, 0.56);
+  color: rgba(59, 47, 42, 0.72);
   text-align: center;
   margin: 2px 0 10px;
   line-height: 1.3;
@@ -4217,6 +3997,54 @@ html.reduce-motion #trick-outcome {
 #abandon-panel button {
   min-height: 44px;
 }
+/* A small one has less room beside the trick. */
+@media (max-width: 700.49px) and (max-height: 550.49px) and (orientation: landscape) {
+  #trick-outcome {
+    padding: 5px 11px;
+    font-size: 15px;
+    line-height: 1.1;
+  }
+}
+/* On a phone on its side the trick is in the middle, so it goes on one line just above the hand. */
+@media (max-height: 550.49px) and (orientation: landscape) {
+  #ui-layer:not(.result-up) #abandon-panel:not(.hidden) {
+    top: auto;
+    bottom: calc(100 * var(--vh) - var(--raised-top) + 6px);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: max-content;
+    max-width: min(450px, calc(100vw - 110px)); /* the side seats stay in view */
+    padding: 2px 4px 2px 12px;
+    transform: translateX(-50%);
+  }
+  #ui-layer:not(.result-up) #abandon-panel #abandon-text {
+    margin: 0;
+    font-size: 16px;
+    line-height: 1.05;
+  }
+  #ui-layer:not(.result-up) #abandon-panel button {
+    flex: none;
+    width: auto;
+    margin: 0;
+    padding: 0 10px;
+    font-size: 16px;
+  }
+}
+@media (max-width: 600.49px) and (max-height: 550.49px) and (orientation: landscape) {
+  #ui-layer:not(.result-up) #abandon-panel:not(.hidden) {
+    max-width: calc(100vw - 206px); /* between the side seats' names */
+    padding: 2px 4px 2px 8px;
+    gap: 6px;
+  }
+  #ui-layer:not(.result-up) #abandon-panel #abandon-text {
+    font-size: 14px;
+  }
+  #ui-layer:not(.result-up) #abandon-panel button {
+    padding: 0 7px;
+    font-size: 14.5px;
+  }
+}
 
 /* Whose turn: a wash of red behind the ring, and the seat says what it's doing. */
 .seat-name-label.active .seat-marker {
@@ -4237,7 +4065,7 @@ html.reduce-motion #trick-outcome {
   left: auto;
   right: calc(50% + 48px);
 }
-@media (max-width: 700px) {
+@media (max-width: 700.49px) {
   .seat-name-label[data-turn]::after {
     left: calc(50% + 36px);
   }
@@ -4246,7 +4074,7 @@ html.reduce-motion #trick-outcome {
     right: calc(50% + 36px);
   }
 }
-@media (max-height: 550px) and (orientation: landscape) {
+@media (max-height: 550.49px) and (orientation: landscape) {
   .seat-name-label[data-turn]::after {
     left: calc(50% + 34px);
   }
@@ -4279,9 +4107,6 @@ html.reduce-motion #trick-outcome {
   line-height: 20px;
   letter-spacing: 0;
   color: var(--red);
-}
-#result-panel {
-  overflow: visible;
 }
 /* One decision at a time: the result comes back once it's made. */
 #ui-layer:has(#abandon-panel:not(.hidden)) #result-panel {

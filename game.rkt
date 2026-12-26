@@ -1,17 +1,15 @@
 #lang racket
 
-(provide initial-deck
+(provide suits
+         initial-deck
          fresh-deck
          valid-deck?
          riffle-shuffle
          cut-deck
-         overhand-shuffle
          casual-shuffle
          gather-tricks
          +casual-shuffles+
-         distribute-cards
          deal-packets
-         check-for-redeal
          start-bidding
          valid-card?
          legal-plays
@@ -25,7 +23,6 @@
          card-rank
          card-suit
          card-point
-         print-card
          +min-bid+
          +max-bid+
          +match-target+)
@@ -48,12 +45,6 @@
 
 ;; struct to represent a card
 (struct card (name rank suit point) #:prefab)
-
-(define print-card
-  (lambda (obj)
-    (match obj
-      [(card name rank suit point)
-       (displayln (format "card details: ~a" (list name rank suit point)))])))
 
 (define suits '(club diamond heart spade))
 
@@ -98,18 +89,9 @@
 ;; with 1 overhand+1 riffle down to ~15.6%, matching a fresh pack at ~16%).
 (define +casual-shuffles+ 3)
 
-;; one overhand shuffle: small packets of 2–6 cards slide off the top onto
-;; a new pile, so each packet keeps its order and the packets reverse
-(define (overhand-shuffle deck)
-  (let loop ((deck deck) (pile '()))
-    (if (null? deck)
-        pile
-        (let ((k (min (length deck) (+ 2 (random 5)))))
-          (loop (drop deck k) (append (take deck k) pile))))))
-
 ;; one riffle, Gilbert–Shannon–Reeds: split the deck about in half
 ;; (binomially), then drop cards from either half with odds proportional
-;; to the cards left in it. Kept for comparison and for tuning.
+;; to the cards left in it.
 (define (riffle-shuffle deck)
   (let* ((n (length deck))
          (split (for/sum ((_ (in-range n))) (random 2))))
@@ -155,25 +137,6 @@
 ;; the cards are shuffled by the dealer and cut by the player to dealer's left.
 ;; Four cards are then dealt to each player, as one packet of four.
 
-;; distribute num-cards from deck to each of +num-players+ players, one at a
-;; time round-robin; returns (values hands remaining-deck) where hands is a
-;; list of +num-players+ card lists. With #:shuffle? the deck is shuffled
-;; first and the remainder comes from that same shuffled deck.
-(define distribute-cards
-  (λ (deck num-cards #:shuffle? (shuffle? #f))
-    (let* ([deck (if shuffle? (shuffle deck) deck)]
-           [num-cards-dealt (* num-cards +num-players+)])
-      (let loop ([cards-to-deal (take deck num-cards-dealt)]
-                 [dealt-cards (make-list +num-players+ '())])
-        (cond
-          [(null? cards-to-deal)
-           (values (map reverse dealt-cards) (drop deck num-cards-dealt))]
-          [else
-           (let-values ([(current-cards rest-cards)
-                         (split-at cards-to-deal +num-players+)])
-             (loop rest-cards
-                   (map cons current-cards dealt-cards)))])))))
-
 
 ;; Based on their first four cards, players bid for the right to choose trumps.
 ;; deal num-cards to each of +num-players+ players as one packet each,
@@ -186,17 +149,7 @@
         (let-values (((packet rest) (split-at deck num-cards)))
           (loop rest (sub1 n) (cons packet hands))))))
 
-;; The player to dealer's right speaks first, and must bid at least 16. The
-;; only exception: if that player has no point cards at all (only K, Q, 8, 7)
-;; they may demand a redeal instead.
-
-(define no-points-card? (λ (c) (zero? (card-point c))))
-
-;; a redeal may be demanded only when the first bidder's hand is pointless
-;; dealt-cards: list of +num-players+ hands, first bidder's hand first
-(define check-for-redeal
-  (λ (dealt-cards)
-    (andmap no-points-card? (car dealt-cards))))
+;; The player to dealer's right speaks first, and must bid at least 16.
 
 ;; After the first player has bid, subsequent players, in counter-clockwise
 ;; order, may either bid *higher* or *pass*. The auction ends when three
@@ -476,7 +429,6 @@
     (for ((_ (in-range 200)))
       (check-true (valid-deck? (riffle-shuffle initial-deck)))
       (check-true (valid-deck? (cut-deck initial-deck)))
-      (check-true (valid-deck? (overhand-shuffle initial-deck)))
       (check-true (valid-deck? (casual-shuffle (fresh-deck))))))
 
   (test-case "valid-deck? refuses short, doubled and foreign decks"
@@ -527,42 +479,6 @@
     (define-values (hands2 rest2) (deal-packets rest 4))
     (check-equal? (apply append hands2) (drop initial-deck 16))
     (check-equal? rest2 '()))
-
-  ;; --- dealing ---
-
-  (define (check-deal-invariants deck #:shuffle? shuffle?)
-    (define-values (hands rest) (distribute-cards deck 4 #:shuffle? shuffle?))
-    (check-equal? (map length hands) '(4 4 4 4))
-    (check-equal? (length rest) 16)
-    (define dealt (apply append hands))
-    (check-true (null? (filter (λ (k) (member k rest)) dealt))
-                "no card may be both dealt and still in the deck")
-    (check-equal? (sort-deck (append dealt rest)) (sort-deck deck)
-                  "dealing must preserve the whole deck"))
-
-  (test-case "distribute-cards splits 16/16 with no overlap"
-    (check-deal-invariants initial-deck #:shuffle? #f)
-    (check-deal-invariants initial-deck #:shuffle? #t)
-    (check-deal-invariants (fresh-deck) #:shuffle? #f))
-
-  (test-case "second deal of the remainder covers the full deck"
-    (define-values (first-hands rest) (distribute-cards (fresh-deck) 4))
-    (define-values (second-hands empty-rest) (distribute-cards rest 4))
-    (check-equal? empty-rest '())
-    (check-equal? (sort-deck (apply append (append first-hands second-hands)))
-                  (sort-deck initial-deck)))
-
-  ;; --- redeal ---
-
-  (test-case "redeal only when the first bidder holds no point cards"
-    (define pointless (map (λ (suit) (find-card 'king suit)) suits))
-    (define pointy (list (find-card 'jack 'heart)))
-    (check-true (check-for-redeal (list pointless pointy pointy pointy)))
-    (check-false (check-for-redeal
-                  (list (cons (find-card 'ten 'club) (cdr pointless))
-                        pointy pointy pointy)))
-    ;; other players' weak hands give no right to a redeal
-    (check-false (check-for-redeal (list pointy pointless pointless pointless))))
 
   ;; --- bidding ---
 

@@ -1,10 +1,17 @@
 import * as THREE from 'three';
 import { Card } from './Card';
+import { CARD_GEOMETRY } from './CardShape';
 import { objectScreenBounds, objectScreenHull, screenPointOnPlane } from './TableLayout';
 import type { ScreenPoint } from './TableLayout';
 
 // World units a playable card rises by, at card scale 1 (a card is 0.9 tall).
 const LIFT = 0.12;
+// And the one the player is on, by mouse, touch or keyboard, rises by this much again.
+const RAISE = 0.1;
+// One being moved along the fan.
+const FLOAT = 0.24;
+// The cards lie in layers, like sheets of paper facing the eye, each this far in front of the one to its left.
+const LAYER = 0.012;
 
 export class Hand {
   private cards: Card[] = [];
@@ -18,6 +25,22 @@ export class Hand {
   private dealTimers = new Set<number>();
   // Cards standing proud of the fan: the ones that can be played right now.
   private liftedIds: ReadonlySet<string> = new Set();
+  private focusedId: string | null = null;
+  // Standing higher than the rest: the card under the mouse, and one tapped once.
+  private raised: ReadonlySet<Card> = new Set();
+  private onChange: () => void = () => undefined;
+
+  // Told whenever a card comes, goes or changes places.
+  public setOnChange(onChange: () => void) {
+    this.onChange = onChange;
+  }
+
+  // Marks the card the keyboard is on.
+  public setFocused(id: string | null, immediate: boolean) {
+    if (id === this.focusedId) return;
+    this.focusedId = id;
+    this.arrangeCards(null, immediate, 140);
+  }
 
   public setWidthScale(scale: number) {
     if (scale === this.widthScale) return;
@@ -69,6 +92,7 @@ export class Hand {
     card.setRotation(this.faceCameraRotX(spawn), 0, 0, true);
     this.scene.add(card.mesh);
     this.arrangeCards();
+    this.onChange();
   }
 
   // The server already sends four cards before the auction and four after
@@ -120,11 +144,19 @@ export class Hand {
     this.arrangeCards(null, immediate, 220);
   }
 
+  public setRaised(cards: readonly Card[]) {
+    if (cards.length === this.raised.size && cards.every((card) => this.raised.has(card))) return;
+    this.raised = new Set(cards);
+    this.arrangeCards(null, false, 200);
+  }
+
   public removeCard(card: Card) {
     const index = this.cards.indexOf(card);
     if (index > -1) {
       this.cards.splice(index, 1);
+      card.setFocused(false);
       this.arrangeCards();
+      this.onChange();
     }
   }
 
@@ -152,6 +184,7 @@ export class Hand {
     }
     this.cards = ordered;
     this.arrangeCards();
+    this.onChange();
   }
 
   // Move one card while leaving it under the pointer. Neighbours animate to
@@ -164,6 +197,7 @@ export class Hand {
     this.cards.splice(currentIndex, 1);
     this.cards.splice(clamped, 0, card);
     this.arrangeCards(card);
+    this.onChange();
     return true;
   }
 
@@ -189,16 +223,19 @@ export class Hand {
   // every rank stays readable (cards are 0.6 wide; leave ~0.07 overlap).
   private computeLayout(index: number, count: number): { position: THREE.Vector3; rotation: THREE.Euler } {
     const layout = this.fanSlot(index, count);
-    const id = this.cards[index]?.mesh.userData.modelId as string | undefined;
-    if (id !== undefined && this.liftedIds.has(id)) {
-      // Straight up the screen: a tilted card rising along its own axis would
-      // slide under its neighbour, right where the player is about to tap it.
-      layout.position.addScaledVector(
-        new THREE.Vector3(0, 1, 0).applyEuler(new THREE.Euler(layout.rotation.x, 0, 0)),
-        LIFT * this.cardScale
-      );
-    }
+    const card = this.cards[index];
+    const id = card?.mesh.userData.modelId as string | undefined;
+    if (id !== undefined && this.liftedIds.has(id)) this.rise(layout, LIFT);
     return layout;
+  }
+
+  // Straight up the screen, within the card's own layer: a tilted card rising along its own axis would
+  // slide under its neighbour, right where the player is about to tap it.
+  private rise(slot: { position: THREE.Vector3; rotation: THREE.Euler }, by: number) {
+    slot.position.addScaledVector(
+      new THREE.Vector3(0, 1, 0).applyEuler(new THREE.Euler(slot.rotation.x, 0, 0)),
+      by * this.cardScale
+    );
   }
 
   private fanSlot(index: number, count: number): { position: THREE.Vector3; rotation: THREE.Euler } {
@@ -210,54 +247,65 @@ export class Hand {
     const p1 = new THREE.Vector2(0, this.handCenter.y + curveHeight);
     const p2 = new THREE.Vector2(spreadX, this.handCenter.y);
 
-    // Step each card slightly toward the camera so render order and
-    // physical order agree without visible depth differences.
-    const depthStep = 0.012;
     const t = count > 1 ? index / (count - 1) : 0.5;
 
     // Quadratic bezier position
     const oneMinusT = 1 - t;
     const x = oneMinusT * oneMinusT * p0.x + 2 * oneMinusT * t * p1.x + t * t * p2.x;
     const y = oneMinusT * oneMinusT * p0.y + 2 * oneMinusT * t * p1.y + t * t * p2.y;
-    const z = this.handCenter.z + index * depthStep;
-    const position = new THREE.Vector3(x, y, z);
 
-    // Gentle rotation for elegant fan; cards face the camera head-on so
-    // ranks are never foreshortened.
+    // Gentle rotation for elegant fan; every card has the one tilt towards the
+    // camera, so ranks are never foreshortened and no two cards cut into each other.
     const normalizedPos = (t - 0.5) * 2; // -1 to 1
     const maxRotation = 0.16; // ~9 degrees max keeps neighbours readable
-    const rotZ = -normalizedPos * maxRotation;
-    const rotX = this.faceCameraRotX(position);
+    const rotX = this.faceCameraRotX(this.handCenter);
+    const rotation = new THREE.Euler(rotX, 0, -normalizedPos * maxRotation);
 
-    return { position, rotation: new THREE.Euler(rotX, 0, rotZ) };
+    // The arc bends towards the camera as it rises, which would lay the middle
+    // cards on top. So each goes to its layer along the line it is seen on: the
+    // same place on screen, over its left neighbour and under its right one.
+    const position = new THREE.Vector3(x, y, this.handCenter.z);
+    const towardsEye = new THREE.Vector3(0, 0, 1).applyEuler(new THREE.Euler(rotX, 0, 0));
+    const layer = new THREE.Plane().setFromNormalAndCoplanarPoint(
+      towardsEye,
+      this.handCenter.clone().addScaledVector(towardsEye, index * LAYER)
+    );
+    const sight = new THREE.Ray(this.camera.position, position.clone().sub(this.camera.position).normalize());
+    sight.intersectPlane(layer, position);
+    return { position, rotation };
   }
 
-  // Current fan slot of a card, or null if it is not in the hand.
-  public layoutOf(card: Card): { position: THREE.Vector3; rotation: THREE.Euler } | null {
-    const index = this.cards.indexOf(card);
-    if (index < 0) return null;
-    return this.computeLayout(index, this.cards.length);
+  // A card being moved to another place in the fan: under the pointer, a little above its slot and over all
+  // the others.
+  public floatAt(card: Card, clientX: number, canvas: HTMLElement) {
+    const { position, rotation } = this.computeLayout(this.cards.indexOf(card), this.cards.length);
+    this.rise({ position, rotation }, FLOAT);
+    const towardsEye = new THREE.Vector3(0, 0, 1).applyEuler(new THREE.Euler(rotation.x, 0, 0));
+    position.addScaledVector(towardsEye, this.cards.length * LAYER);
+    const rect = canvas.getBoundingClientRect();
+    position.project(this.camera).setX(((clientX - rect.left) / rect.width) * 2 - 1).unproject(this.camera);
+    card.setPosition(position.x, position.y, position.z, true);
+    card.setRotation(rotation.x, rotation.y, rotation.z, true);
+  }
+
+  // A card's slot, higher while the player is on it.
+  private placeOf(index: number): { position: THREE.Vector3; rotation: THREE.Euler } {
+    const layout = this.computeLayout(index, this.cards.length);
+    const card = this.cards[index];
+    if (this.raised.has(card) || this.isFocused(card)) this.rise(layout, RAISE);
+    return layout;
+  }
+
+  private isFocused(card: Card): boolean {
+    return this.focusedId !== null && card.mesh.userData.modelId === this.focusedId;
   }
 
   public arrangeCards(floatingCard: Card | null = null, immediate = false, duration = 400) {
-    const count = this.cards.length;
     this.cards.forEach((card, index) => {
-      const layout = this.computeLayout(index, count);
-      if (card === floatingCard) {
-        card.mesh.traverse((obj) => {
-          if (obj instanceof THREE.Mesh) obj.renderOrder = 100;
-        });
-        return;
-      }
+      const layout = this.placeOf(index);
+      card.setFocused(this.isFocused(card));
+      if (card === floatingCard) return;
       card.setPosition(layout.position.x, layout.position.y, layout.position.z, immediate, duration);
-
-      const renderOrder = index;
-      card.mesh.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) {
-          obj.renderOrder = renderOrder;
-        }
-      });
-
       card.setRotation(layout.rotation.x, layout.rotation.y, layout.rotation.z, immediate, duration);
     });
   }
@@ -281,18 +329,13 @@ export class Hand {
     count: number,
     shadow?: { readonly light: THREE.Vector3; readonly planeY: number }
   ): { top: number; bottom: number; left: number; right: number } {
-    const outline = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.9, 0.005));
     let top = Infinity;
     let bottom = -Infinity;
     let left = Infinity;
     let right = -Infinity;
     for (let index = 0; index < count; index++) {
-      const { position, rotation } = this.fanSlot(index, count);
-      const slot = new THREE.Group();
-      slot.position.copy(position);
-      slot.rotation.copy(rotation);
-      slot.scale.setScalar(this.cardScale);
-      slot.add(outline.clone());
+      const layout = this.fanSlot(index, count);
+      const slot = this.cardIn(layout);
       const resting = objectScreenBounds(slot, this.camera, canvas);
       bottom = Math.max(bottom, resting.bottom);
       left = Math.min(left, resting.left);
@@ -302,14 +345,51 @@ export class Hand {
           bottom = Math.max(bottom, point.y);
         }
       }
-      slot.position.addScaledVector(
-        new THREE.Vector3(0, 1, 0).applyEuler(new THREE.Euler(rotation.x, 0, 0)),
-        LIFT * this.cardScale
-      );
+      this.rise(layout, LIFT);
+      slot.position.copy(layout.position);
       top = Math.min(top, objectScreenBounds(slot, this.camera, canvas).top);
     }
-    outline.geometry.dispose();
     return { top, bottom, left, right };
+  }
+
+  // The highest a raised card gets, however many are left in the hand.
+  public raisedTop(canvas: HTMLElement): number {
+    let top = Infinity;
+    for (let count = 1; count <= 8; count++) {
+      for (let index = 0; index < count; index++) {
+        const layout = this.fanSlot(index, count);
+        this.rise(layout, LIFT + RAISE);
+        top = Math.min(top, objectScreenBounds(this.cardIn(layout), this.camera, canvas).top);
+      }
+    }
+    return top;
+  }
+
+  private cardIn({ position, rotation }: { position: THREE.Vector3; rotation: THREE.Euler }): THREE.Mesh {
+    const card = new THREE.Mesh(CARD_GEOMETRY);
+    card.position.copy(position);
+    card.rotation.copy(rotation);
+    card.scale.setScalar(this.cardScale);
+    return card;
+  }
+
+  // Whether this points at the place a card has in the fan when nothing raises it.
+  public pointsAtSlot(raycaster: THREE.Raycaster, card: Card): boolean {
+    const index = this.cards.indexOf(card);
+    if (index < 0) return false;
+    const slot = this.cardIn(this.computeLayout(index, this.cards.length));
+    slot.updateMatrixWorld();
+    return raycaster.intersectObject(slot).length > 0;
+  }
+
+  // Where each card's slot is on screen, by the card's id.
+  public slotScreenBounds(canvas: HTMLElement) {
+    return new Map(
+      this.cards.map((card, index) => {
+        const slot = this.cardIn(this.computeLayout(index, this.cards.length));
+        return [(card.mesh.userData.modelId as string) ?? "", objectScreenBounds(slot, this.camera, canvas)] as const;
+      })
+    );
   }
 
   // Where the top of the fan is on screen with every card in its slot, whether or not it has got there yet.

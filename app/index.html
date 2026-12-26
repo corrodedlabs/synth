@@ -3,10 +3,24 @@
   <head>
     <meta charset="UTF-8" />
     <script>
+      // Errors from before the error reporter has loaded are kept, and sentry.ts reports them once it has.
+      window.__earlyErrors = [];
+      (function () {
+        function keep(error) {
+          var kept = window.__earlyErrors;
+          if (kept && kept.length < 10) kept.push({ at: Date.now(), error: error });
+        }
+        window.addEventListener("error", function (e) { keep(e.error || e.message); });
+        window.addEventListener("unhandledrejection", function (e) { keep(e.reason); });
+      })();
+    </script>
+    <script>
       // The game moved here from respawnfi.com. A browser keeps saved settings per site, so the old name's
       // home page carries the player's (the game28- keys: their name, their seat's id, an unfinished match)
       // in the part after #, which never reaches a server. The new name takes each one only when it has
-      // none of its own, then drops the # from the address. netlify/lib/domain-move.ts sends everything else.
+      // none of its own, and only from a visit the browser says came from the old name: a link anywhere else
+      // can't fill them in. Either way it drops the # from the address. netlify/lib/domain-move.ts sends
+      // everything else.
       (function () {
         var PREFIX = "game28-";
         try {
@@ -23,6 +37,7 @@
           var found = /^#handover=(.+)$/.exec(location.hash);
           if (!found) return;
           history.replaceState(null, "", location.pathname + location.search);
+          if (!/^https:\/\/(www\.)?respawnfi\.com\//.test(document.referrer)) return;
           var data = JSON.parse(decodeURIComponent(found[1]));
           for (var name in data) {
             if (name.indexOf(PREFIX) === 0 && typeof data[name] === "string" && localStorage.getItem(name) === null)
@@ -138,11 +153,11 @@
         margin: 0;
         overflow: hidden;
         overflow: clip;
-        background-color: #f7f1e7;
+        background-color: var(--paper-mid);
         background-image:
-          radial-gradient(1200px 800px at 50% 30%, #fdfaf3 0%, #f7f1e7 60%, #efe5d8 100%),
+          radial-gradient(1200px 800px at 50% 30%, var(--paper) 0%, var(--paper-mid) 60%, var(--paper-dark) 100%),
           radial-gradient(1400px 1000px at 50% 45%, rgba(0, 0, 0, 0) 60%, rgba(0, 0, 0, 0.06) 100%);
-        color: #3b2f2a;
+        color: var(--ink);
         font-family: "Cormorant Garamond", "Times New Roman", serif;
         touch-action: none; /* Prevent default touch actions like pull-to-refresh */
       }
@@ -179,7 +194,7 @@
       .panel button {
         font-family: inherit;
         font-size: 20px;
-        color: #3b2f2a;
+        color: var(--ink);
         background: transparent;
         border: 1px solid rgba(59, 47, 42, 0.45);
         border-radius: 4px;
@@ -193,7 +208,7 @@
         background: rgba(59, 47, 42, 0.07);
       }
       .player-identity {
-        --avatar-accent: #6f625b;
+        --avatar-accent: var(--ink-soft);
         display: inline-flex;
         align-items: center;
         gap: 10px;
@@ -209,10 +224,10 @@
         flex: 0 0 40px;
         box-sizing: border-box;
         border-radius: 50%;
-        border: 2px solid color-mix(in srgb, var(--avatar-accent) 70%, #fdfaf3);
+        border: 2px solid color-mix(in srgb, var(--avatar-accent) 70%, var(--paper));
         background:
           radial-gradient(circle at 36% 30%, rgba(255, 255, 255, 0.92), transparent 42%),
-          color-mix(in srgb, var(--avatar-accent) 20%, #fdfaf3);
+          color-mix(in srgb, var(--avatar-accent) 20%, var(--paper));
         box-shadow:
           0 4px 12px color-mix(in srgb, var(--avatar-accent) 25%, transparent),
           inset 0 0 0 2px rgba(253, 250, 243, 0.75);
@@ -231,6 +246,10 @@
         align-items: baseline;
         gap: 7px;
         min-width: 0;
+      }
+      .player-display-name,
+      .leaderboard-name {
+        unicode-bidi: isolate; /* a name from right to left must not move the words beside it */
       }
       .player-display-name {
         overflow: hidden;
@@ -257,7 +276,7 @@
         transform: translate(-50%, -50%);
         font-size: 18px;
         letter-spacing: 0.6px;
-        color: #3b2f2a;
+        color: var(--ink);
         opacity: 0;
         transition: opacity 400ms ease;
         pointer-events: none;
@@ -326,39 +345,18 @@
         left: 50%;
         transform: translateX(-50%);
         font-size: 12px;
-        opacity: 0.52;
+        opacity: 0.78;
         letter-spacing: 1px;
         text-shadow: 0 1px 7px rgba(253, 250, 243, 0.95);
-      }
-      .seat-name-label.active .seat-marker {
-        opacity: 0.96;
-        animation: seat-marker-turn 900ms ease-in-out infinite alternate;
       }
       .seat-name-label.speaking .player-avatar {
         animation: seat-avatar-speak 520ms cubic-bezier(0.18, 0.78, 0.26, 1.1) both;
       }
-      #arrange-panel {
-        position: absolute;
-        left: 16px;
-        bottom: 212px;
-        z-index: 34;
-        width: min(304px, calc(100vw - 20px));
-        padding: 14px;
-        pointer-events: auto;
-        background: linear-gradient(rgba(255, 252, 243, 0.97), rgba(246, 235, 218, 0.98));
-        border: 1px solid rgba(89, 56, 40, 0.42);
-        border-radius: 19px;
-        box-shadow:
-          inset 0 0 0 3px rgba(255, 255, 255, 0.52),
-          0 16px 38px rgba(59, 47, 42, 0.24);
-      }
-      #arrange-panel::after {
-        position: absolute;
-        inset: 5px;
-        border: 1px solid rgba(143, 99, 65, 0.16);
-        border-radius: 14px;
-        content: "";
-        pointer-events: none;
+      /* The face leans in with its call. Android's SeatFace (PlayOverlay.kt) does the same. */
+      @keyframes seat-avatar-speak {
+        0% { transform: scale(0.9); }
+        55% { transform: scale(1.09); }
+        100% { transform: scale(1); }
       }
       .arrange-panel-heading {
         display: flex;
@@ -411,10 +409,10 @@
         display: grid;
         min-height: 76px;
         width: 100%;
-        align-content: center;
+        align-content: start; /* the titles in a row line up, however many lines are under them */
         justify-items: start;
         gap: 3px;
-        color: #3b2f2a;
+        color: var(--ink);
         background: rgba(255, 253, 247, 0.64);
         border: 1px solid rgba(91, 57, 42, 0.16);
         border-radius: 11px;
@@ -430,14 +428,6 @@
         background: rgba(255, 251, 239, 0.96);
         border-color: rgba(125, 73, 55, 0.38);
         transform: translateY(-1px);
-      }
-      #arrange-panel button.selected {
-        color: #623b2d;
-        background: linear-gradient(145deg, rgba(231, 206, 169, 0.72), rgba(250, 240, 220, 0.94));
-        border-color: rgba(125, 73, 55, 0.52);
-        box-shadow:
-          inset 0 0 0 1px rgba(255, 253, 245, 0.68),
-          0 3px 8px rgba(91, 57, 42, 0.11);
       }
       #arrange-panel button[data-arrangement-mode="custom"] {
         grid-column: 1 / -1;
@@ -468,7 +458,7 @@
         font-size: 16px;
       }
       .arrange-suits .red {
-        color: #a33c2e;
+        color: var(--red);
       }
       .arrange-ranks {
         gap: 3px;
@@ -480,6 +470,8 @@
       }
       .arrange-trump-icon {
         position: relative;
+        display: grid;
+        place-items: center;
         width: 25px;
         height: 27px;
         border: 1px solid currentColor;
@@ -562,7 +554,7 @@
         opacity: 0.85;
       }
       #abandon-panel #end-match {
-        color: #a33c2e;
+        color: var(--red);
         border-color: rgba(163, 60, 46, 0.45);
       }
       #reconnect-panel {
@@ -583,9 +575,49 @@
         0%, 100% { opacity: 1; }
         50% { opacity: 0.45; }
       }
-      #reconnect-panel #reconnect-abandon {
-        color: #a33c2e;
+      /* A connection that is quick shows nothing of this. */
+      #reconnect-panel {
+        animation: waiting-in 200ms ease-out 400ms both;
+      }
+      @keyframes waiting-in {
+        from { opacity: 0; }
+      }
+      #reconnect-panel.leaves #reconnect-abandon {
+        color: var(--red);
         border-color: rgba(163, 60, 46, 0.45);
+      }
+      /* Over everything: nothing else on the page matters until it's answered. */
+      #notice {
+        position: absolute;
+        inset: 0;
+        z-index: 60;
+        background: var(--veil);
+        pointer-events: auto;
+      }
+      #notice .panel {
+        top: 50%;
+        transform: translate(-50%, -50%);
+        box-sizing: border-box;
+        width: min(460px, calc(100vw - 24px));
+        max-height: calc(100% - 16px);
+        overflow-y: auto;
+      }
+      #notice-title {
+        margin-bottom: 6px;
+        font-size: 26px;
+      }
+      #notice-text {
+        margin-bottom: 10px;
+        font-size: 20px;
+        line-height: 1.3;
+        opacity: 0.85;
+      }
+      #notice-app {
+        display: block;
+        margin-top: 8px;
+        font-size: 18px;
+        color: inherit;
+        text-underline-offset: 4px;
       }
       .emote-bubble {
         position: absolute;
@@ -641,7 +673,7 @@
         display: block;
         margin: 0 auto 12px;
         font-size: 18px;
-        color: var(--ink, #3b2f2a);
+        color: var(--ink);
         text-underline-offset: 4px;
       }
       #help-panel #help-close {
@@ -652,16 +684,12 @@
       }
       #trick-outcome {
         position: absolute;
-        /* Keep the outcome above the trick cross: the winner card remains
-           visible underneath instead of competing with its explanation. */
-        top: 14.5%;
         left: 50%;
-        z-index: 30;
         max-width: min(86vw, 440px);
         padding: 10px 17px;
         border: 1px solid rgba(59, 47, 42, 0.46);
         border-radius: 999px;
-        color: #3b2f2a;
+        color: var(--ink);
         background: rgba(253, 250, 243, 0.98);
         box-shadow: 0 8px 24px rgba(59, 47, 42, 0.19);
         font-size: 21px;
@@ -677,17 +705,17 @@
         transform: translate(-50%, -50%) scale(1);
       }
       #trick-outcome.ours {
-        color: #2f6035;
+        color: var(--green);
         border-color: rgba(47, 96, 53, 0.55);
       }
       .red-suit {
-        color: #a33c2e;
+        color: var(--red);
       }
       .black-suit {
-        color: #3b2f2a;
+        color: var(--ink);
       }
       /* --- phone layout: the rest lives in src/ui/feel.css --- */
-      @media (max-width: 700px) {
+      @media (max-width: 700.49px) {
         #trick-outcome {
           max-width: 76vw;
           padding: 8px 13px;
@@ -737,9 +765,6 @@
           height: 144px;
           font-size: 15px;
         }
-        .seat-name-label .player-identity {
-          inset: 0;
-        }
         .seat-name-label .seat-marker {
           width: 66px;
           height: 66px;
@@ -760,7 +785,7 @@
           font-size: 10px;
         }
       }
-      @media (max-height: 550px) and (orientation: landscape) {
+      @media (max-height: 550.49px) and (orientation: landscape) {
         .seat-name-label {
           width: 120px;
           height: 110px;
@@ -797,30 +822,31 @@
         <feDisplacementMap in="SourceGraphic" in2="n" scale="3.4" />
       </filter>
     </svg>
-    <div id="app"></div>
-    <div id="ui-layer">
+    <div id="app" aria-hidden="true"></div>
+    <div id="ui-layer" role="main">
       <div id="fx-dim"></div>
 
-      <div id="seat-action-0" class="seat-action" aria-live="polite" aria-atomic="true"></div>
-      <div id="trick-outcome" aria-live="polite" aria-atomic="true"></div>
-      <div id="table-moment" aria-live="polite" aria-atomic="true">
+      <!-- What these show is said in words by #spoken-log, and can be read in #table-words. -->
+      <div id="seat-action-0" class="seat-action" aria-hidden="true"></div>
+      <div id="trick-outcome" aria-hidden="true"></div>
+      <div id="table-moment" aria-hidden="true">
         <div id="table-moment-symbol"></div>
         <div id="table-moment-title"></div>
         <div id="table-moment-detail"></div>
         <div id="table-moment-hint"></div>
       </div>
 
-      <div id="seat-label-1" class="seat-name-label"></div>
-      <div id="seat-label-2" class="seat-name-label"></div>
-      <div id="seat-label-3" class="seat-name-label"></div>
+      <div id="seat-label-1" class="seat-name-label" aria-hidden="true"></div>
+      <div id="seat-label-2" class="seat-name-label" aria-hidden="true"></div>
+      <div id="seat-label-3" class="seat-name-label" aria-hidden="true"></div>
 
       <div id="top-bar">
-        <button id="menu-button" class="round-button" type="button" aria-label="Menu" aria-haspopup="menu" aria-expanded="false" title="Menu">
+        <button id="menu-button" class="round-button" type="button" aria-label="Menu" aria-controls="menu-panel" aria-expanded="false" title="Menu">
           <svg viewBox="0 0 18 18" fill="none" aria-hidden="true">
             <path d="M2 4h14M2 9h14M2 14h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
           </svg>
         </button>
-        <div id="score-display" role="group" aria-label="Score">
+        <div id="score-display" role="img" aria-label="Score">
           <div id="score-pips">
             <span class="pip-name">You</span>
             <span id="pips-us" class="pip-row us"></span>
@@ -838,7 +864,7 @@
             <span id="hp-them" class="hp-num them"></span>
           </div>
         </div>
-        <div id="contract">
+        <div id="contract" role="img" aria-label="No bid yet">
           <div id="contract-marks">
             <div id="bid-seal" class="seal small"></div>
             <div id="trump-indicator" class="mini-card"></div>
@@ -847,7 +873,7 @@
         </div>
       </div>
 
-      <div id="menu-panel" class="popover hidden" role="menu" aria-label="Menu">
+      <div id="menu-panel" class="popover hidden" role="group" aria-label="Menu">
         <div id="menu-scores">
           <div class="menu-stat"><span>Match</span><span id="match-value">0 — 0</span></div>
           <div class="menu-stat"><span>This hand</span><span id="score-value">0 — 0</span></div>
@@ -866,7 +892,7 @@
           <span class="sound-word-on">Sound on</span><span class="sound-word-off">Sound off</span>
         </button>
         <button id="speed-button" class="menu-row" type="button">speed: standard</button>
-        <button id="motion-button" class="menu-row" type="button" role="menuitemcheckbox" aria-checked="false">Reduce motion: off</button>
+        <button id="motion-button" class="menu-row" type="button" role="switch" aria-checked="false">Reduce motion: off</button>
         <button id="menu-help" class="menu-row" type="button">How to play</button>
         <button id="leave-match" class="menu-row hidden" type="button">leave match</button>
       </div>
@@ -879,8 +905,15 @@
         </svg>
       </button>
 
+      <!-- The table for people who don't see it: read when they like, and the hand as buttons (ui/HandButtons.ts). -->
+      <section id="table-words" class="unseen" aria-labelledby="table-words-title">
+        <h2 id="table-words-title">The table</h2>
+      </section>
+      <div id="hand-cards" class="hidden" role="toolbar" aria-label="Your hand"></div>
+      <button id="expose-button" type="button" class="hidden">Reveal trump</button>
+
       <div id="bottom-bar">
-        <button id="arrange-button" class="round-button hidden" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Arrange cards" title="Arrange cards">
+        <button id="arrange-button" class="round-button hidden" type="button" aria-controls="arrange-panel" aria-expanded="false" aria-label="Arrange cards" title="Arrange cards">
           <span class="arrange-trigger-icon arrange-trigger-cards" aria-hidden="true">
             <svg viewBox="0 0 20 20" fill="none">
               <path d="M6 17V3M6 3 3 6.2M6 3l3 3.2M14 3v14M14 17l-3-3.2M14 17l3-3.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
@@ -892,8 +925,8 @@
             </svg>
           </span>
         </button>
-        <div id="status-line" role="status"></div>
-        <button id="emote-button" class="round-button hidden" type="button" aria-label="Send a reaction" aria-haspopup="menu" aria-expanded="false" title="send an emote">
+        <div id="status-line"></div>
+        <button id="emote-button" class="round-button hidden" type="button" aria-label="Send a reaction" aria-controls="emote-strip" aria-expanded="false" title="send an emote">
           <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
             <circle cx="10" cy="10" r="7.6" stroke="currentColor" stroke-width="1.5"/>
             <circle cx="7.3" cy="8.2" r="1.05" fill="currentColor"/>
@@ -902,8 +935,8 @@
           </svg>
         </button>
       </div>
-      <div id="emote-strip" class="popover hidden" role="menu" aria-label="Reactions"></div>
-      <div id="arrange-panel" class="hidden" role="menu" aria-label="Arrange cards">
+      <div id="emote-strip" class="popover hidden" role="group" aria-label="Reactions"></div>
+      <div id="arrange-panel" class="hidden" role="group" aria-label="Arrange cards">
         <div class="arrange-panel-heading">
           <span class="arrange-panel-mark" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none">
@@ -917,7 +950,7 @@
             <small>Choose a pattern or move every card</small>
           </span>
         </div>
-        <div class="arrange-options">
+        <div class="arrange-options" role="menu" aria-label="Order of the cards">
           <button type="button" role="menuitemradio" aria-checked="false" data-arrangement-mode="suit" data-arrangement-preset="suit">
             <span class="arrange-choice-icon arrange-suits" aria-hidden="true"><span>♠</span><span class="red">♥</span><span>♣</span><span class="red">♦</span></span>
             <span class="arrange-choice-copy"><strong>Suit groups</strong><small>Keep suits together</small></span>
@@ -930,7 +963,7 @@
           </button>
           <button id="arrange-trump" type="button" role="menuitemradio" aria-checked="false" data-arrangement-mode="trump" data-arrangement-preset="trump">
             <span class="arrange-choice-icon" aria-hidden="true"><span class="arrange-trump-icon">♠</span></span>
-            <span class="arrange-choice-copy"><strong>Trump first</strong><small>Available when known</small></span>
+            <span class="arrange-choice-copy"><strong>Trump first</strong><small></small></span>
             <span class="arrange-choice-check" aria-hidden="true">✓</span>
           </button>
           <button type="button" role="menuitemradio" aria-checked="true" data-arrangement-mode="deal" data-arrangement-preset="deal">
@@ -950,35 +983,35 @@
         </div>
       </div>
 
-      <div id="abandon-panel" class="panel hidden">
-        <div id="abandon-text"></div>
+      <div id="abandon-panel" class="panel hidden" role="group" aria-labelledby="abandon-text">
+        <div id="abandon-text" tabindex="-1"></div>
         <button id="replace-bot" type="button">Replace with a bot</button>
         <button id="end-match" type="button">End the match</button>
       </div>
 
-      <div id="reconnect-panel" class="panel hidden">
-        <div class="panel-title">Connection lost</div>
+      <div id="reconnect-panel" class="panel hidden" role="group" aria-labelledby="reconnect-title">
+        <div id="reconnect-title" class="panel-title" role="heading" aria-level="2" tabindex="-1">Connection lost</div>
         <div id="reconnect-text">Your match is still running — getting you back to the table…</div>
         <button id="reconnect-abandon" type="button">Abandon the match</button>
       </div>
 
-      <div id="leaderboard-panel" class="panel hidden">
+      <div id="leaderboard-panel" class="panel hidden" role="dialog" aria-modal="true" aria-labelledby="standings-title">
         <div class="standings-header">
-          <div class="panel-title">Standings</div>
+          <div id="standings-title" class="panel-title" role="heading" aria-level="2" tabindex="-1">Standings</div>
           <div id="standings-tabs" class="standings-tabs" role="tablist" aria-label="Standings timeframe">
             <button type="button" class="standings-tab active" data-window="week" role="tab" aria-selected="true">This Week</button>
             <button type="button" class="standings-tab" data-window="all" role="tab" aria-selected="false">All Time</button>
           </div>
         </div>
         <div id="standings-you" class="standings-you hidden"></div>
-        <ol id="leaderboard-list"></ol>
+        <ol id="leaderboard-list" role="list" tabindex="0" aria-label="Players by points"></ol>
         <div class="standings-legend">Points: +2 hand won · +10 quick / +15 classic match · +5 vs players</div>
         <button id="leaderboard-close" type="button">Close</button>
       </div>
 
-      <div id="help-panel" class="panel hidden">
-        <div class="panel-title">Twenty-Eight</div>
-        <ul id="help-rules">
+      <div id="help-panel" class="panel hidden" role="dialog" aria-modal="true" aria-labelledby="help-title">
+        <div id="help-title" class="panel-title" role="heading" aria-level="2" tabindex="-1">Twenty-Eight</div>
+        <ul id="help-rules" tabindex="0" aria-label="The rules in short">
           <li>32 cards, four players — you and the player opposite are a team.</li>
           <li>Card points: <b>J&nbsp;3</b> · <b>9&nbsp;2</b> · <b>A&nbsp;1</b> · <b>10&nbsp;1</b> — 28 in all, hence the name.</li>
           <li>You get 4 cards, then everyone bids 16–28: the bid is how many points your team promises to take.</li>
@@ -986,7 +1019,8 @@
           <li>Follow the led suit if you can. If you can't, play anything — or reveal the trump to start trumping.</li>
           <li>Highest card of the led suit wins the trick; once trump is revealed, trumps beat everything.</li>
           <li>Make at least your bid in points and your team wins the hand — fall short and you're <i>set</i>.</li>
-          <li>Each hand moves the bidders' match score: bids under 20 are worth +1 (−1 if set), 20 and up +2 (−2). First team to +6 wins the match; the deal passes around the table.</li>
+          <li>Each hand moves the bidders' match score: bids under 20 are worth +1 (−1 if set), 20 and up +2 (−2). The deal passes around the table.</li>
+          <li>First team to <b>+2</b> wins a Quick match, <b>+6</b> a Classic one. Fall to <b>−2</b> (Quick) or <b>−6</b> (Classic) and your team loses the match.</li>
         </ul>
         <a id="help-full-rules" href="/rules/" target="_blank" rel="noopener">Full rules, with examples</a>
         <button id="help-close" type="button">Close</button>
@@ -994,21 +1028,15 @@
 
 
       <div id="bid-panel" class="panel hidden" role="group" aria-labelledby="bid-label">
-        <div id="bid-match" class="bid-match-pill hidden"></div>
-        <div id="bid-head">
-          <div id="bid-context">
-            <div id="bid-label"></div>
-            <div id="bid-stakes"></div>
-          </div>
-          <button id="bid-pass" type="button" class="bid-pass">Pass</button>
-        </div>
-        <div id="bid-chips" role="toolbar" aria-label="Bids, safe to bold">
+        <div id="bid-label"></div>
+        <button id="bid-pass" type="button">Pass</button>
+        <div id="bid-chips" role="toolbar" aria-label="Bids">
           <button id="bid-raise" type="button" class="bid-chip">16</button>
         </div>
       </div>
 
-      <div id="trump-panel" class="panel hidden">
-        <div class="panel-title">Choose trump</div>
+      <div id="trump-panel" class="panel hidden" role="group" aria-labelledby="trump-title">
+        <div id="trump-title" class="panel-title">Choose trump</div>
         <div id="trump-cards">
           <button type="button" data-suit="hearts" class="suit-card red-suit" aria-label="Trump hearts">&#x2665;&#xFE0E;</button>
           <button type="button" data-suit="diamonds" class="suit-card red-suit" aria-label="Trump diamonds">&#x2666;&#xFE0E;</button>
@@ -1017,23 +1045,19 @@
         </div>
       </div>
 
-      <div id="play-hint" class="hidden" role="status" aria-live="polite"></div>
-      <button id="expose-button" type="button" class="hidden">Reveal trump</button>
+      <div id="play-hint" class="hidden" aria-hidden="true"></div>
 
-      <div id="result-panel" class="panel hidden">
+      <div id="result-panel" class="panel hidden" role="group" aria-label="Result">
         <canvas id="kintsugi-fx" class="hidden" aria-hidden="true"></canvas>
         <div id="kintsugi-hero" class="hidden"></div>
-        <div id="result-team" class="hidden"></div>
-        <div id="result-title" class="hidden"></div>
-        <div id="result-seal" class="seal big"></div>
+        <div id="result-title" class="hidden" role="heading" aria-level="2"></div>
+        <div id="result-seal" class="seal big" role="heading" aria-level="2" tabindex="-1"></div>
         <div id="result-detail"></div>
         <div id="result-delta" class="hidden"></div>
         <div id="result-note"></div>
-        <div id="result-pts" class="hidden"></div>
         <div id="result-standings" class="hidden"></div>
-        <div id="result-hands" class="hidden"></div>
         <form id="result-claim" class="name-claim hidden">
-          <input id="result-claim-input" type="text" placeholder="Your name for Standings" aria-label="Your name for Standings" maxlength="20" autocomplete="off" />
+          <input id="result-claim-input" type="text" placeholder="Your name for Standings" aria-label="Your name for Standings" autocomplete="off" />
           <button type="submit">Save</button>
         </form>
         <div id="result-claim-saved" class="name-claim-saved hidden"></div>
@@ -1045,13 +1069,13 @@
         </div>
       </div>
 
-      <div id="lobby-panel" class="panel hidden">
+      <div id="lobby-panel" class="panel hidden" role="group" aria-labelledby="lobby-title">
         <div id="lobby-head">
-          <div id="lobby-title"></div>
+          <div id="lobby-title" role="heading" aria-level="2" tabindex="-1"></div>
           <div id="lobby-subtitle"></div>
         </div>
         <div id="lobby-table">
-          <ul id="seat-list"></ul>
+          <ul id="seat-list" role="list" aria-label="Seats"></ul>
         </div>
         <div id="lobby-controls">
           <button id="start-game" type="button" disabled>Start game</button>
@@ -1068,13 +1092,13 @@
         </div>
       </div>
 
-      <div id="search-panel" class="hidden" role="dialog" aria-labelledby="search-title">
+      <div id="search-panel" class="hidden" role="group" aria-labelledby="search-title">
         <div id="search-head">
-          <div id="search-title">Finding players</div>
+          <div id="search-title" role="heading" aria-level="2" tabindex="-1">Finding players</div>
           <div id="search-found" aria-live="polite"></div>
         </div>
         <div id="search-table">
-          <ul id="search-seats"></ul>
+          <ul id="search-seats" role="list" aria-label="Seats"></ul>
           <div id="search-clock">
             <span id="search-seconds"></span>
             <span id="search-note"></span>
@@ -1098,7 +1122,7 @@
             <div class="home-seat home-seat-you"><span id="home-avatar"></span></div>
           </div>
           <label id="home-name">
-            <input id="player-name" type="text" placeholder="Enter your name" aria-label="Your name" maxlength="20" autocomplete="off" required />
+            <input id="player-name" type="text" placeholder="Enter your name" aria-label="Your name" aria-describedby="name-error" autocomplete="off" required />
             <svg class="name-pencil" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M11.8 1.9a1.5 1.5 0 0 1 2.1 2.1L5.4 12.5 2 13.5l1-3.4 8.8-8.2Zm1.1 1a.2.2 0 0 0-.3 0L4.2 11.3l-.4 1.3 1.3-.4 8.4-8.4a.2.2 0 0 0 0-.3l-.6-.6Z"/></svg>
           </label>
           <div id="name-error" class="hidden" role="alert">Please enter your name to play</div>
@@ -1172,11 +1196,11 @@
         </div>
       </div>
 
-      <!-- The start screen shows from the HTML, before the game's code has loaded. A page
-           load that goes straight back into a match (or a mock table) hides it first. -->
+      <!-- The start screen shows from the HTML, before the game's code has loaded. A page load that goes
+           straight back to a match or a waiting table (or a mock table) hides it first. -->
       <script>
         try {
-          if (localStorage.getItem("game28-active-match") || /[?&]mock(=|&|$)/.test(location.search))
+          if (localStorage.getItem("game28-active-match") || localStorage.getItem("game28-lobby") || /[?&]mock(=|&|$)/.test(location.search))
             document.getElementById("start-screen").classList.add("hidden");
         } catch (e) {}
         // Its buttons show before the code that answers them has loaded. A tap in that moment is kept,
@@ -1191,7 +1215,21 @@
         }, true);
       </script>
 
+      <div id="notice" class="hidden" role="alertdialog" aria-modal="true" aria-labelledby="notice-title" aria-describedby="notice-text">
+        <div class="panel">
+          <div id="notice-title" class="panel-title"></div>
+          <div id="notice-text"></div>
+          <button id="notice-main" type="button"></button>
+          <button id="notice-other" type="button"></button>
+          <a id="notice-app" href="https://play.google.com/store/apps/details?id=com.respawnfi.twentyeight" target="_blank" rel="noopener">Get the app on Google Play</a>
+        </div>
+      </div>
+
       <div id="fx-layer" aria-hidden="true"></div>
+
+      <!-- What happens at the table, said to a screen reader (ui/Announcer.ts). -->
+      <div id="spoken-log" class="unseen" role="log" aria-live="polite" aria-label="What happened"></div>
+      <div id="spoken-now" class="unseen" role="alert"></div>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

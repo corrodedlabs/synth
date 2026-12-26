@@ -11,7 +11,6 @@
 //   PARALLEL=3               sizes played at once, each its own table (default 3)
 //   SLACK=3                  how deep, in px, an overlap must be to count (default 3)
 //   OUT=<dir>                one shot per distinct overlap, and report.json (default /tmp/game-shots-text)
-//   STRICT=1                 count the bid panel's overlaps too (it is being redesigned: they are listed apart)
 //   MOMENTS=1                also shoot each kind of moment once per size, overlap or not (deal, flight, outcome,
 //                            collection, table note, emote, prompts, result), to compare before and after
 //
@@ -69,7 +68,7 @@ function measure(slack) {
   };
   // Seen at all: laid out, visible, and not faded out along its ancestors.
   const shown = (el) => {
-    if (!(el instanceof Element) || el.getClientRects().length === 0) return false;
+    if (!(el instanceof Element) || el.getClientRects().length === 0 || el.closest(".unseen") !== null) return false;
     if (getComputedStyle(el).visibility !== "visible") return false;
     let opacity = 1;
     for (let node = el; node && node !== document.documentElement; node = node.parentElement) {
@@ -271,7 +270,7 @@ function screenCheck({ root, slack }) {
   }
   if (!container) return found;
   const shown = (el) => {
-    if (el.getClientRects().length === 0 || getComputedStyle(el).visibility !== "visible") return false;
+    if (el.getClientRects().length === 0 || el.closest(".unseen") !== null || getComputedStyle(el).visibility !== "visible") return false;
     let opacity = 1;
     for (let node = el; node && node !== document.documentElement; node = node.parentElement) {
       opacity *= Number.parseFloat(getComputedStyle(node).opacity);
@@ -563,15 +562,8 @@ await Promise.all(
 );
 await browser.close();
 
-const all = [...cases.values()];
-// The bid panel is being redesigned elsewhere: what it lands on is reported, apart, unless STRICT is set.
-const deferred = process.env.STRICT ? [] : all.filter((record) => /bid panel/.test(`${record.a} ${record.b}`));
-const found = all.filter((record) => !deferred.includes(record));
-writeFileSync(join(OUT, "report.json"), JSON.stringify({ sizes: SIZES.map(sizeName), hands: HANDS, slack: SLACK, overlaps: found, deferred, consoleErrors }, null, 2));
-if (deferred.length) {
-  console.log(`\n${deferred.length} overlap(s) of the bid panel, not counted (STRICT=1 counts them):`);
-  for (const record of deferred) console.log(`  ${record.size}  ${record.a} x ${record.b}  [${record.when}]  ${record.shot}`);
-}
+const found = [...cases.values()];
+writeFileSync(join(OUT, "report.json"), JSON.stringify({ sizes: SIZES.map(sizeName), hands: HANDS, slack: SLACK, overlaps: found, consoleErrors }, null, 2));
 console.log(`\n${found.length} distinct overlap(s) across ${SIZES.length} sizes:`);
 for (const record of found) {
   console.log(`  ${record.size}  ${record.a} x ${record.b}  [${record.when}; ${record.phase}${record.pending ? `, asked to ${record.pending}` : ""}]  x${record.count}`);

@@ -3,8 +3,12 @@
 (require rackunit
          rackunit/text-ui
          net/rfc6455
+         net/url
+         (only-in web-server/http header)
          racket/port
          "./server.rkt"
+         (only-in (submod "./server.rkt" user) public-email)
+         (submod "./server.rkt" outbox)
          "./client.rkt"
          "./game.rkt"
          "./storage.rkt")
@@ -12,7 +16,8 @@
 (define *service* #f)
 
 ;; off the default port so tests don't collide with a dev server
-(define test-port 18081)
+;; (TEST-PORT lets two checkouts run the suite at once)
+(define test-port (or (string->number (or (getenv "TEST-PORT") "")) 18081))
 
 ;; a throwaway database per run: matches persist and restore against it
 (define test-db (build-path (find-system-path 'temp-dir)
@@ -42,6 +47,9 @@
 ;; Tags in `mute` are recorded but never answered — a player gone AFK.
 
 (struct scripted (email connection events))
+
+;; everyone spawn-scripted ever made, for the "no real ids" test at the end
+(define *all-scripted* (box '()))
 
 ;; #:smart? plays with the real bot heuristics (and the per-hand memory
 ;; they need); the default stays rigidly predictable — open at 16, pass
@@ -130,21 +138,24 @@
                    (send-msg connection `(card-played ,email ,choice))))
                 (else (void))))
             (loop)))))))
-  (scripted email connection events))
+  (let ((player (scripted email connection events)))
+    (set-box! *all-scripted* (cons player (unbox *all-scripted*)))
+    player))
 
 ;; connects four scripted users and seats them at a new table; returns them
 ;; in *seat order* — the server seats the newest joiner first and the host
-;; last, so (list seat0 seat1 seat2 host). mute maps email -> muted tags.
+;; last, so (list seat0 seat1 seat2 host). mute maps email -> muted tags, and
+;; hellos email -> (platform version).
 (define (seat-scripted-table table-name emails
                              #:mute (mute (hash))
                              #:target (target 6)
-                             #:protocols (protocols (hash)))
+                             #:hellos (hellos (hash)))
   (match-let (((list host-email join1 join2 join3) emails))
     (define (fresh email)
       (let ((connection (connect-to-ws)))
-        ;; an installed app's version, said before connecting, as the app does
-        (when (hash-ref protocols email #f)
-          (send-msg connection `(client-hello "android" ,(hash-ref protocols email)))
+        ;; said before connecting, as the apps do
+        (when (hash-ref hellos email #f)
+          (send-msg connection `(client-hello ,@(hash-ref hellos email)))
           (recv-msg connection))
         (connect-user connection email)
         (cons email connection)))
@@ -202,6 +213,21 @@
           message
           (loop (sub1 n))))))
 
+;; an event that gives what thunk returns, however long that takes
+(define (thread-result thunk)
+  (let ((result (make-channel)))
+    (thread (λ () (channel-put result (thunk))))
+    result))
+
+;; a server-side connection whose sending is up to the test
+(struct fake-connection (send)
+  #:methods gen:ws-conn
+  ((define (ws-send! c payload
+                     #:final-fragment? (_final? #t)
+                     #:payload-type (_type 'text)
+                     #:flush? (_flush? #t))
+     ((fake-connection-send c) payload))))
+
 ;; --- Play online helpers ---
 
 ;; a connected scripted player, ready to search
@@ -214,9 +240,6 @@
 (define (status-ref status key)
   (cdr (assq key (cadr status))))
 
-(define (bot-email? email)
-  (regexp-match? #rx"^bot-[0-9]+$" (format "~a" email)))
-
 (define-test-suite game-tests
   (around
    ;; start server before tests; a short reconnect grace keeps the
@@ -224,6 +247,8 @@
    (begin (displayln "starting server")
           (putenv "GAME-PORT" (number->string test-port))
           (putenv "RECONNECT-GRACE" "2")
+          ;; a seat at a waiting table is given up at once, unless a scenario says
+          (putenv "LOBBY-HOLD-SECONDS" "0")
           (storage-start! test-db)
           (set! *service* (start-service test-port))
           (sleep 3))
@@ -276,9 +301,9 @@
        (let ((rooms (cadr (get-active-rooms connection))))
          (check-equal? (length rooms) 1))
 
-       ;; hosting user leaves: the table must not outlive them and pollute
-       ;; the room list the later tests assert on — and the watcher learns
-       ;; about that live, too
+       ;; hosting user goes: once their seat is no longer held, the table must
+       ;; not outlive them and pollute the room list the later tests assert on
+       ;; — and the watcher learns about that live, too
        ;; an invite link asks first, with no user of its own: one seated of four
        (let ((asker (connect-to-ws)))
          (send-msg asker `(room-status ,room-name))
@@ -381,21 +406,26 @@
        ;; another table under a seated email is refused (the client answers
        ;; the error with a rejoin) — two matches sharing one user struct
        ;; would deal into the same hand and read the same channel
-       (let ((wanderer (connect-to-ws)))
-         (send-msg wanderer '(make-room match-j1 second-life-room))
-         (check-equal? (recv-until wanderer (tagged 'error))
-                       '(error already-in-match)
+       (let ((seated (caddr players)) ; seat 2 = match-j1
+             (onlooker (connect-to-ws)))
+         (define (refusals n)
+           (await seated
+                  (λ (events)
+                    (let ((errors ((events-tagged 'error) events)))
+                      (and (= (length errors) n) errors)))
+                  #:label 'refused-second-life))
+         (send-msg (scripted-connection seated) '(make-room match-j1 second-life-room))
+         (check-equal? (refusals 1) '((error already-in-match))
                        "make-room is refused while seated in a running match")
-         (send-msg wanderer '(join-room match-room match-j1))
-         (check-equal? (recv-until wanderer (tagged 'error))
-                       '(error already-in-match)
+         (send-msg (scripted-connection seated) '(join-room match-room match-j1))
+         (check-equal? (refusals 2) '((error already-in-match) (error already-in-match))
                        "join-room is refused while seated in a running match")
          (check-pred null?
                      (filter (λ (room)
                                (eq? (cdr (assoc 'name room)) 'second-life-room))
-                             (cadr (get-active-rooms wanderer)))
+                             (cadr (get-active-rooms onlooker)))
                      "the refused table was never created")
-         (ws-close! wanderer)
+         (ws-close! onlooker)
          (sleep 0.3))
 
        ;; only the host can advance the match
@@ -482,7 +512,7 @@
        (check-equal? (await host (λ (events)
                                    (findf (tagged 'seat-abandoned) events))
                             #:label 'guest-abandons)
-                     '(seat-abandoned 0 abort-j3))
+                     `(seat-abandoned 0 ,(public-email 'abort-j3)))
        (send-msg (scripted-connection host) '(close-game abort-host))
        (check-pred pair?
                    (await host (λ (events)
@@ -509,13 +539,37 @@
        (check-equal? (await guest (λ (events)
                                     (findf (tagged 'seat-abandoned) events))
                             #:label 'host-abandons)
-                     '(seat-abandoned 3 habort-host))
+                     `(seat-abandoned 3 ,(public-email 'habort-host)))
        (send-msg (scripted-connection guest) '(close-game habort-j3))
        (check-pred pair?
                    (await guest (λ (events)
                                   (findf (tagged 'game-aborted) events))
                           #:label 'host-game-aborted))
        (for-each close-scripted! (remove host players))
+       (sleep 1.5)))
+
+   ;; a player who keeps sending an answer that won't do can't keep the table from
+   ;; noticing that somebody else has left
+   (test-begin
+     (let* ((players (seat-scripted-table 'spam-room '(spam-host spam-j1 spam-j2 spam-j3)
+                                          #:mute (hash 'spam-j3 '(request-bid))))
+            (host (last players))
+            (opener (first players)))
+       (send-msg (scripted-connection host) '(start-game spam-room))
+       (await opener (λ (events) (findf (tagged 'request-bid) events)) #:label 'spam-asked)
+       ;; whoever opens the bidding can't pass
+       (let ((spam (thread (λ ()
+                             (let loop ()
+                               (send-msg (scripted-connection opener) '(put-bid spam-j3 pass))
+                               (sleep 0.2)
+                               (loop))))))
+         (sleep 1)
+         (send-msg (scripted-connection (caddr players)) '(leave-game spam-j1))
+         (check-equal? (await host (λ (events) (findf (tagged 'seat-abandoned) events))
+                              #:timeout 5 #:label 'left-despite-spam)
+                       `(seat-abandoned 2 ,(public-email 'spam-j1)))
+         (kill-thread spam))
+       (for-each close-scripted! players)
        (sleep 1.5)))
 
    ;; the full abandonment arc, while someone ELSE is being waited on: the
@@ -542,7 +596,7 @@
                                    (findf (tagged 'seat-abandoned) events))
                             #:timeout 10
                             #:label 'leaver-noticed)
-                     '(seat-abandoned 2 leave-j1))
+                     `(seat-abandoned 2 ,(public-email 'leave-j1)))
 
        ;; replace them: the seat becomes a bot, everyone learns the new name
        (send-msg (scripted-connection host) '(replace-with-bot leave-host))
@@ -661,6 +715,84 @@
        (sleep 1.5))
      (putenv "RECONNECT-GRACE" "2"))
 
+   ;; knowing a player's email must not be enough to see their cards, act for
+   ;; them or take their seat
+   (test-begin
+     (let* ((victim "victim-seatkey@game.local")
+            (key (make-string 32 #\k))
+            (owner (connect-to-ws))
+            (stranger (connect-to-ws))
+            ;; the stranger's reply, past any table list pushed meanwhile
+            (reply-to (λ (message)
+                        (send-msg stranger message)
+                        (recv-until stranger (λ (m) (not ((tagged 'active-rooms) m)))))))
+       (check-equal? (connect-user owner victim #:key key) 'user-connected)
+       (check-equal? (create-room owner victim 'key-room 2) 'room-created)
+       (let ((player (spawn-scripted victim owner #:mute '(request-bid))))
+         ;; a connection that never said who it is speaks for nobody
+         (check-equal? (reply-to `(rejoin ,victim)) '(error user-not-connected))
+         (check-equal? (reply-to '(make-room nobody-here ghost-room))
+                       '(error user-not-connected))
+         (check-equal? (reply-to '(add-bot-to-room key-room)) '(error not-host))
+         ;; nor can it become somebody else, by any name with their id in it
+         (check-equal? (connect-user stranger victim) '(error wrong-player-key))
+         (check-equal? (connect-user stranger victim #:key (make-string 32 #\z))
+                       '(error wrong-player-key))
+         (check-equal? (connect-user stranger "other-seatkey@game.local")
+                       '(error wrong-player-key))
+         (check-equal? (connect-user stranger 'bot-1) '(error wrong-player-key))
+         (check-equal? (connect-user stranger '(a list)) '(error invalid-message))
+         (check-equal? (reply-to `(rejoin ,victim)) '(error user-not-connected)
+                       "a refused connection is still nobody")
+         (check-equal? (map (λ (room) (cdr (assq 'host room)))
+                            (cadr (get-active-rooms stranger)))
+                       (list (public-email victim))
+                       "the list of tables still works, without the host's real email")
+         (check-equal? (reply-to `(leave-game ,victim)) '(error user-not-connected))
+
+         ;; as a player in their own right, they still act only for themselves
+         (check-equal? (connect-user stranger 'mallory) 'user-connected)
+         (check-equal? (reply-to '(start-game key-room)) '(error not-host))
+         (check-equal? (reply-to '(add-bot-to-room key-room)) '(error not-host))
+         (check-equal? (reply-to `(kick-from-room key-room ,victim ,victim))
+                       '(error not-your-player))
+         (check-equal? (reply-to `(leave-room key-room ,victim)) '(error not-your-player))
+
+         ;; the owner's own messages go through: the match reaches their bid
+         (for ((_ 3)) (send-msg owner '(add-bot-to-room key-room)))
+         (await player
+                (λ (events)
+                  (findf (λ (m) (and ((tagged 'room-members) m)
+                                     (= (length (caddr m)) 4)))
+                         events))
+                #:label 'key-room-full)
+         (send-msg owner '(start-game key-room))
+         (await player (λ (events) (findf (tagged 'request-bid) events))
+                #:label 'key-room-bid)
+         (for ((message `((rejoin ,victim)
+                          (put-bid ,victim pass)
+                          (leave-game ,victim)
+                          (emote ,victim laugh)
+                          (close-game ,victim))))
+           (check-equal? (reply-to message) '(error not-your-player)))
+
+         ;; the owner's page reloads: with their key, the seat is still theirs
+         ;; and still waiting on the bid nobody else could make
+         (let ((reloaded (connect-to-ws)))
+           (check-equal? (connect-user reloaded victim) '(error wrong-player-key))
+           (check-equal? (connect-user reloaded victim #:key key) 'user-reconnected)
+           (send-msg reloaded `(rejoin ,victim))
+           (let ((body (cadr (recv-until reloaded (tagged 'game-snapshot)))))
+             (check-equal? (cdr (assoc 'your-seat body)) 3)
+             (check-equal? (length (cdr (assoc 'your-hand body))) 4)
+             (check-equal? (cdr (assoc 'awaiting body)) 3))
+           (send-msg reloaded `(leave-game ,victim))
+           (recv-until reloaded (tagged 'game-aborted) #:attempts 30)
+           (ws-close! reloaded))
+         (ws-close! stranger)
+         (close-scripted! player)
+         (sleep 1))))
+
    ;; a server restart: a synthetic resume row becomes a running match —
    ;; ghost seats wait inside their grace, a fresh bot fills the bot seat,
    ;; and a returning player rejoins straight into the restored hand with
@@ -702,9 +834,10 @@
        ;; the lone returner walks out again: no other live human → the
        ;; restored match closes and its row is gone
        (send-msg connection '(leave-game rest-host))
-       (recv-until connection (tagged 'game-aborted) #:attempts 30)
-       (sleep 1)
-       (check-equal? (load-live-matches) '() "closed restore leaves no row")
+       (check-equal? (for/or ((_ 45))
+                       (sleep 1)
+                       (and (null? (load-live-matches)) 'gone))
+                     'gone "closed restore leaves no row")
        (ws-close! connection))
      (putenv "RECONNECT-GRACE" "2"))
 
@@ -742,8 +875,14 @@
                        (check-equal? (second r) 1 "one match played")
                        (check-equal? (third r) 1 "one match won"))
                      rows))
+         ;; someone else asking gets the board, but not this player's figures
          (send-msg probe '(get-standings "target-host" week))
-         (let* ((reply (recv-until probe (tagged 'standings)))
+         (let ((you (cdr (assoc 'you (cadr (recv-until probe (tagged 'standings)))))))
+           (check-equal? (cdr (assoc 'played you)) 0)
+           (check-false (cdr (assoc 'named you))))
+         (send-msg (scripted-connection host) '(get-standings "target-host" week))
+         (let* ((reply (await host (λ (events) (findf (tagged 'standings) events))
+                              #:label 'own-standings))
                 (body (cadr reply))
                 (you (cdr (assoc 'you body)))
                 (rows (cdr (assoc 'rows body)))
@@ -788,7 +927,9 @@
        (await host (λ (events) (findf (tagged 'match-over) events))
               #:timeout 60 #:label 'timer-match-over)
        (let* ((events (unbox (scripted-events host)))
-              (timers ((events-tagged 'turn-timer) events))
+              ;; from the first card on: the bids and the trump have longer
+              (timers ((events-tagged 'turn-timer)
+                       (memf (tagged 'bid-result) events)))
               (timeouts ((events-tagged 'timed-out) events))
               (away-plays (filter (λ (m) (and (equal? (cadr m) 0)
                                               (not (eq? (caddr m) 'expose-trump))))
@@ -807,22 +948,30 @@
      (putenv "MATCH-TARGET" ""))
 
    ;; an app from before the timer (protocol 1, Android 0.2) can't show a card
-   ;; played for it, so its player isn't timed; a newer app's player is
+   ;; played for it, so its player isn't timed; a newer app's player is, and so
+   ;; is the website's, even on a page that still says protocol 1
    (test-begin
      (putenv "MATCH-TARGET" "0")
      (putenv "TURN-SECONDS" "1")
      (let* ((players (seat-scripted-table 'old-app-room
                                           '(old-host old-j1 old-j2 old-j3)
-                                          #:protocols (hash 'old-j3 1 'old-j2 2)))
+                                          #:hellos (hash 'old-j3 '("android" 1)
+                                                         'old-j2 '("android" 2)
+                                                         'old-j1 '("web" 1))))
             (host (last players)))
        (send-msg (scripted-connection host) '(start-game old-app-room))
        (await host (λ (events) (findf (tagged 'match-over) events))
               #:timeout 60 #:label 'old-app-match-over)
-       (let ((timers ((events-tagged 'turn-timer) (unbox (scripted-events host)))))
-         (check-equal? (filter (λ (m) (equal? (cadr m) 0)) timers) '()
+       (let ((timers ((events-tagged 'turn-timer)
+                      (memf (tagged 'bid-result) (unbox (scripted-events host))))))
+         (check-equal? (filter (λ (m) (equal? (cadr m) 0))
+                               ((events-tagged 'turn-timer) (unbox (scripted-events host))))
+                       '()
                        "no clock for the 0.2 app's seat")
          (check-equal? (length (filter (λ (m) (equal? (cadr m) 1)) timers)) 8
-                       "a clock for the newer app's seat, every turn"))
+                       "a clock for the newer app's seat, every turn")
+         (check-equal? (length (filter (λ (m) (equal? (cadr m) 2)) timers)) 8
+                       "and one for the website's"))
        (for-each close-scripted! players))
      (putenv "TURN-SECONDS" "")
      (putenv "MATCH-TARGET" ""))
@@ -866,7 +1015,7 @@
                   #:label 'final-order))
          (check-equal? (last (caddr final)) 'seat-host)
          (check-equal? (list-ref (caddr final) 2) bot)
-         (send-msg connection '(leave-match seat-room)))))
+         (send-msg connection '(leave-game seat-host)))))
 
 
    ;; with hand-strength bidding, a table of bots (plus one bot-brained
@@ -986,7 +1135,7 @@
        (let ((members (caddr (await b (λ (events) (findf (tagged 'room-members) events))
                                     #:timeout 6
                                     #:label 'pair-seated))))
-         (check-equal? (first members) 'online-a)
+         (check-equal? (first members) (public-email 'online-a))
          (check-equal? (third members) 'online-b)
          (check-true (bot-email? (second members)))
          (check-true (bot-email? (fourth members))))
@@ -1042,7 +1191,12 @@
                                                  (findf (tagged 'room-members) events))
                                                #:timeout 3
                                                #:label 'four-seated))
-                                 '(four-1 four-3 four-2 four-4)))
+                                 ;; each sees their own email and the others' stand-ins
+                                 (map (λ (email)
+                                        (if (eq? email (scripted-email player))
+                                            email
+                                            (public-email email)))
+                                      '(four-1 four-3 four-2 four-4))))
                  players)
        (check-equal? (map (λ (row) (take (cddr row) 2)) (recent-searches 4))
                      '((4 full) (4 full) (4 full) (4 full)))
@@ -1268,42 +1422,853 @@
    ;; ends the match immediately and awards the win to the opposing team.
    (test-begin
      (putenv "RECONNECT-GRACE" "30")
-     (save-live-match! 'bust-room
-                       '((room . bust-room)
-                         (online . #t)
-                         (started . 12345)
-                         (hand . 5)
-                         (evens . -1)
-                         (odds . 0)
-                         (target . 2)
-                         (members . ((bust-host . #f) (bot-b1 . #t)
-                                     (bot-b2 . #t) (bot-b3 . #t)))))
-     (restore-live-matches!)
-     (sleep 0.5)
-     (let* ((conn (connect-to-ws))
-            (_ (connect-user conn 'bust-host))
-            (_ (send-msg conn '(rejoin bust-host)))
-            (snap (recv-until conn (tagged 'game-snapshot)))
-            (body (cadr snap))
-            (initial-hand (cdr (assoc 'your-hand body)))
-            (req (cdr (assoc 'request body)))
-            ;; force an impossible 28 bid with naive play so evens (-1) gets set to -3 (<= -2)
-            (player (spawn-scripted 'bust-host conn
-                                    #:initial-hand initial-hand
-                                    #:smart? #f
-                                    #:mute '(request-bid))))
-       (unless (and (pair? req) (eq? (car req) 'request-bid))
-         (await player (λ (events) (findf (tagged 'request-bid) events))
-                #:timeout 10 #:label 'bust-bid-turn))
-       (send-msg conn '(put-bid bust-host 28))
-       (let ((over (await player (λ (events) (findf (tagged 'match-over) events))
-                          #:timeout 30 #:label 'bust-match-over)))
-         (check-equal? (cdr (assoc 'winner (cadr over))) 'odds
-                       "evens busting at <= -2 hands the Quick match to odds")
-         (check-true (<= (cdr (assoc 'evens (cadr over))) -2)))
-       (close-scripted! player)
+     (let attempt ((tries 5))
+       (save-live-match! 'bust-room
+                         '((room . bust-room)
+                           (online . #t)
+                           (started . 12345)
+                           (hand . 5)
+                           (evens . -1)
+                           (odds . 0)
+                           (target . 2)
+                           (members . ((bust-host . #f) (bot-b1 . #t)
+                                       (bot-b2 . #t) (bot-b3 . #t)))))
+       (restore-live-matches!)
+       (sleep 0.5)
+       (let* ((conn (connect-to-ws))
+              (_ (connect-user conn 'bust-host))
+              (_ (send-msg conn '(rejoin bust-host)))
+              (snap (recv-until conn (tagged 'game-snapshot)))
+              (body (cadr snap))
+              (initial-hand (cdr (assoc 'your-hand body)))
+              (req (cdr (assoc 'request body)))
+              ;; bid 28 and play naively, so evens (-1) lose 2 and end at -3 (<= -2)
+              (player (spawn-scripted 'bust-host conn
+                                      #:initial-hand initial-hand
+                                      #:smart? #f
+                                      #:mute '(request-bid))))
+         (unless (and (pair? req) (eq? (car req) 'request-bid))
+           (await player (λ (events) (findf (tagged 'request-bid) events))
+                  #:timeout 10 #:label 'bust-bid-turn))
+         (send-msg conn '(put-bid bust-host 28))
+         (let* ((result (await player (λ (events) (nth-hand-result events 1))
+                               #:timeout 30 #:label 'bust-hand))
+                (lucky? (result-ref result 'made)))
+           (cond
+             ;; now and then the cards are good enough to make all 28: play again
+             (lucky?
+              (check-true (> tries 1) "28 was made five times running")
+              (send-msg conn '(leave-game bust-host))
+              (await player (λ (events) (findf (tagged 'game-aborted) events))
+                     #:label 'bust-again))
+             (else
+              (let ((over (await player (λ (events) (findf (tagged 'match-over) events))
+                                 #:timeout 30 #:label 'bust-match-over)))
+                (check-equal? (cdr (assoc 'winner (cadr over))) 'odds
+                              "evens busting at <= -2 hands the Quick match to odds")
+                (check-true (<= (cdr (assoc 'evens (cadr over))) -2)))))
+           (close-scripted! player)
+           (sleep 0.5)
+           (when (and lucky? (> tries 1)) (attempt (sub1 tries))))))
+     (putenv "RECONNECT-GRACE" "2"))
+
+   ;; the host kicks a player by the stand-in email they see, and nobody by a real one
+   (test-begin
+     (let* ((host-conn (connect-to-ws))
+            (guest-conn (connect-to-ws))
+            (reply (λ (message)
+                     (send-msg host-conn message)
+                     (recv-until host-conn
+                                 (λ (m) (or (symbol? m) ((tagged 'error) m)))))))
+       (connect-user host-conn 'kick-host)
+       (check-equal? (create-room host-conn 'kick-host 'kick-room) 'room-created)
+       (connect-user guest-conn "guest-kickme@game.local")
+       (send-msg guest-conn '(join-room kick-room "guest-kickme@game.local"))
+       (check-equal? (caddr (recv-until host-conn (tagged 'room-members)))
+                     (list (public-email "guest-kickme@game.local") 'kick-host))
+       (check-equal? (reply '(kick-from-room kick-room kick-host "guest-kickme@game.local"))
+                     '(error not-a-member))
+       (check-equal? (reply `(kick-from-room kick-room kick-host
+                                             ,(public-email "guest-kickme@game.local")))
+                     'user-kicked)
+       (check-equal? (recv-until guest-conn (tagged 'removed-from-room))
+                     '(removed-from-room kick-room))
+       (ws-close! guest-conn)
+       (ws-close! host-conn)
+       (sleep 0.5)))
+
+   ;; the stand-in: same name, same shape, one per player whatever they're called
+   (test-begin
+     (let ((mask (public-email "asha-x7k2p9@game.local")))
+       (check-regexp-match #px"^asha-[a-z0-9]{6}@game\\.local$" mask)
+       (check-not-equal? mask "asha-x7k2p9@game.local")
+       (check-equal? (public-email "asha-x7k2p9@game.local") mask)
+       (check-equal? (string-replace mask "asha-" "birju-")
+                     (public-email "birju-x7k2p9@game.local"))
+       (check-equal? (public-email 'bot-7) 'bot-7)))
+
+   ;; trying ids to find a real player's: one address may use only so many that
+   ;; nobody has a key for
+   (test-begin
+     (check-equal? (address-key "203.0.113.9") "203.0.113.9")
+     (check-equal? (address-key "2001:db8:1:2:3:4:5:6") "2001:db8:1:2")
+     (check-equal? (address-key "2001:db8::1") (address-key "2001:db8::1"))
+     (let ((t 1000))
+       (for ((i +unproven-ids+))
+         (check-true (allow-unproven-id? "a" (format "id~a" i) #:now t)))
+       (check-false (allow-unproven-id? "a" "one-more" #:now t))
+       (check-true (allow-unproven-id? "a" "id0" #:now t) "one already used is no guess")
+       (check-true (allow-unproven-id? "b" "one-more" #:now t) "another address")
+       (check-true (allow-unproven-id? #f "one-more" #:now t) "no proxy, no limit")
+       (check-true (allow-unproven-id? "a" "one-more" #:now (+ t +unproven-window+ 1)))))
+
+   ;; the same through a socket, with the address as Fly's proxy passes it on
+   (test-begin
+     (let ((key (make-string 32 #\q)))
+       ;; each on a connection of its own; who they said they are, and the answer
+       (define (try email #:key (key #f))
+         (define connection
+           (ws-connect (string->url (format "ws://localhost:~a/test" test-port))
+                       #:headers (list (header #"Fly-Client-IP" #"198.51.100.7"))))
+         (begin0 (connect-user connection email #:key key)
+                 (ws-close! connection)))
+       (check-equal? (try "known-known1@game.local" #:key key) 'user-connected)
+       (for ((i (sub1 +unproven-ids+)))
+         (try (format "guess-g~a@game.local" i)))
+       (check-equal? (try "guess-toomany@game.local") '(error too-many-players))
+       (check-not-false (memq (try "known-known1@game.local" #:key key)
+                              '(user-connected user-reconnected))
+                        "a player with their key is never held up")
+       (sleep 0.5)))
+
+   ;; a game message with its value missing, or a trump that is no suit, is
+   ;; refused and the match goes on waiting for a real one
+   (test-begin
+     (let* ((players (seat-scripted-table
+                      'shape-room '(shape-host shape-j1 shape-j2 shape-j3)
+                      #:mute (hash 'shape-j3 '(request-bid choose-trump play-card))))
+            (host (last players))
+            (opener (first players))
+            (conn (scripted-connection opener))
+            (asked (λ (tag)
+                     (await opener (λ (events) (findf (tagged tag) events)) #:label tag)))
+            (refused 0)
+            (check-refused
+             (λ (message)
+               (set! refused (add1 refused))
+               (send-msg conn message)
+               (check-true
+                (await opener
+                       (λ (events)
+                         (>= (count (λ (m) (equal? m '(error invalid-message))) events)
+                             refused))
+                       #:timeout 5 #:label message)))))
+       (send-msg (scripted-connection host) '(start-game shape-room))
+       (asked 'request-bid)
+       (check-refused '(put-bid shape-j3))
+       (check-refused '(put-bid shape-j3 . 16))
+       (send-msg conn '(put-bid shape-j3 16))
+       (asked 'choose-trump)
+       (check-refused '(selected-trump shape-j3))
+       (check-refused '(selected-trump shape-j3 none))
+       (send-msg conn '(selected-trump shape-j3 spade))
+       (asked 'play-card)
+       (check-refused '(card-played shape-j3))
+       (let* ((events (unbox (scripted-events opener)))
+              (card (car (caddr (findf (tagged 'hand) events)))))
+         (send-msg conn `(card-played shape-j3 ,card))
+         (check-equal? (await host (λ (events) (findf (tagged 'played) events))
+                              #:label 'shape-played)
+                       `(played 0 ,card)))
+       (check-false (findf (tagged 'game-aborted) (unbox (scripted-events host))))
+       (for-each close-scripted! players)
+       (sleep 3)))
+
+   ;; someone searching whose app has stopped reading holds nobody else up
+   (test-begin
+     (putenv "SEARCH-WAIT-ALONE" "20")
+     (let* ((phone (make-custodian)) ; the stuck player's
+            (stuck (parameterize ((current-custodian phone)) (connect-to-ws)))
+            (big-name (make-string 60000 #\x)))
+       (connect-user stuck 'stuck-searcher)
+       (send-msg stuck '(find-match stuck-searcher))
+       ;; answers nobody reads fill the connection until nothing more fits
+       (let ((sending (parameterize ((current-custodian phone))
+                        (thread (λ ()
+                                  (for ((_ 300))
+                                    (send-msg stuck `(room-status ,big-name))))))))
+         (check-false (sync/timeout 4 sending) "the connection is full"))
+       (let ((searcher (sync/timeout 10 (thread-result
+                                         (λ () (online-player 'free-searcher))))))
+         (check-true (and searcher #t) "others can still connect")
+         (send-msg (scripted-connection searcher) '(find-match free-searcher))
+         (check-equal? (await searcher (λ (events) (findf (λ (m) (eq? m 'searching)) events))
+                              #:timeout 5 #:label 'search-not-held-up)
+                       'searching)
+         ;; and once the stuck one's connection ends, they leave the group
+         (custodian-shutdown-all phone)
+         (await searcher
+                (λ (events)
+                  (let ((statuses ((events-tagged 'search-status) events)))
+                    (and (pair? statuses)
+                         (= 1 (status-ref (last statuses) 'found)))))
+                #:timeout 10 #:label 'stuck-dropped)
+         (send-msg (scripted-connection searcher) '(cancel-search free-searcher))
+         (sleep 0.5)
+         (close-scripted! searcher)))
+     (putenv "SEARCH-WAIT-ALONE" "")
+     (sleep 0.5))
+
+   ;; messages sent to one connection at the same moment go out one at a time
+   (test-begin
+     (let* ((writing? #f)
+            (mixed? #f)
+            (sent '())
+            (connection (fake-connection
+                         (λ (text)
+                           (when writing? (set! mixed? #t))
+                           (set! writing? #t)
+                           (sleep 0.001)
+                           (set! sent (cons text sent))
+                           (set! writing? #f)))))
+       (open-outbox! connection void)
+       (for-each thread-wait
+                 (for/list ((i 100))
+                   (thread (λ () (send-message! connection i)))))
+       (sleep 1)
+       (check-equal? (length sent) 100)
+       (check-false mixed?)))
+
+   ;; a connection that takes nothing never holds the sender up, and is ended
+   ;; once too much is waiting for it
+   (test-begin
+     (let* ((ended (make-semaphore 0))
+            (connection (fake-connection (λ (_) (sync never-evt))))
+            (sending (thread (λ ()
+                               (for ((_ 12))
+                                 (send-message! connection (make-string 100000 #\x)))))))
+       (check-pred thread? (sync/timeout 5 sending) "with no queue it does nothing")
+       (open-outbox! connection (λ () (semaphore-post ended)))
+       (send-message! connection 'small)
+       (check-false (sync/timeout 0.2 ended))
+       (check-pred thread?
+                   (sync/timeout 5 (thread (λ ()
+                                             (for ((_ 12))
+                                               (send-message! connection
+                                                              (make-string 100000 #\x)))))))
+       (check-true (and (sync/timeout 5 ended) #t))))
+
+   ;; a connection that fails is noticed like one that closes
+   (test-begin
+     (let ((host-conn (connect-to-ws))
+           (guest-conn (connect-to-ws)))
+       (connect-user host-conn 'failing-host)
+       (check-equal? (create-room host-conn 'failing-host 'failing-room) 'room-created)
+       (connect-user guest-conn 'failing-guest)
+       (send-msg guest-conn '(join-room failing-room failing-guest))
+       (check-equal? (length (caddr (recv-until host-conn (tagged 'room-members)))) 2)
+       ;; text that isn't UTF-8 breaks the server's reading, as a reset does
+       (ws-send! guest-conn #"\377" #:payload-type 'text)
+       (let ((news (sync/timeout 5 (thread-result
+                                    (λ () (recv-until host-conn
+                                                      (λ (m) (and ((tagged 'room-members) m)
+                                                                  (= (length (caddr m)) 1)))))))))
+         (check-true (and news #t) "the host hears that the guest has gone"))
+       (ws-close! host-conn)
+       (sleep 0.5)))
+
+   ;; and so is one that goes silent until the idle timeout ends it
+   (test-begin
+     (let* ((silent-port (+ test-port 1000))
+            (stop (parameterize ((ws-idle-timeout 1)) (start-service silent-port)))
+            (watcher (connect-to-ws)))
+       (sleep 1)
+       (connect-user watcher 'silent-watcher)
+       (let ((silent (ws-connect (string->url (format "ws://localhost:~a/test" silent-port)))))
+         (connect-user silent 'silent-host)
+         (create-room silent 'silent-host 'silent-room)
+         (recv-until watcher (λ (m) (and ((tagged 'active-rooms) m) (pair? (cadr m)))))
+         (check-true
+          (and (sync/timeout 5 (thread-result
+                                (λ () (recv-until watcher
+                                                  (λ (m) (and ((tagged 'active-rooms) m)
+                                                              (null? (cadr m))))))))
+               #t)
+          "the table of a player who vanished is closed"))
+       (stop)
+       (ws-close! watcher)
+       (sleep 0.5)))
+
+   ;; --- one seat per player ---
+
+   ;; asking for the table you sit at gives you your seat back, and sitting down
+   ;; or searching anywhere else gives up the last place
+   (test-begin
+     (let ((host (connect-to-ws)) (guest (connect-to-ws)))
+       (define (ask connection message pred)
+         (send-msg connection message)
+         (recv-until connection pred #:attempts 30))
+       (define (error-or tag) (λ (m) (or (eq? m tag) ((tagged 'error) m))))
+       (define (status name)
+         (cddr (ask guest `(room-status ,name) (λ (m) (and ((tagged 'room-status) m)
+                                                           (eq? (cadr m) name))))))
+       (connect-user host 'one-host)
+       (connect-user guest 'one-guest)
+       (check-equal? (create-room host 'one-host 'one-room) 'room-created)
+       (check-equal? (ask guest '(join-room one-room one-guest) (error-or 'room-joined)) 'room-joined)
+       (check-equal? (ask guest '(join-room one-room one-guest) (error-or 'room-joined)) 'room-joined)
+       (check-equal? (status 'one-room) '(open 2 6) "joining twice takes one seat")
+
+       ;; the host too, from their own invite, on a new connection
+       (let ((second-tab (connect-to-ws)))
+         (check-equal? (connect-user second-tab 'one-host) 'user-reconnected)
+         (send-msg second-tab '(join-room one-room one-host))
+         (check-equal? (caddr (recv-until second-tab (tagged 'room-members)))
+                       (list (public-email 'one-guest) 'one-host))
+         (check-equal? (recv-until second-tab (error-or 'room-joined)) 'room-joined)
+         ;; and opening the table again keeps the guests; the list comes after it
+         (send-msg second-tab '(make-room one-host one-room 2))
+         (check-equal? (recv-until second-tab (error-or 'room-created)) 'room-created)
+         (check-equal? (cadddr (recv-until second-tab (tagged 'room-members))) 2
+                       "with the target now asked for")
+         (check-equal? (status 'one-room) '(open 2 2))
+
+         ;; a guest who goes to another table leaves this one
+         (let ((other (connect-to-ws)))
+           (connect-user other 'other-host)
+           (create-room other 'other-host 'other-room)
+           (check-equal? (ask guest '(join-room other-room one-guest) (error-or 'room-joined))
+                         'room-joined)
+           (check-equal? (status 'one-room) '(open 1 2))
+           (check-equal? (status 'other-room) '(open 2 6))
+           ;; searching leaves it, and joining ends the search
+           (check-equal? (ask guest '(find-match one-guest) (error-or 'searching)) 'searching)
+           (check-equal? (status 'other-room) '(open 1 6))
+           (check-equal? (ask guest '(join-room other-room one-guest) (error-or 'room-joined))
+                         'room-joined)
+           (check-equal? (ask guest '(play-bots-now one-guest)
+                              (λ (m) (memq m '(not-searching match-starting))))
+                         'not-searching "the search ended when they sat down")
+           ;; a host who searches closes their table
+           (check-equal? (ask other '(find-match other-host) (error-or 'searching)) 'searching)
+           (recv-until guest (tagged 'room-closed) #:attempts 30)
+           (check-equal? (status 'other-room) '(closed 0 0))
+           (check-equal? (ask other '(make-room other-host third-room) (error-or 'room-created))
+                         'room-created)
+           (check-equal? (ask other '(play-bots-now other-host)
+                              (λ (m) (memq m '(not-searching match-starting))))
+                         'not-searching "and one who opens a table is no longer searching")
+           (ws-close! other))
+         (ws-close! second-tab))
+       (ws-close! host)
+       (ws-close! guest)
+       (sleep 0.5)))
+
+   ;; the same when the messages all come at once
+   (test-begin
+     (let ((hosts (for/list ((name '(race-h1 race-h2)) (room '(race-1 race-2)))
+                    (let ((connection (connect-to-ws)))
+                      (connect-user connection name)
+                      (create-room connection name room)
+                      connection)))
+           (player (connect-to-ws)))
+       (connect-user player 'racer)
+       (for ((round 25))
+         (for ((message (shuffle '((join-room race-1 racer) (join-room race-2 racer)
+                                   (join-room race-1 racer) (find-match racer)
+                                   (make-room racer race-own)))))
+           (send-msg player message))
+         (sleep 0.05)
+         (send-msg player '(get-active-rooms))
+         (let* ((rooms (cadr (recv-until player (tagged 'active-rooms) #:attempts 60)))
+                (seats (for*/sum ((room rooms) (member (cdr (assq 'members room))))
+                         (if (equal? member 'racer) 1 0))))
+           (send-msg player '(cancel-search racer))
+           (check-true (<= seats 1) (format "round ~a: ~a seats" round seats))))
+       (for-each ws-close! (cons player hosts))
+       (sleep 0.5)))
+
+   ;; --- away from a waiting table ---
+
+   ;; a host whose connection drops keeps the table: it says so, stays joinable,
+   ;; won't start without them, and gives them their seat back
+   (test-begin
+     (putenv "LOBBY-HOLD-SECONDS" "30")
+     (let ((host (connect-to-ws)) (guest (connect-to-ws)))
+       (define host-seen (public-email 'away-host))
+       (connect-user host 'away-host)
+       (connect-user guest 'away-guest)
+       (create-room host 'away-host 'away-room)
+       (send-msg guest '(join-room away-room away-guest))
+       (recv-until guest (λ (m) (eq? m 'room-joined)))
+       (ws-close! host)
+       (check-equal? (list-ref (recv-until guest (λ (m) (and ((tagged 'room-members) m)
+                                                             (= (length m) 6))))
+                               5)
+                     (list host-seen))
+       (check-equal? (recv-until guest (tagged 'player-disconnected))
+                     `(player-disconnected ,host-seen 30))
+       (send-msg guest '(room-status away-room))
+       (check-equal? (recv-until guest (tagged 'room-status)) '(room-status away-room open 2 6))
+       ;; connected again, but not back at the table yet; then back
+       (let ((again (connect-to-ws)) (third (connect-to-ws)))
+         (connect-user third 'away-third)
+         (send-msg third '(join-room away-room away-third))
+         (check-equal? (cadr (recv-until third (tagged 'player-disconnected))) host-seen
+                       "someone who joins now hears who is away")
+         (check-equal? (connect-user again 'away-host) 'user-reconnected)
+         (send-msg again '(add-bot-to-room away-room))
+         (check-equal? (recv-until again (λ (m) (or (eq? m 'bot-added) ((tagged 'room-members) m))))
+                       'bot-added "no member list before they ask for their seat")
+         (send-msg again '(start-game away-room))
+         (check-equal? (recv-until again (tagged 'start-game-failed))
+                       '(start-game-failed room-not-ready (away-host)))
+         (send-msg again '(join-room away-room away-host))
+         (check-equal? (recv-until guest (tagged 'player-reconnected))
+                       `(player-reconnected ,host-seen))
+         (check-equal? (length (recv-until guest (tagged 'room-members))) 5 "nobody is away now")
+         ;; a guest away holds up the start as well, and may be sent off at once
+         (ws-close! third)
+         (recv-until again (tagged 'player-disconnected) #:attempts 30)
+         (send-msg again '(start-game away-room))
+         (check-equal? (recv-until again (tagged 'start-game-failed))
+                       `(start-game-failed room-not-ready (,(public-email 'away-third))))
+         (send-msg again `(kick-from-room away-room away-host ,(public-email 'away-third)))
+         (recv-until again (λ (m) (eq? m 'user-kicked)))
+         ;; an explicit leave closes the table at once
+         (send-msg again '(leave-room away-room away-host))
+         (check-equal? (recv-until guest (tagged 'room-closed) #:attempts 20) '(room-closed away-room))
+         (ws-close! again))
+       (ws-close! guest))
+     (putenv "LOBBY-HOLD-SECONDS" "0")
+     (sleep 0.5))
+
+   ;; --- the vote on a lost seat ---
+
+   ;; the missing player returns in time: the vote is called off, with the message
+   ;; that closes it in every app
+   (test-begin
+     (let* ((players (seat-scripted-table 'back-room '(back-host back-j1 back-j2 back-j3)
+                                          #:mute (hash 'back-j3 '(request-bid))))
+            (host (last players))
+            (lost (cadr players))
+            (seen (public-email 'back-j2)))
+       (send-msg (scripted-connection host) '(start-game back-room))
+       (await host (λ (events) (findf (tagged 'request-bid) events) #t) #:label 'back-started)
+       (await lost (λ (events) (findf (tagged 'hand) events)) #:label 'back-dealt)
+       (close-scripted! lost)
+       (check-equal? (await host (λ (events) (findf (tagged 'seat-abandoned) events)) #:label 'back-vote)
+                     `(seat-abandoned 1 ,seen))
+       (let ((again (connect-to-ws)))
+         (check-equal? (connect-user again 'back-j2) 'user-reconnected)
+         (send-msg again '(rejoin back-j2))
+         (check-false (cdr (assq 'vote (cadr (recv-until again (tagged 'game-snapshot)))))
+                      "nobody votes on their own seat")
+         (let ((closing (await host (λ (events) (findf (tagged 'seat-replaced) events))
+                               #:label 'back-cancelled)))
+           (check-equal? (take closing 3) `(seat-replaced 1 ,seen)))
+         (check-equal? (await host (λ (events) (findf (tagged 'player-reconnected) events)))
+                       `(player-reconnected ,seen))
+         ;; too late to vote now
+         (send-msg (scripted-connection host) '(replace-with-bot back-host))
+         (sleep 1.2)
+         (send-msg again '(rejoin back-j2))
+         (recv-until again (tagged 'game-snapshot))
+         ;; leaving on purpose is final, connected or not
+         (send-msg again '(leave-game back-j2))
+         (await host (λ (events) (= (length ((events-tagged 'seat-abandoned) events)) 2))
+                #:label 'back-left)
+         (sleep 1.5)
+         (send-msg again '(rejoin back-j2))
+         (check-equal? (recv-until again (tagged 'no-running-game) #:attempts 30) '(no-running-game))
+         (check-equal? (length ((events-tagged 'seat-replaced) (unbox (scripted-events host)))) 1)
+         (send-msg (scripted-connection host) '(close-game back-host))
+         (await host (λ (events) (findf (tagged 'game-aborted) events)) #:label 'back-closed)
+         (ws-close! again))
+       (for-each close-scripted! players)
+       (sleep 0.5)))
+
+   ;; a voter who drops has their grace, and is asked again; whoever a bot took
+   ;; over from is told so
+   (test-begin
+     (let* ((players (seat-scripted-table 'voter-room '(voter-host voter-j1 voter-j2 voter-j3)
+                                          #:mute (hash 'voter-j3 '(request-bid))))
+            (host (last players))
+            (lost (cadr players)))
+       (send-msg (scripted-connection host) '(start-game voter-room))
+       (await lost (λ (events) (findf (tagged 'hand) events)) #:label 'voter-dealt)
+       (close-scripted! lost)
+       (await host (λ (events) (findf (tagged 'seat-abandoned) events)) #:label 'voter-vote)
+       ;; every voter is gone at once, for less than their grace
+       (for-each close-scripted! (remq lost players))
+       (sleep 1.2)
+       (let ((again (connect-to-ws)) (late (connect-to-ws)))
+         (connect-user again 'voter-host)
+         (send-msg again '(rejoin voter-host))
+         (check-equal? (cdr (assq 'vote (cadr (recv-until again (tagged 'game-snapshot)))))
+                       `((seat . 1) (email . ,(public-email 'voter-j2))))
+         (check-equal? (recv-until again (tagged 'seat-abandoned) #:attempts 1)
+                       `(seat-abandoned 1 ,(public-email 'voter-j2))
+                       "for apps that don't read it off the snapshot, right after it")
+         (send-msg again '(replace-with-bot voter-host))
+         (check-pred bot-email? (caddr (recv-until again (tagged 'seat-replaced) #:attempts 30)))
+         (connect-user late 'voter-j2)
+         (send-msg late '(rejoin voter-j2))
+         (check-equal? (recv-until late (tagged 'no-running-game)) '(no-running-game replaced))
+         (send-msg again '(leave-game voter-host))
+         (ws-close! again)
+         (ws-close! late))
+       (sleep 3)))
+
+   ;; a player who is back only for a moment gets the whole grace again, also when
+   ;; the match never noticed they were here
+   (test-begin
+     (putenv "RECONNECT-GRACE" "4")
+     (let* ((players (seat-scripted-table 'flap-room '(flap-host flap-j1 flap-j2 flap-j3)
+                                          #:mute (hash 'flap-j3 '(request-bid))))
+            (host (last players)))
+       (send-msg (scripted-connection host) '(start-game flap-room))
+       (await (cadr players) (λ (events) (findf (tagged 'hand) events)) #:label 'flap-dealt)
+       (close-scripted! (cadr players))
+       (await host (λ (events) (findf (tagged 'player-disconnected) events)) #:label 'flap-gone)
+       (sleep 2.5)
+       (let ((moment (connect-to-ws)))
+         (check-equal? (connect-user moment 'flap-j2) 'user-reconnected)
+         (ws-close! moment))
+       ;; more than the grace after the first drop, less than that after the second
+       (sleep 3)
+       (check-false (findf (tagged 'seat-abandoned) (unbox (scripted-events host))))
+       (check-equal? (await host (λ (events) (findf (tagged 'seat-abandoned) events)) #:label 'flap-vote)
+                     `(seat-abandoned 1 ,(public-email 'flap-j2)))
+       (send-msg (scripted-connection host) '(close-game flap-host))
+       (await host (λ (events) (findf (tagged 'game-aborted) events)) #:label 'flap-closed)
+       (for-each close-scripted! players)
        (sleep 0.5))
      (putenv "RECONNECT-GRACE" "2"))
+
+   ;; whoever walks out is free at once, though the others are still voting: the
+   ;; first to leave, and a voter who leaves too. Their seats are voted on in turn.
+   (test-begin
+     (let* ((players (seat-scripted-table 'free-room '(free-host free-j1 free-j2 free-j3)
+                                          #:mute (hash 'free-j3 '(request-bid))))
+            (host (last players))
+            (voter (third players))
+            (lost (cadr players))
+            (sent-to (λ (player tag) (length ((events-tagged tag) (unbox (scripted-events player)))))))
+       (define (sits-down-elsewhere player room)
+         (define email (scripted-email player))
+         (sleep 1.5)
+         (send-msg (scripted-connection player) `(make-room ,email ,room))
+         (check-equal? (await player (λ (events) (or (memq 'room-created events)
+                                                     (findf (tagged 'error) events)))
+                              #:label room)
+                       (memq 'room-created (unbox (scripted-events player)))))
+       (send-msg (scripted-connection host) '(start-game free-room))
+       (await (first players) (λ (events) (findf (tagged 'request-bid) events)) #:label 'free-started)
+       (await lost (λ (events) (findf (tagged 'hand) events)) #:label 'free-dealt)
+       (send-msg (scripted-connection lost) '(leave-game free-j2))
+       (check-equal? (await host (λ (events) (findf (tagged 'seat-abandoned) events)) #:label 'free-vote)
+                     `(seat-abandoned 1 ,(public-email 'free-j2)))
+       (sits-down-elsewhere lost 'free-new-1)
+       (send-msg (scripted-connection voter) '(leave-game free-j1))
+       (sits-down-elsewhere voter 'free-new-2)
+       ;; a restart now would not bring them back into the match they left
+       (check-equal? (for/or ((row (load-live-matches)))
+                       (and (equal? (cdr (assq 'room row)) 'free-room)
+                            (map cdr (cdr (assq 'members row)))))
+                     '(#f #t #t #f))
+       ;; the match and they have nothing to do with each other any more
+       (send-msg (scripted-connection voter) '(close-game free-j1))
+       (define-values (lost-heard voter-heard)
+         (values (length (unbox (scripted-events lost))) (length (unbox (scripted-events voter)))))
+       (sleep 1.5)
+       (check-equal? (sent-to host 'seat-abandoned) 1)
+       (check-equal? (sent-to host 'game-aborted) 0)
+       ;; a voter who comes back meanwhile sees the same people as before
+       (send-msg (scripted-connection host) '(rejoin free-host))
+       (check-equal? (cdr (assq 'members (cadr (await host (λ (events) (findf (tagged 'game-snapshot) events))
+                                                      #:label 'free-snapshot))))
+                     (list (public-email 'free-j3) (public-email 'free-j2) (public-email 'free-j1) 'free-host))
+       (define asked (sent-to host 'seat-abandoned))
+       (send-msg (scripted-connection host) '(replace-with-bot free-host))
+       (await host (λ (events) (> (length ((events-tagged 'seat-abandoned) events)) asked)) #:label 'free-second-vote)
+       (check-equal? (last ((events-tagged 'seat-abandoned) (unbox (scripted-events host))))
+                     `(seat-abandoned 2 ,(public-email 'free-j1)))
+       (send-msg (scripted-connection host) '(replace-with-bot free-host))
+       (await host (λ (events) (= (length ((events-tagged 'seat-replaced) events)) 2)) #:label 'free-bots)
+       ;; and the match goes on
+       (send-msg (scripted-connection (first players)) '(put-bid free-j3 16))
+       (await host (λ (events) (findf (tagged 'bid-placed) events)) #:label 'free-goes-on)
+       (for ((player (list lost voter)))
+         (for ((tag '(seat-replaced bid-placed turn game-aborted game-snapshot)))
+           (check-false (findf (tagged tag) (drop (unbox (scripted-events player))
+                                                  (if (eq? player lost) lost-heard voter-heard)))
+                        (format "~a to ~a" tag (scripted-email player)))))
+       ;; the last two go: with only bots and leavers left, the match closes
+       (send-msg (scripted-connection host) '(leave-game free-host))
+       (await (first players) (λ (events) (findf (λ (vote) (= (cadr vote) 3))
+                                                 ((events-tagged 'seat-abandoned) events)))
+              #:label 'free-host-left)
+       (send-msg (scripted-connection (first players)) '(leave-game free-j3))
+       (await (first players) (λ (events) (findf (tagged 'game-aborted) events)) #:label 'free-closed)
+       (for-each close-scripted! players)
+       (sleep 0.5)))
+
+   ;; --- time limits outside card play ---
+
+   ;; nobody answers anything: the server opens at 16, passes for the others,
+   ;; chooses the longest suit, and tells the bidder what it chose
+   (test-begin
+     (putenv "BID-SECONDS" "1")
+     (putenv "TRUMP-SECONDS" "1")
+     (let* ((asked '(request-bid choose-trump play-card))
+            (players (seat-scripted-table 'idle-room '(idle-host idle-j1 idle-j2 idle-j3)
+                                          #:mute (for/hash ((id '(idle-host idle-j1 idle-j2 idle-j3)))
+                                                   (values id asked))
+                                          #:hellos (hash 'idle-j3 '("android" 3))))
+            (host (last players))
+            (bidder (first players)))
+       (send-msg (scripted-connection host) '(start-game idle-room))
+       (define events
+         (takef (await host (λ (events) (and (findf (tagged 'bid-result) events) events))
+                       #:label 'idle-bids)
+                (negate (tagged 'bid-result))))
+       (check-equal? ((events-tagged 'bid-placed) events)
+                     '((bid-placed 0 16) (bid-placed 1 pass) (bid-placed 2 pass) (bid-placed 3 pass)))
+       (check-equal? ((events-tagged 'timed-out) events)
+                     '((timed-out 0) (timed-out 1) (timed-out 2) (timed-out 3) (timed-out 0)))
+       (check-equal? ((events-tagged 'turn-timer) events)
+                     '((turn-timer 0 1) (turn-timer 1 1) (turn-timer 2 1) (turn-timer 3 1) (turn-timer 0 1)))
+       (check-equal? (findf (tagged 'trump-selected) events) '(trump-selected)
+                     "the others learn only that it's chosen")
+       (let ((heard (unbox (scripted-events bidder))))
+         (check-equal? (findf (tagged 'trump-selected) heard)
+                       `(trump-selected ,(choose-trump-suit (caddr (findf (tagged 'hand) heard)))))
+         (check-false (findf (tagged 'game-snapshot) heard) "protocol 3 reads the suit there"))
+       (for ((player players))
+         (send-msg (scripted-connection player) `(leave-game ,(scripted-email player))))
+       (await host (λ (events) (findf (tagged 'game-aborted) events)) #:label 'idle-over)
+       (for-each close-scripted! players))
+     (putenv "BID-SECONDS" "")
+     ;; a bidder whose app doesn't read the suit there gets a snapshot with it
+     (let* ((players (seat-scripted-table 'suit-room '(suit-host suit-j1 suit-j2 suit-j3)
+                                          #:mute (hash 'suit-j3 '(choose-trump))))
+            (host (last players)))
+       (send-msg (scripted-connection host) '(start-game suit-room))
+       (let ((snapshot (await (first players)
+                              (λ (events) (findf (tagged 'game-snapshot) events)) #:label 'suit-told)))
+         (check-not-false (cdr (assq 'trump (cadr snapshot))))
+         (check-false (cdr (assq 'request (cadr snapshot)))))
+       (check-false (findf (tagged 'game-snapshot) (unbox (scripted-events host))))
+       (send-msg (scripted-connection host) '(leave-game suit-host))
+       (await (first players) (λ (events) (findf (tagged 'seat-abandoned) events)) #:label 'suit-vote)
+       (send-msg (scripted-connection (first players)) '(close-game suit-j3))
+       (await (first players) (λ (events) (findf (tagged 'game-aborted) events)) #:label 'suit-over)
+       (for-each close-scripted! players))
+     (putenv "TRUMP-SECONDS" ""))
+
+   ;; one deadline per turn: a wrong card, over and over, doesn't put it off, and
+   ;; nor does anything else a player sends
+   (test-begin
+     (putenv "TURN-SECONDS" "2")
+     (let* ((players (seat-scripted-table 'stall-room '(stall-host stall-j1 stall-j2 stall-j3)
+                                          #:mute (hash 'stall-j3 '(play-card))))
+            (host (last players))
+            (staller (first players)))
+       (send-msg (scripted-connection host) '(start-game stall-room))
+       (await staller (λ (events) (findf (tagged 'play-card) events)) #:label 'stall-asked)
+       (for ((_ 8))
+         (send-msg (scripted-connection staller) '(card-played stall-j3 nonsense))
+         (sleep 0.4))
+       (let ((events (unbox (scripted-events host))))
+         (check-not-false (member '(timed-out 0) events) "timed out after 2 s, whatever they sent")
+         (define waits
+           (map caddr (filter (λ (m) (and ((tagged 'turn-timer) m) (equal? (cadr m) 0)))
+                              (takef (memf (tagged 'bid-result) events)
+                                     (λ (m) (not (equal? m '(timed-out 0))))))))
+         (check-equal? waits (sort waits >) "each time with only what is left"))
+       (send-msg (scripted-connection host) '(leave-game stall-host))
+       (await staller (λ (events) (findf (tagged 'seat-abandoned) events)) #:label 'stall-vote)
+       (send-msg (scripted-connection staller) '(close-game stall-j3))
+       (await staller (λ (events) (findf (tagged 'game-aborted) events)) #:label 'stall-over)
+       (for-each close-scripted! players))
+     (putenv "TURN-SECONDS" ""))
+
+   ;; a host who never deals: the next hand deals itself, and says when. The hands
+   ;; each side has won come with every result, the snapshot and the saved match.
+   (test-begin
+     (putenv "NEXT-HAND-SECONDS" "2")
+     (let* ((players (seat-scripted-table 'deal-room '(deal-host deal-j1 deal-j2 deal-j3)))
+            (host (last players)))
+       (send-msg (scripted-connection host) '(start-game deal-room))
+       (let* ((result (await host (λ (events) (nth-hand-result events 1)) #:label 'deal-result))
+              (won (if (result-ref result 'made)
+                       '((evens . 1) (odds . 0))
+                       '((evens . 0) (odds . 1)))))
+         (check-equal? (result-ref result 'hands-won) won)
+         (send-msg (scripted-connection host) '(rejoin deal-host))
+         (let ((body (cadr (await host (λ (events) (findf (tagged 'game-snapshot) events))
+                                  #:label 'deal-snapshot))))
+           (check-equal? (cdr (assq 'hands-won body)) won)
+           (check-true (<= 1 (cdr (assq 'next-hand-in body)) 2))
+           (check-false (cdr (assq 'turn-ends-in body))))
+         (check-equal? (cdr (assq 'hands-won
+                                  (findf (λ (row) (eq? (cdr (assq 'room row)) 'deal-room))
+                                         (load-live-matches))))
+                       (cons (cdar won) (cdadr won)))
+         (await host
+                (λ (events)
+                  (let ((after (memf (tagged 'hand-result) events)))
+                    (and (member '(turn-timer 3 2) after) (findf (tagged 'hand) after))))
+                #:timeout 5 #:label 'dealt-by-itself))
+       (send-msg (scripted-connection host) '(leave-game deal-host))
+       (await (first players) (λ (events) (findf (tagged 'seat-abandoned) events)) #:label 'deal-vote)
+       (send-msg (scripted-connection (first players)) '(close-game deal-j3))
+       (await (first players) (λ (events) (findf (tagged 'game-aborted) events)) #:label 'deal-over)
+       (for-each close-scripted! players))
+     (putenv "NEXT-HAND-SECONDS" ""))
+
+   ;; a match saved before hands were counted still restores, without a number
+   (test-begin
+     ;; matches other scenarios left suspended aren't restored with these two
+     (for ((row (load-live-matches))) (clear-live-match! (cdr (assq 'room row))))
+     (for ((room '(count-new count-old)) (more '(((hands-won . (2 . 1))) ())))
+       (save-live-match! room
+                         `((room . ,room) (started . 1) (hand . 4) (evens . 1) (odds . 0) (target . 6)
+                           (members . ((,room . #f) (b1 . #t) (b2 . #t) (b3 . #t))) ,@more)))
+     (check-equal? (length (load-live-matches)) 2)
+     (restore-live-matches!)
+     (for ((id '(count-new count-old)) (expected '(((evens . 2) (odds . 1)) #f)))
+       (let ((connection (connect-to-ws)))
+         (connect-user connection id)
+         (send-msg connection `(rejoin ,id))
+         (check-equal? (cdr (assq 'hands-won (cadr (recv-until connection (tagged 'game-snapshot)))))
+                       expected)
+         (send-msg connection `(leave-game ,id))
+         (recv-until connection (tagged 'game-aborted) #:attempts 60)
+         (ws-close! connection)))
+     (sleep 0.5))
+
+   ;; --- a newer connection takes over ---
+
+   ;; the old one alone is told, can no longer act for the player, and takes
+   ;; nothing with it when it closes
+   (test-begin
+     (let ((host (connect-to-ws)) (first-tab (connect-to-ws)) (second-tab (connect-to-ws)))
+       (connect-user host 'tab-host)
+       (create-room host 'tab-host 'tab-room)
+       (connect-user first-tab 'tab-guest)
+       (send-msg first-tab '(join-room tab-room tab-guest))
+       (recv-until first-tab (λ (m) (eq? m 'room-joined)))
+       (check-equal? (connect-user second-tab 'tab-guest) 'user-reconnected
+                     "and nothing about it comes first here")
+       (send-msg second-tab '(join-room tab-room tab-guest))
+       (recv-until second-tab (λ (m) (eq? m 'room-joined)))
+       (check-equal? (recv-until first-tab (tagged 'session-replaced)) '(session-replaced))
+       (send-msg first-tab '(leave-room tab-room tab-guest))
+       (check-equal? (recv-until first-tab (tagged 'error)) '(error user-not-connected))
+       (ws-close! first-tab)
+       (sleep 0.5)
+       (send-msg second-tab '(room-status tab-room))
+       (check-equal? (recv-until second-tab (tagged 'room-status)) '(room-status tab-room open 2 6))
+       (send-msg host '(add-bot-to-room tab-room))
+       (check-equal? (length (recv-until host (λ (m) (and ((tagged 'room-members) m)
+                                                         (= (length (caddr m)) 3)))))
+                     5 "nobody is away")
+       (send-msg second-tab '(leave-room tab-room tab-guest))
+       (check-equal? (recv-until second-tab (λ (m) (or (eq? m 'room-left) ((tagged 'error) m))))
+                     'room-left)
+       (ws-close! second-tab)
+       (ws-close! host)
+       (sleep 0.5)))
+
+   ;; A connection that only looks at the standings takes nothing over. The
+   ;; Android app opens one when it starts, and on a slow link that one can
+   ;; arrive when the player is already playing on the next.
+   (test-begin
+     (let* ((me "asha-late01@game.local")
+            (player (online-player me #:mute '(request-bid)))
+            (playing (scripted-connection player)))
+       (define (heard tag) (filter (tagged tag) (unbox (scripted-events player))))
+       ;; what the app sends for the standings, all at once and then gone
+       (define (late-standings!)
+         (let ((late (connect-to-ws)))
+           (send-msg late '(client-hello android 2))
+           (send-msg late '(set-name ""))
+           (send-msg late `(connect-user ,me "none"))
+           (send-msg late `(get-standings ,me week))
+           (check-pred pair? (recv-until late (tagged 'standings)))
+           (ws-close! late)
+           (sleep 0.5)
+           (check-equal? (heard 'session-replaced) '())))
+       (send-msg playing '(set-name "Asha"))
+       (await player (λ (events) (findf (tagged 'name-set) events)) #:label 'late-named)
+
+       ;; waiting at a table
+       (send-msg playing `(make-room ,me late-room))
+       (await player (λ (events) (memq 'room-created events)) #:label 'late-table)
+       (late-standings!)
+       (send-msg playing '(add-bot-to-room late-room))
+       (await player (λ (events)
+                       (findf (λ (m) (and ((tagged 'room-members) m) (= (length (caddr m)) 2)))
+                              events))
+              #:label 'late-table-goes-on)
+
+       ;; searching
+       (putenv "SEARCH-WAIT-ALONE" "30")
+       (putenv "SEARCH-WAIT-RECENT" "30")
+       (send-msg playing `(find-match ,me))
+       (await player (λ (events) (findf (tagged 'search-status) events)) #:label 'late-searching)
+       (late-standings!)
+       (send-msg playing `(play-bots-now ,me))
+       (putenv "SEARCH-WAIT-ALONE" "1")
+       (putenv "SEARCH-WAIT-RECENT" "1")
+
+       ;; in a match, with a bid to make
+       (await player (λ (events) (findf (tagged 'request-bid) events)) #:label 'late-asked)
+       (late-standings!)
+       (check-equal? (heard 'player-disconnected) '())
+       (send-msg playing `(put-bid ,me 16))
+       (await player (λ (events) (findf (tagged 'bid-placed) events)) #:label 'late-bid)
+       (check-equal? (remove-duplicates
+                      (for*/list ((message (heard 'player-names)) (pair (cadr message))) (cadr pair)))
+                     '("Asha") "and the name given there changes nobody here")
+
+       ;; one that comes for the seat gets it
+       (let ((here (connect-to-ws)))
+         (connect-user here me)
+         (send-msg here `(rejoin ,me))
+         (check-pred pair? (recv-until here (tagged 'game-snapshot)))
+         (await player (λ (events) (findf (tagged 'session-replaced) events)) #:label 'late-taken-over)
+         (send-msg playing `(leave-game ,me))
+         (check-equal? (await player (λ (events) (findf (tagged 'error) events)) #:label 'late-refused)
+                       '(error user-not-connected))
+         (send-msg here `(leave-game ,me))
+         (recv-until here (tagged 'game-aborted) #:attempts 60)
+         (ws-close! here))
+       (close-scripted! player)
+       (sleep 0.5)))
+
+   ;; no real ids: in every message of every scenario above, the only player's
+   ;; email anyone was sent is their own. search-status names are display names.
+   (test-begin
+     (let* ((players (unbox *all-scripted*))
+            (emails (list->set (map (λ (p) (format "~a" (scripted-email p))) players))))
+       (define (leaks datum own)
+         (cond
+           ((and (pair? datum) (eq? (car datum) 'names)) '())
+           ((pair? datum) (append (leaks (car datum) own) (leaks (cdr datum) own)))
+           ((or (string? datum) (symbol? datum))
+            (let ((text (format "~a" datum)))
+              (if (and (set-member? emails text) (not (equal? text own)))
+                  (list text)
+                  '())))
+           (else '())))
+       (check-true (> (length players) 40))
+       (for* ((player players)
+              (message (unbox (scripted-events player))))
+         (check-equal? (leaks message (format "~a" (scripted-email player))) '()
+                       (format "~a was sent ~a" (scripted-email player) message)))))
 
    ;; stop server after tests, release the throwaway database
    (begin (*service*)

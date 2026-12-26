@@ -7,9 +7,9 @@ package dev.synth.core
 
 import kotlin.math.floor
 
-// What this client speaks; announced by client-hello. Android only for now:
-// the web client deploys with the server and never sends client-hello.
-const val PROTOCOL_VERSION = 2
+// What this client speaks; announced by client-hello. The web client sends one
+// too, with a version of its own.
+const val PROTOCOL_VERSION = 3
 const val CLIENT_PLATFORM = "android"
 
 // --- card mapping (mirrors deck generation in game.rkt) ---
@@ -132,6 +132,12 @@ enum class SnapshotStage(val id: String) {
 
 enum class Team(val id: String) { EVENS("evens"), ODDS("odds") }
 
+// Hands each team has won in this match, by server seat. Absent when a match saved by an older server doesn't say.
+data class HandsWon(val evens: Int, val odds: Int)
+
+// The lost seat the table is voting on.
+data class LostSeat(val seat: Int, val email: String)
+
 // Mid-match view for a reconnecting client, straight from the server's
 // shadow of the running game. Seats are *server* indices throughout.
 data class MatchSnapshot(
@@ -154,8 +160,11 @@ data class MatchSnapshot(
     val tricks: Map<Int, Int>, // seat → tricks taken
     val lastResult: ServerEvent?, // hand-result, between hands
     val awaiting: Int?, // whose answer the server wants
-    val turnEndsIn: Int?, // seconds left on the awaited card, when one is due
+    val turnEndsIn: Int?, // seconds left on the awaited bid, trump or card, when one is due
     val request: ServerEvent?, // the pending request, when it is ours
+    val nextHandIn: Int? = null, // between hands: seconds until the next one deals itself
+    val handsWon: HandsWon? = null,
+    val vote: LostSeat? = null,
 )
 
 /** What an invite link's table is up to, from (room-status …): open with seats left, full, its match under way or
@@ -165,6 +174,10 @@ enum class TableState(val wire: String) {
 }
 
 sealed interface ServerEvent {
+    /** A newer connection of ours, on another device, has taken over, and this one may no longer play. */
+    data object SessionReplaced : ServerEvent
+    /** Comes before RoomCreated when the name we asked for was taken: the table's name, for its invite link too. */
+    data class TableName(val name: String) : ServerEvent
     data object RoomCreated : ServerEvent
     data object RoomJoined : ServerEvent
     data object RoomLeft : ServerEvent
@@ -172,12 +185,16 @@ sealed interface ServerEvent {
     data class RoomStatus(val roomName: String, val state: TableState, val seated: Int, val target: Int) : ServerEvent
     data object RemovedFromRoom : ServerEvent
     data class ActiveRooms(val rooms: List<RoomInfo>) : ServerEvent
-    data class StartGameFailed(val reason: String) : ServerEvent
+    data class StartGameFailed(
+        val reason: String,
+        val away: List<String>? = null, // whose connection has dropped, when that is why
+    ) : ServerEvent
     data class RoomMembers(
         val members: List<String>,
         val target: Int? = null, // what the table plays to, when broadcast
         // who sits where, in the seat order the match will use: null is an empty seat
         val seats: List<String?>? = null,
+        val away: List<String>? = null, // members whose connection dropped, their seats kept for a while
     ) : ServerEvent
     data object GameStarted : ServerEvent
     data object GameAborted : ServerEvent
@@ -187,7 +204,7 @@ sealed interface ServerEvent {
     data class BidPlaced(val playerIndex: Int, val bid: BidValue) : ServerEvent
     data class BidResult(val bid: Int, val playerIndex: Int) : ServerEvent
     data object ChooseTrumpRequested : ServerEvent
-    data object TrumpSelected : ServerEvent
+    data class TrumpSelected(val suit: Suit? = null) : ServerEvent // the suit reaches only the bidder
     data class CardPlayed(val playerIndex: Int, val card: CardModel) : ServerEvent
     data class TrumpExposed(val playerIndex: Int, val suit: Suit) : ServerEvent
     data class PlayRequested(
@@ -208,23 +225,35 @@ sealed interface ServerEvent {
         val evens: Int,
         val odds: Int,
         val target: Int,
+        val handsWon: HandsWon? = null,
     ) : ServerEvent
-    data class MatchOver(val winner: Team, val evens: Int, val odds: Int, val hands: Int) : ServerEvent
+    data class MatchOver(
+        val winner: Team,
+        val evens: Int,
+        val odds: Int,
+        val hands: Int,
+        val handsWon: HandsWon? = null,
+    ) : ServerEvent
     data class PlayerDisconnected(val email: String, val graceSeconds: Int) : ServerEvent
     data class PlayerReconnected(val email: String) : ServerEvent
     data class EmotePlayed(val seat: Int, val emote: String) : ServerEvent
-    /** A card is due from this seat within this many seconds, or the server plays one for them. */
+    /** A bid, trump, card or (after a hand-result) the next deal is due from this seat within this many seconds, or
+     * the server does it for them. */
     data class TurnTimer(val seat: Int, val seconds: Int) : ServerEvent
-    /** The seat's time ran out: the card the server plays for them follows. */
+    /** The seat's time ran out: the bid, trump or card the server picks for them follows. */
     data class TimedOut(val seat: Int) : ServerEvent
     data class SeatAbandoned(val seat: Int, val email: String) : ServerEvent
     data class SeatReplaced(
         val seat: Int,
-        val email: String, // the bot now in the seat
+        val email: String, // the bot now in the seat, or its own player, back before the vote was decided
         val members: List<String>, // full seat list, post-replacement
     ) : ServerEvent
     data class GameSnapshot(val snapshot: MatchSnapshot) : ServerEvent
-    data object NoRunningGame : ServerEvent
+    data class NoRunningGame(val replaced: Boolean = false) : ServerEvent // replaced: a bot took our seat
+    /** Our own name as others see it, or "" when there is none to show. */
+    data class NameSet(val name: String) : ServerEvent
+    /** The names behind the emails in what follows, ours included. */
+    data class PlayerNames(val names: Map<String, String>) : ServerEvent
     data class Leaderboard(val rows: List<LeaderboardRow>) : ServerEvent
     data class Standings(val standings: StandingsData) : ServerEvent
 
@@ -238,7 +267,10 @@ sealed interface ServerEvent {
     data object SearchCancelled : ServerEvent
     data class ServerError(val message: String) : ServerEvent
 
-    // Answers to client-hello. Not in the web client, which never says hello.
+    data object UserConnected : ServerEvent // the answer to connect-user
+    data object LeaveAnswered : ServerEvent // to leave-game: we're out, or there was no match to leave
+
+    // Answers to client-hello.
     data class ProtocolOk(val version: Int) : ServerEvent
     data class UpdateRequired(val minVersion: Int) : ServerEvent
 
@@ -253,6 +285,8 @@ private fun memberName(expr: SExpr?): String = when (expr) {
         "protocol: unexpected room member ${expr?.let { writeSExpr(it) }}"
     )
 }
+
+private fun memberNames(expr: SExpr?): List<String>? = (expr as? SList)?.items?.map(::memberName)
 
 private fun isName(expr: SExpr?): Boolean = expr is SStr || expr is Sym
 
@@ -288,16 +322,42 @@ fun decodeServerExpr(expr: SExpr, trimmed: String = writeSExpr(expr)): ServerEve
     if (isSym(expr, "room-joined")) return ServerEvent.RoomJoined
     if (isSym(expr, "room-left")) return ServerEvent.RoomLeft
     if (isSym(expr, "search-cancelled")) return ServerEvent.SearchCancelled
+    if (isSym(expr, "user-connected") || isSym(expr, "user-reconnected")) return ServerEvent.UserConnected
+    if (isSym(expr, "not-in-a-game")) return ServerEvent.LeaveAnswered
     val ignored = ServerEvent.Ignored(trimmed)
     if (expr !is SList || expr.items.isEmpty()) return ignored
     val head = expr.items[0] as? Sym ?: return ignored
     val rest = expr.items.drop(1)
 
     when (head.name) {
+        "session-replaced" -> return ServerEvent.SessionReplaced
+
+        "leaving" -> return ServerEvent.LeaveAnswered
+
+        "table-name" -> {
+            val name = rest.getOrNull(0) as? SStr ?: return ignored
+            return ServerEvent.TableName(name.value)
+        }
+
+        "name-set" -> {
+            val name = rest.getOrNull(0) as? SStr ?: return ignored
+            return ServerEvent.NameSet(name.value)
+        }
+
+        "player-names" -> {
+            val pairs = rest.getOrNull(0) as? SList ?: return ignored
+            return ServerEvent.PlayerNames(
+                pairs.items.mapNotNull { pair ->
+                    val (email, name) = (pair as? SList)?.items?.takeIf { it.size == 2 } ?: return@mapNotNull null
+                    if (email is SStr && name is SStr) email.value to name.value else null
+                }.toMap(),
+            )
+        }
+
         "room-members" -> {
             val members = rest.getOrNull(1) as? SList ?: return ignored
             val seats = (rest.getOrNull(3) as? SList)?.items?.map { seat -> if ((seat as? SStr)?.value == "") null else memberName(seat) }
-            return ServerEvent.RoomMembers(members.items.map(::memberName), asInt(rest.getOrNull(2)), seats)
+            return ServerEvent.RoomMembers(members.items.map(::memberName), asInt(rest.getOrNull(2)), seats, memberNames(rest.getOrNull(4)))
         }
 
         "game-started" -> return ServerEvent.GameStarted
@@ -316,7 +376,10 @@ fun decodeServerExpr(expr: SExpr, trimmed: String = writeSExpr(expr)): ServerEve
         "removed-from-room" -> return ServerEvent.RemovedFromRoom
 
         "start-game-failed" ->
-            return ServerEvent.StartGameFailed((rest.getOrNull(0) as? Sym)?.name ?: "unknown")
+            return ServerEvent.StartGameFailed(
+                (rest.getOrNull(0) as? Sym)?.name ?: "unknown",
+                memberNames(rest.getOrNull(1)),
+            )
 
         "active-rooms" -> {
             val roomList = rest.getOrNull(0) as? SList ?: return ignored
@@ -369,7 +432,7 @@ fun decodeServerExpr(expr: SExpr, trimmed: String = writeSExpr(expr)): ServerEve
 
         "choose-trump" -> return ServerEvent.ChooseTrumpRequested
 
-        "trump-selected" -> return ServerEvent.TrumpSelected
+        "trump-selected" -> return ServerEvent.TrumpSelected(decodeSuit(rest.getOrNull(0)))
 
         "played" -> {
             val playerIndex = asInt(rest.getOrNull(0)) ?: return ignored
@@ -412,6 +475,7 @@ fun decodeServerExpr(expr: SExpr, trimmed: String = writeSExpr(expr)): ServerEve
                 evens = num("evens") ?: return ignored,
                 odds = num("odds") ?: return ignored,
                 target = num("target") ?: return ignored,
+                handsWon = decodeHandsWon(body),
             )
         }
 
@@ -427,7 +491,7 @@ fun decodeServerExpr(expr: SExpr, trimmed: String = writeSExpr(expr)): ServerEve
             return ServerEvent.PlayerReconnected(memberName(email))
         }
 
-        "no-running-game" -> return ServerEvent.NoRunningGame
+        "no-running-game" -> return ServerEvent.NoRunningGame(replaced = isSym(rest.getOrNull(0), "replaced"))
 
         "leaderboard" -> {
             val body = rest.getOrNull(0) as? SList ?: return ignored
@@ -481,6 +545,7 @@ fun decodeServerExpr(expr: SExpr, trimmed: String = writeSExpr(expr)): ServerEve
                 evens = asInt(assocValue(body, "evens")) ?: return ignored,
                 odds = asInt(assocValue(body, "odds")) ?: return ignored,
                 hands = asInt(assocValue(body, "hands")) ?: return ignored,
+                handsWon = decodeHandsWon(body),
             )
         }
 
@@ -509,6 +574,15 @@ fun decodeServerExpr(expr: SExpr, trimmed: String = writeSExpr(expr)): ServerEve
 private fun decodeBidPair(value: SExpr?): BidPair? {
     if (value !is SPair) return null
     return BidPair(asInt(value.car) ?: return null, asInt(value.cdr) ?: return null)
+}
+
+// The body's hands-won field; null when it is #f or absent.
+private fun decodeHandsWon(body: SExpr?): HandsWon? {
+    val handsWon = assocValue(body, "hands-won")
+    return HandsWon(
+        evens = asInt(assocValue(handsWon, "evens")) ?: return null,
+        odds = asInt(assocValue(handsWon, "odds")) ?: return null,
+    )
 }
 
 // ((0 . 5) (1 . 0) …) → Map seat → number
@@ -559,6 +633,10 @@ private fun decodeSnapshot(body: SExpr?): MatchSnapshot? {
     val requestRaw = assocValue(body, "request")
     val request = if (requestRaw is SList) decodeServerExpr(requestRaw) else null
 
+    val vote = assocValue(body, "vote")
+    val voteSeat = asInt(assocValue(vote, "seat"))
+    val voteEmail = assocValue(vote, "email")
+
     return MatchSnapshot(
         room = memberName(room),
         members = members.items.map(::memberName),
@@ -581,6 +659,9 @@ private fun decodeSnapshot(body: SExpr?): MatchSnapshot? {
         awaiting = asInt(assocValue(body, "awaiting")),
         turnEndsIn = asInt(assocValue(body, "turn-ends-in")),
         request = request.takeUnless { it is ServerEvent.Ignored },
+        nextHandIn = num("next-hand-in"),
+        handsWon = decodeHandsWon(body),
+        vote = if (voteSeat != null && isName(voteEmail)) LostSeat(voteSeat, memberName(voteEmail)) else null,
     )
 }
 
@@ -632,7 +713,9 @@ private fun decodeStandings(body: SExpr?): StandingsData? {
 
 sealed interface ClientCommand {
     data class ClientHello(val platform: String, val version: Int) : ClientCommand
-    data class ConnectUser(val email: String, val picUrl: String) : ClientCommand
+    /** What the player goes by, as they typed it. Answered with name-set. */
+    data class SetName(val typed: String) : ClientCommand
+    data class ConnectUser(val email: String, val picUrl: String, val key: String) : ClientCommand
     data class MakeRoom(val hostEmail: String, val roomName: String, val target: Int) : ClientCommand
     data class JoinRoom(val roomName: String, val email: String) : ClientCommand
     data class LeaveRoom(val roomName: String, val email: String) : ClientCommand
@@ -671,7 +754,8 @@ private fun message(head: String, vararg args: SExpr): String =
 
 fun encodeCommand(command: ClientCommand): String = when (command) {
     is ClientCommand.ClientHello -> message("client-hello", SStr(command.platform), SNum(command.version))
-    is ClientCommand.ConnectUser -> message("connect-user", SStr(command.email), SStr(command.picUrl))
+    is ClientCommand.SetName -> message("set-name", SStr(command.typed))
+    is ClientCommand.ConnectUser -> message("connect-user", SStr(command.email), SStr(command.picUrl), SStr(command.key))
     is ClientCommand.MakeRoom ->
         message("make-room", SStr(command.hostEmail), SStr(command.roomName), SNum(command.target))
     is ClientCommand.JoinRoom -> message("join-room", SStr(command.roomName), SStr(command.email))

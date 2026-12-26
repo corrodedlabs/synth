@@ -9,11 +9,10 @@
 static const char *const SUITS[4] = {"hearts", "diamonds", "clubs", "spades"};
 static const char *const RANKS[8] = {"J", "9", "A", "10", "K", "Q", "8", "7"};
 
-#define CARD_W 0.6f
-#define CARD_H 0.9f
 #define PLANE_Y 0.2f       /* the trick's height */
 #define HAND_Y 0.3f
 #define LEGAL_LIFT 0.07f   /* the cards you can play stand a little proud of the fan */
+#define RAISED_LIFT 0.22f  /* and the one a first tap raised stands higher */
 #define FLIGHT_ARC 0.32f   /* how high a played card rises on its way to the table */
 #define LAND_SECONDS 0.16f
 #define LAND_SQUASH 0.05f
@@ -41,6 +40,13 @@ void table_card_name(int index, char out[16])
     snprintf(out, 16, "%s-%s", SUITS[index / 8], RANKS[index % 8]);
 }
 
+#define HUD_BAND 64.0f     /* the score along the top, with some air */
+#define SCORE_ENDS 59.0f   /* and where its last line does: PromptRoom.kt's SCORE_ENDS */
+#define SCORE_CLEAR 12.0f  /* between that and the partner's ring */
+#define PARTNER_RING 66.0f /* PromptRoom.kt's PORTRAIT_RING; the marker of a compact layout below is the same */
+#define SEAT_HALF 35.0f    /* a side seat's ring, or a short name below it, to either side of its centre */
+#define REVEAL_BAND 60.0f  /* Reveal trump, just above a raised card: 44 high, with 8 above and below (aboveHand in PlayOverlay.kt) */
+
 /* bake-atlas.mjs writes the same grid: six across, with a gutter so mips don't pick up a neighbour. */
 void table_atlas_uv(int cell, float uv[4])
 {
@@ -54,19 +60,21 @@ void table_atlas_uv(int cell, float uv[4])
 
 TableLayout table_layout(float width, float height)
 {
-    bool short_landscape = height <= 550 && width > height;
+    bool short_landscape = height <= 550 && width > height;  /* PlayOverlay.kt's SHORT_LANDSCAPE */
     bool compact = width <= 700;
     TableLayout l;
     if (short_landscape) {
         float marker = compact ? 60 : 64, side_x = marker / 2 + 18, top_y = clampf(height * 0.2f, 72, 88);
-        float side_y = height * 0.52f, inset = side_x + marker / 2 + 32;
+        float side_y = height * 0.52f;
+        /* One trick in the middle of the table, and not a card beside each player far apart. */
+        float reach = clampf(width * 0.09f, 62, 80);
         l = (TableLayout){
             .seats = {{0, 0}, {width - side_x, side_y}, {width / 2, top_y}, {side_x, side_y}},
-            .played = {{width / 2, height * 0.633f}, {width - inset, side_y}, {width / 2, top_y + 105}, {inset, side_y}},
+            .played = {{width / 2, height * 0.633f}, {width / 2 + reach, side_y}, {width / 2, top_y + 105}, {width / 2 - reach, side_y}},
             .hand_center = {width / 2, height * 0.825f},
             .hand_width_scale = clampf(width / 1100, 0.58f, 0.78f),
             .hand_card_scale = 0.68f,
-            .table_card_scale = 0.62f,
+            .table_card_scale = 0.95f,
             .marker = marker,
         };
     } else if (compact) {
@@ -106,6 +114,8 @@ TableLayout table_layout(float width, float height)
             .marker = marker,
         };
     }
+    /* The cards of a short window are small, and shadows as far below them as elsewhere would lie beside them. */
+    l.shadow_y = height <= 550 ? -0.25f : -0.4f;
     return l;
 }
 
@@ -186,6 +196,8 @@ static void move_card(TableCard *c, vec3 p, float rx, float rz, float scale, dou
 
 static void arrange_hand(Table *t, float seconds)
 {
+    if (t->still)
+        seconds = 0;
     for (int i = 0; i < t->hand_count; i++) {
         if (t->dragging && t->hand[i] == t->drag_card)
             continue;
@@ -194,13 +206,13 @@ static void arrange_hand(Table *t, float seconds)
         fan_slot(t, i, t->hand_count, &p, &rx, &rz);
         TableCard *c = &t->cards[t->hand[i]];
         if (c->armed)
-            p.y += 0.22f;
+            p.y += RAISED_LIFT;
         else if (t->legal[t->hand[i]])
             p.y += LEGAL_LIFT;
         if (c->state == CARD_DEALING) {
             /* It holds below the fan until its moment, then slides in. */
             float delay = (float)(c->show_at - t->now);
-            move_card(c, p, rx, rz, t->layout.hand_card_scale, t->now, delay > 0 ? delay : 0, 0.4f);
+            move_card(c, p, rx, rz, t->layout.hand_card_scale, t->now, delay > 0 ? delay : 0, t->still ? 0 : 0.4f);
         } else {
             move_card(c, p, rx, rz, t->layout.hand_card_scale, t->now, 0, seconds);
         }
@@ -215,7 +227,7 @@ static void place_trick_card(Table *t, int card, int stack, bool immediate)
     vec3 p = t->played[c->seat];
     float rx = face_camera_rx(t, p);
     p.y += (stack + 1) * 0.005f;
-    float seconds = immediate ? 0 : t->travel_ms / 1000.0f;
+    float seconds = immediate || t->still ? 0 : t->travel_ms / 1000.0f;
     move_card(c, p, rx, TILTS[c->seat], t->layout.table_card_scale, t->now, 0, seconds);
     c->flight_start = t->now;
     c->flight_end = t->now + seconds;
@@ -261,43 +273,110 @@ static float fan_top(const Table *t)
     return best;
 }
 
+/* The highest a card of ours gets when it's raised, however many are left. */
+static float raised_top(const Table *t)
+{
+    float best = 1e9f;
+    for (int count = 1; count <= TABLE_MAX_HAND; count++) {
+        for (int i = 0; i < count; i++) {
+            TablePose pose = {.scale = t->layout.hand_card_scale};
+            fan_slot(t, i, count, &pose.position, &pose.rx, &pose.rz);
+            pose.position.y += RAISED_LIFT;
+            float top, bottom;
+            pose_span(t, &pose, &top, &bottom);
+            best = top < best ? top : best;
+        }
+    }
+    return best;
+}
+
 /* GameState.ts's layTrick: the trick is a cross between the partner and our fan, laid out from what is on
  * screen. The partner's card lies just under their ring, ours just above the fan, and the side seats sit
  * with their cards level with the middle of the two. So each card lies in front of whoever threw it, and the
- * partner's never sits down by ours. Needs the camera and the hand's centre. */
+ * partner's never sits down by ours. The side seats go up as far as Reveal trump needs. Two things differ from the
+ * website on purpose: that limit holds in every window here, since PlayOverlay.kt always puts the button just above
+ * the hand and the website only does in a short one, and clear_cutout has already moved the seats at every size.
+ * Needs the camera and the hand's centre. */
 static void fit_trick(Table *t)
 {
     TableLayout base = t->layout;
     float fan = fan_top(t);
+    base.raised_top = raised_top(t);
     /* A card's size on screen depends on where it lies, so settle it twice. */
     for (int pass = 0; pass < 2; pass++) {
-        float top_half = lane_half(t, 2), our_half = lane_half(t, 0);
-        float top_y = base.seats[2].y + base.marker / 2 + (top_half * 0.3f > 8 ? top_half * 0.3f : 8) + top_half;
+        float top_half = lane_half(t, 2), our_half = lane_half(t, 0), side_half = lane_half(t, 1);
+        float top_y = base.seats[2].y + base.marker / 2 + (top_half * 0.3f > 10 ? top_half * 0.3f : 10) + top_half;
         float ours = fan - (our_half * 0.3f > 12 ? our_half * 0.3f : 12) - our_half;
         float bottom_y = base.played[0].y < ours ? base.played[0].y : ours;
-        float middle = (top_y + bottom_y) / 2;
+        float side_y = fminf((top_y + bottom_y) / 2, base.raised_top - REVEAL_BAND - side_half);
         t->layout = base;
-        t->layout.seats[1].y = t->layout.seats[3].y = middle;
-        t->layout.played[1].y = t->layout.played[3].y = middle;
+        t->layout.seats[1].y = t->layout.seats[3].y = side_y;
+        t->layout.played[1].y = t->layout.played[3].y = side_y;
         t->layout.played[2].y = top_y;
         t->layout.played[0].y = bottom_y;
     }
 }
 
-TableLayout table_fitted_layout(float width, float height)
+/* What the camera's cutout takes. Upright, the score is centred above the partner, and a cutout above the score
+ * pushes it down. They move down too when it would come near them, and fit_trick makes the rest follow. On a phone
+ * on its side, both side seats move in from the cutout, so that the table is the same on the left and the right. */
+static void clear_cutout(TableLayout *l, float width, float height, float top, float side)
+{
+    float lowest = top + SCORE_ENDS + SCORE_CLEAR + PARTNER_RING / 2;
+    if (width <= height && l->seats[2].y < lowest)
+        l->seats[2].y = lowest;
+    l->seats[3].x = fmaxf(l->seats[3].x, side + SEAT_HALF);
+    l->seats[1].x = width - l->seats[3].x;
+}
+
+/* A bare table for asking where things go in a view this size, in CSS pixels. free() it. */
+static Table *measuring_table(float width, float height)
 {
     Table *t = calloc(1, sizeof *t);
     if (!t)
-        return table_layout(width, height);
+        return NULL;
     t->view_w = t->css_w = width;
     t->view_h = t->css_h = height;
     t->layout = table_layout(width, height);
     update_camera(t);
     t->hand_center = screen_on_plane(t, t->layout.hand_center, HAND_Y);
+    return t;
+}
+
+TableLayout table_fitted_layout(float width, float height, float top, float side)
+{
+    Table *t = measuring_table(width, height);
+    if (!t)
+        return table_layout(width, height);
+    clear_cutout(&t->layout, width, height, top, side);
     fit_trick(t);
     TableLayout l = t->layout;
     free(t);
     return l;
+}
+
+int table_fan_bounds(float width, float height, int count, float out[][4])
+{
+    Table *t = count > 0 && count <= TABLE_MAX_HAND ? measuring_table(width, height) : NULL;
+    if (!t)
+        return 0;
+    for (int i = 0; i < count; i++) {
+        TablePose pose = {.scale = t->layout.hand_card_scale};
+        fan_slot(t, i, count, &pose.position, &pose.rx, &pose.rz);
+        TablePoint q[4];
+        table_card_corners(t, &pose, q);
+        float *b = out[i];
+        b[0] = b[2] = q[0].x;
+        b[1] = b[3] = q[0].y;
+        for (int k = 1; k < 4; k++) {
+            b[0] = fminf(b[0], q[k].x);
+            b[1] = fminf(b[1], q[k].y);
+            b[2] = fmaxf(b[2], q[k].x);
+            b[3] = fmaxf(b[3], q[k].y);
+        }
+    }
+    free(t);
+    return count;
 }
 
 static void relayout(Table *t)
@@ -306,6 +385,7 @@ static void relayout(Table *t)
     update_camera(t);
     vec3 hc = screen_on_plane(t, t->layout.hand_center, HAND_Y);
     t->hand_center = hc;
+    clear_cutout(&t->layout, t->css_w, t->css_h, t->top, t->side);
     fit_trick(t);
     for (int i = 0; i < 4; i++)
         t->played[i] = screen_on_plane(t, t->layout.played[i], PLANE_Y);
@@ -384,18 +464,36 @@ static void add_to_hand(Table *t, int card, double show_at)
     t->hand[t->hand_count++] = card;
 }
 
-/* Cards still on the table when a new one lands or a snapshot arrives. */
-static void finish_collect(Table *t)
+/* The winner gathers the trick onto their own card, and it sinks there. On the way to their seat it would run
+ * over the names and the outcome. */
+static void start_collect(Table *t, int winner)
 {
-    if (t->pending_winner >= 0)
-        t->pending_winner = -1;
+    vec3 target = t->played[winner];
+    target.y += 0.02f;
+    for (int i = 0; i < t->trick_count; i++) {
+        TableCard *c = &t->cards[t->trick[i]];
+        c->state = CARD_COLLECT;
+        c->gone_at = t->now + t->collect_ms / 1000.0;
+        anim_to(&c->glow, 0, t->now, 0, 0.12f, ANIM_QUAD_OUT);
+        float seconds = t->collect_ms / 1000.0f;
+        anim_to(&c->x, target.x, t->now, 0, seconds * 0.6f, ANIM_QUAD_OUT);
+        anim_to(&c->y, target.y, t->now, 0, seconds * 0.6f, ANIM_QUAD_OUT);
+        anim_to(&c->z, target.z, t->now, 0, seconds * 0.6f, ANIM_QUAD_OUT);
+        anim_to(&c->scale, t->layout.table_card_scale * 0.1f, t->now, 0, seconds, ANIM_QUAD_OUT);
+    }
+    t->trick_count = 0;
 }
 
 static void cmd_play(Table *t, int seat, int card, bool immediate)
 {
+    if (t->pending_winner >= 0) {
+        /* The last trick is still on show, as when plays queued up while the app was away. It goes now, so
+         * this card has somewhere to land. */
+        start_collect(t, t->pending_winner);
+        t->pending_winner = -1;
+    }
     if (t->trick_count == TABLE_MAX_TRICK)
         return;  /* the last trick's cards were never cleared: a snapshot will put this right */
-    finish_collect(t);
     TableCard *c = &t->cards[card];
     bool from_hand = c->state == CARD_HAND || c->state == CARD_DEALING;
     if (from_hand) {
@@ -426,26 +524,6 @@ static void cmd_play(Table *t, int seat, int card, bool immediate)
         arrange_hand(t, 0.4f);
 }
 
-/* The winner gathers the trick onto their own card, and it sinks there. Swept off toward their seat,
-   it ran over the names and the outcome on its way. */
-static void start_collect(Table *t, int winner)
-{
-    vec3 target = t->played[winner];
-    target.y += 0.02f;
-    for (int i = 0; i < t->trick_count; i++) {
-        TableCard *c = &t->cards[t->trick[i]];
-        c->state = CARD_COLLECT;
-        c->gone_at = t->now + t->collect_ms / 1000.0;
-        anim_to(&c->glow, 0, t->now, 0, 0.12f, ANIM_QUAD_OUT);
-        float seconds = t->collect_ms / 1000.0f;
-        anim_to(&c->x, target.x, t->now, 0, seconds * 0.6f, ANIM_QUAD_OUT);
-        anim_to(&c->y, target.y, t->now, 0, seconds * 0.6f, ANIM_QUAD_OUT);
-        anim_to(&c->z, target.z, t->now, 0, seconds * 0.6f, ANIM_QUAD_OUT);
-        anim_to(&c->scale, t->layout.table_card_scale * 0.1f, t->now, 0, seconds, ANIM_QUAD_OUT);
-    }
-    t->trick_count = 0;
-}
-
 /* ---- The dealer's shuffle and deal, as the web's DealerDeck.ts shows them ---- */
 
 #define BACK_THICK 0.006f
@@ -453,7 +531,6 @@ static void start_collect(Table *t, int winner)
 #define HELD 0.07f         /* how far off the table the dealer holds the deck */
 #define HOP 0.13f          /* how high a packet hops */
 #define KEEP_CLEAR 6.0f
-#define HUD_BAND 64.0f     /* the score along the top */
 
 int table_dealer_seat(int first_bidder)
 {
@@ -491,7 +568,7 @@ static vec3 deck_anchor(const Table *t, int seat, int side, float inward)
  * right of theirs, and their call or turn word left of it, so theirs is a band level with the ring. */
 static bool rect_clear(const Table *t, float l, float top, float r, float b)
 {
-    if (l < 0 || top < HUD_BAND || r > t->css_w || b > t->css_h)
+    if (l < 0 || top < t->top + HUD_BAND || r > t->css_w || b > t->css_h)
         return false;
     for (int seat = 1; seat < 4; seat++) {
         TablePoint s = t->layout.seats[seat];
@@ -524,7 +601,6 @@ static bool footprint_clear(const Table *t, const vec3 *points, int n, float hal
     return rect_clear(t, l - KEEP_CLEAR, top - KEEP_CLEAR, r + KEEP_CLEAR, b + KEEP_CLEAR);
 }
 
-/* The least step in from the lane that keeps the whole shuffle off every seat and the score. */
 /* The least step in from the lane, at the largest size, that keeps the whole shuffle off every seat and the
  * score. A narrow phone has too little room between the side seats for the full-size deck: it shrinks a little
  * there, and only there. Sets the deck's size as it goes. */
@@ -863,13 +939,9 @@ void table_command(Table *t, const char *text)
         if (!staged) {
             /* a snapshot: no deal is in progress */
             t->back_stack_count = 0;
-            int keep[TABLE_MAX_TRICK];
-            memcpy(keep, t->trick, sizeof keep);
-            int trick_count = t->trick_count;
             for (int i = 0; i < t->hand_count; i++)
                 t->cards[t->hand[i]].state = CARD_NONE;
             t->hand_count = 0;
-            t->trick_count = trick_count;
         }
         int n = 0;
         while ((word = strtok_r(NULL, " ", &save))) {
@@ -943,11 +1015,12 @@ void table_command(Table *t, const char *text)
             t->trick_count = 0;
             t->pending_winner = -1;
         } else {
+            float seconds = t->still ? 0 : 0.18f;
             for (int i = 0; i < t->trick_count; i++) {
                 TableCard *c = &t->cards[t->trick[i]];
                 if (c->seat == winner) {
-                    anim_to(&c->glow, 1, t->now, 0, 0.18f, ANIM_QUAD_OUT);
-                    anim_to(&c->scale, t->layout.table_card_scale * 1.08f, t->now, 0, 0.18f, ANIM_BACK_OUT);
+                    anim_to(&c->glow, 1, t->now, 0, seconds, ANIM_QUAD_OUT);
+                    anim_to(&c->scale, t->layout.table_card_scale * 1.08f, t->now, 0, seconds, ANIM_BACK_OUT);
                 }
             }
             t->pending_winner = winner;
@@ -968,6 +1041,14 @@ void table_command(Table *t, const char *text)
             t->collect_ms = atoi(c);
             t->stagger_ms = atoi(d);
         }
+    } else if (!strcmp(word, "cutout")) {
+        char *top = strtok_r(NULL, " ", &save), *side = strtok_r(NULL, " ", &save);
+        t->top = top ? fmaxf(0, (float)atof(top)) : 0;
+        t->side = side ? fmaxf(0, (float)atof(side)) : 0;
+        relayout(t);
+    } else if (!strcmp(word, "motion")) {
+        char *on = strtok_r(NULL, " ", &save);
+        t->still = on && atoi(on) == 0;
     } else if (!strcmp(word, "dump")) {
         dump(t);
     } else if (strcmp(word, "sound") && strcmp(word, "mute")) {
@@ -1062,13 +1143,11 @@ mat4 table_card_matrix(const Table *t, const TablePose *pose, float width, float
     return m4_mul(t->view_proj, world);
 }
 
-/* Lighting.ts's light sits at (0, 15, 2.5) and Table.ts's shadow plane at y = -0.4. */
-#define SHADOW_PLANE_Y -0.4f
-#define LIGHT_SLOPE (2.5f / 15.0f)
+#define LIGHT_SLOPE (2.5f / 15.0f)  /* Lighting.ts's light sits at (0, 15, 2.5) */
 
-static vec3 cast_point(vec3 p)
+static vec3 cast_point(vec3 p, float plane_y)
 {
-    return v3(p.x, SHADOW_PLANE_Y, p.z - (p.y - SHADOW_PLANE_Y) * LIGHT_SLOPE);
+    return v3(p.x, plane_y, p.z - (p.y - plane_y) * LIGHT_SLOPE);
 }
 
 /* A direction has no height of its own to lose, only the slant the light gives it. */
@@ -1078,19 +1157,19 @@ static vec3 cast_vector(vec3 v)
 }
 
 /* A shadow's corner, measured where it shows: the part further up lies hidden under its card. */
-static vec3 shadow_corner(const TablePose *pose, vec3 *x, vec3 *y)
+static vec3 shadow_corner(const TablePose *pose, float plane_y, vec3 *x, vec3 *y)
 {
     float m[16];
     card_world(pose, CARD_W, CARD_H, m);
     *x = cast_vector(v3(m[0], m[1], m[2]));
     *y = cast_vector(v3(m[4], m[5], m[6]));
-    return v3_sub(cast_point(pose->position), v3_add(v3_scale(*x, 0.5f), v3_scale(*y, 0.5f)));
+    return v3_sub(cast_point(pose->position, plane_y), v3_add(v3_scale(*x, 0.5f), v3_scale(*y, 0.5f)));
 }
 
 TableShadow table_card_shadow(const Table *t, const TablePose *pose, const TablePose *covering, bool in_fan, float softness)
 {
     vec3 x, y;
-    vec3 corner = shadow_corner(pose, &x, &y);
+    vec3 corner = shadow_corner(pose, t->layout.shadow_y, &x, &y);
     /* The cards of a fan turn apart, which would open a wedge between their shadows. Upright sides meet exactly. */
     if (in_fan) {
         float h = CARD_H * pose->scale;
@@ -1101,7 +1180,7 @@ TableShadow table_card_shadow(const Table *t, const TablePose *pose, const Table
 
     if (covering) {
         vec3 nx, ny;
-        vec3 gap = v3_sub(shadow_corner(covering, &nx, &ny), corner);
+        vec3 gap = v3_sub(shadow_corner(covering, t->layout.shadow_y, &nx, &ny), corner);
         /* How far along the bottom edge the next card's upright side comes. */
         float reach = (gap.x * along.z - gap.z * along.x) / (across.x * along.z - across.z * along.x);
         /* A card flying in can be anywhere, and then it isn't covering this one. The little extra closes the
@@ -1177,13 +1256,9 @@ static void hand_bounds(const Table *t, float out[4])
     memcpy(out, b, sizeof b);
 }
 
-void table_tap(Table *t, float x, float y, bool touch)
+/* The card of the hand at this point, or -1. Later cards in the fan lie on top, so they come first. */
+static int hit_hand_card(const Table *t, float x, float y)
 {
-    TableTap *tap = &t->last_tap;
-    *tap = (TableTap){.at = t->now, .x = x, .y = y, .result = TABLE_TAP_FELT, .card = -1};
-    hand_bounds(t, tap->fan);
-    t->taps++;
-    /* Later cards in the fan lie on top, so they take the tap first. */
     for (int i = t->hand_count - 1; i >= 0; i--) {
         int card = t->hand[i];
         TablePose pose;
@@ -1191,8 +1266,20 @@ void table_tap(Table *t, float x, float y, bool touch)
             continue;
         TablePoint q[4];
         table_card_corners(t, &pose, q);
-        if (!inside(q, x, y))
-            continue;
+        if (inside(q, x, y))
+            return card;
+    }
+    return -1;
+}
+
+void table_tap(Table *t, float x, float y, bool touch)
+{
+    TableTap *tap = &t->last_tap;
+    *tap = (TableTap){.at = t->now, .x = x, .y = y, .result = TABLE_TAP_FELT, .card = -1};
+    hand_bounds(t, tap->fan);
+    t->taps++;
+    int card = hit_hand_card(t, x, y);
+    if (card >= 0) {
         TableCard *c = &t->cards[card];
         tap->card = card;
         if (!t->legal[card]) {
@@ -1240,21 +1327,6 @@ void table_tap(Table *t, float x, float y, bool touch)
 
 /* Minimum upward drag distance (in CSS pixels) to commit a card play. */
 #define DRAG_PLAY_LIFT_CSS 56.0f
-
-static int hit_hand_card(const Table *t, float x, float y)
-{
-    for (int i = t->hand_count - 1; i >= 0; i--) {
-        int card = t->hand[i];
-        TablePose pose;
-        if (!table_pose(t, card, &pose))
-            continue;
-        TablePoint q[4];
-        table_card_corners(t, &pose, q);
-        if (inside(q, x, y))
-            return card;
-    }
-    return -1;
-}
 
 void table_pointer_down(Table *t, int id, float x, float y)
 {

@@ -127,6 +127,24 @@ await checkFits("#help-panel", "help panel");
 await shot("02-help");
 await tapControl("#help-close");
 
+// no name yet: the message that asks for it keeps clear of the red line under the box, and of the button
+await tapControl("#play-online");
+await page.waitForSelector("#name-error:not(.hidden)");
+const nameError = await page.evaluate(() => {
+  const box = document.getElementById("player-name");
+  const { outlineStyle } = getComputedStyle(box);
+  const line = 1.5; // the shadow that thickens the box's lower border
+  const words = document.createRange();
+  words.selectNodeContents(document.getElementById("name-error"));
+  const { top, bottom } = words.getBoundingClientRect();
+  return {
+    frame: outlineStyle,
+    above: top - box.getBoundingClientRect().bottom - line,
+    below: document.getElementById("play-online").getBoundingClientRect().top - bottom,
+  };
+});
+check(`the message about the name is clear of what's round it (${JSON.stringify(nameError)})`, nameError.frame === "none" && nameError.above >= 4 && nameError.below >= 4);
+
 // lobby
 await page.fill("#player-name", "Phone");
 await tapControl("#friends-button");
@@ -191,6 +209,7 @@ let shotHand = false;
 let shotTrick = false;
 let checkedDimming = false;
 let checkedArming = false;
+let checkedCancel = false;
 let checkedDealMoment = false;
 let checkedSeatAction = false;
 let checkedSeatClearance = false;
@@ -308,8 +327,28 @@ while (Date.now() < deadline) {
       if (wrong.length) console.log("  mismatches:", JSON.stringify(wrong));
       checkedDimming = true;
     }
-    // touch plays are two-step: the first tap arms the card…
     const cardId = snapshot.legal[0];
+    // a touch the phone takes away mid-drag (a call, a system gesture) puts the card back
+    if (!checkedCancel) {
+      const from = await settledTapPoint(cardId);
+      const rest = await page.evaluate((id) => window.__game.cardScreenPos(id), cardId);
+      const cdp = await context.newCDPSession(page);
+      const touch = (type, y) =>
+        cdp.send("Input.dispatchTouchEvent", { type, touchPoints: y === null ? [] : [{ x: from.x, y }] });
+      await touch("touchStart", from.y);
+      for (let step = 1; step <= 6; step++) await touch("touchMove", from.y - step * 40);
+      const lifted = await page.evaluate((id) => window.__game.cardScreenPos(id), cardId);
+      await touch("touchCancel", null);
+      await page.waitForTimeout(700);
+      const back = await page.evaluate((id) => window.__game.cardScreenPos(id), cardId);
+      const off = back ? Math.hypot(back.x - rest.x, back.y - rest.y) : Infinity;
+      check(
+        `a cancelled touch returns the card (dragged ${Math.round(rest.y - lifted.y)}px, back within ${off.toFixed(1)}px)`,
+        rest.y - lifted.y > 60 && off < 2 && (await state()).hand.includes(cardId)
+      );
+      checkedCancel = true;
+    }
+    // touch plays are two-step: the first tap arms the card…
     // In a full fan the next card covers a card's centre, so tap the part a player can see.
     const pos = await settledTapPoint(cardId);
     if (pos) {
@@ -354,6 +393,22 @@ if (errors.length) {
   console.log("CONSOLE ERRORS:");
   for (const error of errors) console.log("  " + error);
 }
+// the pages to read: nothing on them may be wider than a phone
+const READING = [
+  "rules", "points", "strategy", "kerala-28-thuruppu", "28-vs-29", "6-player-28", "play-with-friends", "privacy", "hi/rules", "ml/rules",
+];
+for (const width of [320, 360, 390]) {
+  await page.setViewportSize({ width, height: 640 });
+  const wide = [];
+  for (const path of READING) {
+    // by its file: the development server gives the game for a folder
+    await page.goto(new globalThis.URL(`/${path}/index.html`, URL).href);
+    const by = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    if (by > 0 || (await page.locator("main").count()) === 0) wide.push(`${path} by ${by}`);
+  }
+  check(`the reading pages fit ${width}px (${wide.join(", ") || "all"})`, wide.length === 0);
+}
+
 await browser.close();
 if (failures.length || errors.length) {
   console.log(`\n${failures.length} check(s) failed`);

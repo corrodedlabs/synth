@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import * as TWEEN from "@tweenjs/tween.js";
-import { objectScreenBounds, screenPointOnPlane } from "./TableLayout";
+import { CARD_GEOMETRY, CARD_OUTLINE } from "./CardShape";
+import { screenPointOnPlane } from "./TableLayout";
 import type { ResponsiveTableLayout, ScreenPoint, TableSeat } from "./TableLayout";
 
 // The dealer's shuffle, cut and deal, shown before a hand's cards arrive.
@@ -91,7 +92,7 @@ const jitter = () => (Math.random() - 0.5) * 0.08;
 export class DealerDeck {
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
-  private readonly backMaterial: THREE.MeshStandardMaterial;
+  private readonly backMaterial: THREE.MeshBasicMaterial;
   private readonly meshes: THREE.Group[] = [];
   private layout: ResponsiveTableLayout | null = null;
   private tracks: Track[] = [];
@@ -108,24 +109,22 @@ export class DealerDeck {
 
   constructor(scene: THREE.Scene, camera: THREE.PerspectiveCamera, backTexture?: THREE.Texture) {
     // Face down both ways up, so a turning packet never shows a face.
-    const geometry = new THREE.BoxGeometry(0.6, 0.9, 0.005);
-    const edgeGeometry = new THREE.PlaneGeometry(0.6 * 1.035, 0.9 * 1.035);
-    this.backMaterial = new THREE.MeshStandardMaterial({
+    // Unlit, like the cards themselves (see Card).
+    this.backMaterial = new THREE.MeshBasicMaterial({
       map: backTexture ?? null,
       color: backTexture ? 0xffffff : 0xf5f0e6,
-      roughness: 1,
-      metalness: 0,
     });
-    const side = new THREE.MeshStandardMaterial({ color: 0xb8aea0, roughness: 1, metalness: 0 });
+    const side = new THREE.MeshBasicMaterial({ color: 0xb8aea0 });
     // Warm darkened paper rim under each card (matching native/src/main.c draw_back_edge)
     // so a pile reads as a layered stack of cards rather than one flat sheet.
-    const edgeMaterial = new THREE.MeshStandardMaterial({ color: 0x9e9283, roughness: 1, metalness: 0 });
+    const edgeMaterial = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.52, 0.48, 0.43) });
     for (let index = 0; index < DECK_SIZE; index++) {
       const group = new THREE.Group();
-      const card = new THREE.Mesh(geometry, [side, side, side, side, this.backMaterial, this.backMaterial]);
+      const card = new THREE.Mesh(CARD_GEOMETRY, [side, this.backMaterial, this.backMaterial]);
       card.castShadow = true;
       card.rotation.x = -Math.PI / 2;
-      const edge = new THREE.Mesh(edgeGeometry, edgeMaterial);
+      const edge = new THREE.Mesh(CARD_OUTLINE, edgeMaterial);
+      edge.scale.setScalar(1.035);
       edge.rotation.x = -Math.PI / 2;
       edge.position.set(0, -0.003, 0.012);
       group.add(edge, card);
@@ -149,23 +148,6 @@ export class DealerDeck {
 
   public setKeepOut(keepOut: () => readonly ScreenRect[]) {
     this.keepOut = keepOut;
-  }
-
-  // Cards the dealer still holds: 16 during the auction (set aside, off the
-  // table, so they can't sit under a prompt), none otherwise.
-  public remaining(): number {
-    return this.stack.length;
-  }
-
-  // Screen rectangles of every card still on the table, for layout tests.
-  public screenBounds(canvas: HTMLElement) {
-    return this.tracks
-      .filter((track) => track.mesh.parent && track.mesh.visible)
-      .map((track) => objectScreenBounds(track.mesh, this.camera, canvas));
-  }
-
-  public busy(): boolean {
-    return this.tween !== null;
   }
 
   // Gather, two overhand shuffles, a cut, then the first round of packets.

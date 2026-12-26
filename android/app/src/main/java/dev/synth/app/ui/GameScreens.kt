@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.SystemClock
+import android.view.inputmethod.InputMethodManager
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -22,13 +23,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.captionBar
 import androidx.compose.foundation.layout.displayCutout
@@ -38,6 +40,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.widthIn
@@ -71,7 +74,10 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.focus.FocusRequester
@@ -79,8 +85,11 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
@@ -89,6 +98,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -98,28 +108,37 @@ import dev.synth.app.GameController
 import dev.synth.app.UpdateOffer
 import dev.synth.core.GamePhase
 import dev.synth.core.PlayerProfile
+import dev.synth.core.SessionPlace
 import dev.synth.core.StandingsData
 import dev.synth.core.StandingsRow
 import dev.synth.core.StandingsWindow
 import dev.synth.core.StandingsYou
-import dev.synth.core.memberDisplayName
+import dev.synth.core.NAME_LIMIT
+import dev.synth.core.firstCharacters
+import dev.synth.core.initial
+import dev.synth.core.isRealName
 import dev.synth.core.searchSeats
 import dev.synth.core.secondsShown
 import dev.synth.core.playerProfile
 import kotlinx.coroutines.delay
 
-private const val NAME_LIMIT = 20
 private val HOME_TABLE_WIDTH = 300.dp
 private val HOME_TABLE_HEIGHT = 190.dp
-private val START_REST_HEIGHT = 432.dp // the start screen below its table, with the small title, at its taller (friends) step
-private val HOME_STEP_SAVING = 56.dp  // the first step, two buttons and a link, is this much shorter
 private val SIDEWAYS_HEIGHT = 620.dp   // a window wider than this tall and shorter than this is a phone on its side
 private val SIDEWAYS_WIDTH = 480.dp    // narrower than this, it's a portrait phone with its keyboard up
-private val BRAND_HEIGHT = 420.dp      // below this, a portrait phone has its keyboard up: no room for the title and table
+private val BUTTON_WIDTH = 330.dp
+private val NAME_WIDTH = 280.dp
+private val LINK_HEIGHT = 44.dp        // a LinkButton
 private const val MAX_FONT_SCALE = 1.3f
-private val LOBBY_TIGHT = 400.dp       // a phone on its side shorter than this has to squeeze the lobby to fit
-private val SEARCH_REST = 300.dp       // the search screen's title, clock and buttons, beside its ring of seats in portrait
-private val LOBBY_REST = 216.dp        // the lobby's title, button and links, beside its ring of seats in portrait
+private val SEATS_IN_ROW = 540.dp      // a window shorter than this has no room for a ring of seats
+private val SEATS_TIGHT = 420.dp       // and one shorter than this has to squeeze a row of them to fit
+private val SEAT_WIDTH = 140.dp        // the longest name fits in it, a little smaller
+private val SEAT_HEIGHT = 110.dp       // the ring, the name and the line under it
+private val KICK_HEIGHT = 40.dp        // the host's button to remove a player, under the seat
+private val SEARCH_REST = 310.dp       // the search screen's title, clock and buttons, beside its ring of seats in portrait
+private val STANDINGS_LOWEST = 300.dp  // less than this, left by the keyboard, has no room for a list under the name box
+private val STANDINGS_TABS = listOf("This Week" to "standings-tab-week", "All Time" to "standings-tab-all")  // in StandingsWindow's order
+private val LOBBY_REST = 240.dp        // the lobby's title, button, links and note, beside its ring of seats in portrait
 
 /**
  * Everything above the table. Only the menus and real panels take touches: during play nothing here is
@@ -127,7 +146,7 @@ private val LOBBY_REST = 216.dp        // the lobby's title, button and links, b
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-fun GameScreens(controller: GameController, shareInvite: (String) -> Unit) {
+fun GameScreens(controller: GameController, backLayers: BackLayers, shareInvite: (String) -> Unit) {
     var name by rememberSaveable { mutableStateOf(controller.playerName) }
     LaunchedEffect(controller.savedPlayerName) {
         if (controller.savedPlayerName.isNotBlank() && name != controller.savedPlayerName) {
@@ -139,25 +158,40 @@ fun GameScreens(controller: GameController, shareInvite: (String) -> Unit) {
     val phase = controller.uiModel.phase
     val standings = controller.standings
 
+    // A keyboard that is up while the window changes size (a fold, a split screen) outlives the name box, and would
+    // stay over the search and the bids. Compose can't put it away: the box it was for is gone.
+    val view = LocalView.current
+    val started = phase != GamePhase.IDLE
+    LaunchedEffect(started) {
+        if (started) view.context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(view.windowToken, 0)
+    }
+
     // The seats, notes and panels are laid out around a size of type, and past this they run into each other.
     val density = LocalDensity.current
     val capped = if (density.fontScale > MAX_FONT_SCALE) Density(density.density, MAX_FONT_SCALE) else density
-    CompositionLocalProvider(LocalReduceMotion provides controller.reduceMotion, LocalDensity provides capped) {
+    CompositionLocalProvider(LocalReduceMotion provides controller.reduceMotion, LocalDensity provides capped, LocalBackLayers provides backLayers, LocalReader provides rememberReader()) {
+    val helpShows = showingHelp && controller.updateRequiredVersion == null && controller.returningTo == null && controller.playingElsewhere == null
+    // Where a screen reader carries on when the start screen comes back.
+    var sawStandings by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }) {
+        Box(Modifier.fillMaxSize().behind(helpShows)) {
         when {
             controller.updateRequiredVersion != null -> UpdateRequiredScreen()
-            controller.isReconnecting -> ReconnectingScreen(controller)
+            controller.playingElsewhere != null -> PlayingElsewhereScreen(controller)
+            controller.returningTo != null -> ReconnectingScreen(controller)
             standings != null || fetchingStandings -> StandingsScreen(
                 data = standings,
                 window = controller.standingsWindow,
                 loading = controller.standingsLoading,
+                failed = controller.standingsFailed,
                 onWindow = { next -> controller.showStandings(name, next) },
                 onClaimName = { claimed ->
-                    name = claimed.take(NAME_LIMIT)
+                    name = firstCharacters(claimed, NAME_LIMIT)
                     controller.claimPlayerName(name, refreshStandings = true)
                 },
                 onClose = {
                     fetchingStandings = false
+                    sawStandings = true
                     controller.closeStandings()
                 },
             )
@@ -165,7 +199,7 @@ fun GameScreens(controller: GameController, shareInvite: (String) -> Unit) {
                 controller,
                 name,
                 onName = {
-                    val clipped = it.take(NAME_LIMIT)
+                    val clipped = firstCharacters(it, NAME_LIMIT)
                     name = clipped
                     controller.updatePlayerName(clipped)
                 },
@@ -174,32 +208,45 @@ fun GameScreens(controller: GameController, shareInvite: (String) -> Unit) {
                     controller.showStandings(name, StandingsWindow.WEEK)
                 },
                 onHelp = { showingHelp = true },
+                helpOpen = helpShows,
+                fromStandings = sawStandings,
             )
             phase == GamePhase.CONNECTING -> ConnectingScreen(controller)
             // Play online seated us: no lobby, the deal is on its way.
             // The dealer's shuffle before the first deal shows on the table itself.
-            phase == GamePhase.LOBBY && controller.shuffling -> PlayOverlay(controller, onHelp = { showingHelp = true })
+            phase == GamePhase.LOBBY && controller.shuffling -> PlayOverlay(controller, helpShows, onHelp = { showingHelp = true })
             phase == GamePhase.SEARCHING || (phase == GamePhase.LOBBY && controller.uiModel.online) ->
                 SearchScreen(controller, name, found = phase == GamePhase.LOBBY)
             phase == GamePhase.LOBBY -> LobbyScreen(controller, shareInvite)
-            else -> PlayOverlay(controller, onHelp = { showingHelp = true })
+            else -> PlayOverlay(controller, helpShows, onHelp = { showingHelp = true })
         }
-        if (showingHelp && controller.updateRequiredVersion == null && !controller.isReconnecting) {
+        }
+        if (helpShows) {
             HowToPlayOverlay(onClose = { showingHelp = false })
+        }
+        controller.inviteNote?.let { note ->
+            Panel(
+                Modifier.align(Alignment.TopCenter).windowInsetsPadding(MenuInsets).padding(top = 64.dp, start = 20.dp, end = 20.dp)
+                    .widthIn(max = 360.dp).testTag("invite-note"),
+                fill = PaperLight,
+                padding = 12.dp,
+                entering = true,
+            ) { Txt(note, size = 17) }
         }
     }
     }
 }
 
 // The caption bar is the window handle Android draws at the top of a tablet's screen. Phones report none.
-private val MenuInsets: WindowInsets
+internal val MenuInsets: WindowInsets
     @Composable get() = WindowInsets.displayCutout.union(WindowInsets.captionBar).union(WindowInsets.ime)
 
 /** Opaque paper for the menus, scrolled when a short screen or the keyboard leaves too little room. */
 @Composable
-private fun PaperScreen(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+private fun PaperScreen(title: String, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Box(
         modifier
+            .semantics { paneTitle = title }
             .fillMaxSize()
             .paperBackground()
             .takesTouches()
@@ -217,14 +264,14 @@ private fun StatusNote(text: String, modifier: Modifier = Modifier) {
 
 // --- start ---
 
+private fun isValidPlayerName(name: String): Boolean = name.trim().isNotEmpty()
+
 /**
  * The way in is a table with your seat waiting at it. Two big buttons say plainly who you'll play with: Play online,
  * where the server finds people and bots fill in, and Play with friends, whose step holds the match types as cards
  * to pick up before opening a table. An invite link joins its table from here. The table gives way when
  * a short phone or the keyboard leaves too little room. A phone on its side has it beside the buttons instead.
  */
-private fun isValidPlayerName(name: String): Boolean = name.trim().isNotEmpty()
-
 @Composable
 private fun StartScreen(
     controller: GameController,
@@ -232,11 +279,15 @@ private fun StartScreen(
     onName: (String) -> Unit,
     onStandings: () -> Unit,
     onHelp: () -> Unit,
+    helpOpen: Boolean,
+    fromStandings: Boolean,
 ) {
     var target by rememberSaveable { mutableStateOf(2) }
     // The Play with friends step, where the match length is picked.
     var friends by rememberSaveable { mutableStateOf(false) }
+    var sawFriends by remember { mutableStateOf(false) }
     var nameError by remember { mutableStateOf(false) }
+    if (friends) ClosesOnBack { friends = false }
     val nameFocus = remember { FocusRequester() }
     val focus = LocalFocusManager.current
     val invite = controller.joinTarget
@@ -247,12 +298,16 @@ private fun StartScreen(
             return true
         }
         nameError = true
+        controller.say("Please enter your name to play")
         runCatching { nameFocus.requestFocus() }
         return false
     }
 
+    // [width]: how wide the buttons may be.
     @Composable
-    fun controls(compact: Boolean, inset: Dp) {
+    fun controls(compact: Boolean, width: Dp) {
+        // The torn edges and tilts reach past each button's box, so they need a clear gap to look apart.
+        val gap = if (compact) 14.dp else 22.dp
         NameField(
             name = name,
             onName = {
@@ -260,6 +315,7 @@ private fun StartScreen(
                 onName(it)
             },
             onDone = { focus.clearFocus() },
+            width = minOf(width, NAME_WIDTH),
             error = nameError,
             focusRequester = nameFocus,
         )
@@ -267,24 +323,26 @@ private fun StartScreen(
             Spacer(Modifier.size(3.dp))
             Txt("Please enter your name to play", Modifier.testTag("name-error"), size = 14, color = Red)
         }
-        Spacer(Modifier.size(if (compact) 6.dp else 12.dp))
+        Spacer(Modifier.size(gap))
 
         if (invite != null) {
             val checking = controller.joinChecking
-            PaperButton(
-                if (checking) "Finding “$invite”…" else "Join “$invite”",
-                { if (requireName()) { focus.clearFocus(); controller.joinByLink(name, invite) } },
-                Modifier.testTag("invite-join").padding(horizontal = 12.dp).widthIn(min = 240.dp, max = 330.dp),
+            BigSealButton(
+                if (checking) "Finding the table…" else "Join the table",
+                Modifier.testTag("invite-join").size(width, (if (compact) 50.dp else 62.dp) * LocalDensity.current.fontScale).alpha(if (checking) 0.55f else 1f),
                 enabled = !checking,
-                size = 19,
-                fill = PressTint,
-                spacing = 1f,
-            )
-            controller.joinStatus?.takeIf { !checking }?.let {
-                Txt(seatsNote(it.seated), Modifier.testTag("invite-seats"), size = 15, italic = true, opacity = 0.8f)
+                fontSize = if (compact) 21 else 24,
+                detail = { TableName(invite, size = 16, least = 13, Modifier.padding(horizontal = 14.dp), color = PaperLight) },
+            ) { if (requireName()) { focus.clearFocus(); controller.joinByLink(name, invite) } }
+            Spacer(Modifier.size(4.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                controller.joinStatus?.takeIf { !checking }?.let {
+                    Txt(seatsNote(it.seated), Modifier.testTag("invite-seats").padding(horizontal = 8.dp), size = 16, italic = true, opacity = 0.8f)
+                    Txt("·", Modifier.unread(), size = 16, opacity = 0.4f)
+                }
+                LinkButton("not this time", { controller.dismissJoin() }, Modifier.testTag("invite-dismiss"))
             }
-            LinkButton("not this time", { controller.dismissJoin() }, Modifier.testTag("invite-dismiss"))
-            Spacer(Modifier.size(if (compact) 4.dp else 10.dp))
+            Spacer(Modifier.size(if (compact) 4.dp else 6.dp))
         }
         // The link's table can't be joined: why, in the button's place, above the usual ways to play.
         controller.tableNote?.let { note ->
@@ -294,116 +352,147 @@ private fun StartScreen(
                 size = if (compact) 16 else 18,
                 italic = true,
             )
-            Spacer(Modifier.size(if (compact) 6.dp else 12.dp))
+            Spacer(Modifier.size(gap))
         }
 
-        val squeezed = compact && invite != null
-        val buttonHeight = if (squeezed) 42.dp else if (compact) 50.dp else 62.dp
-        val buttonFont = if (squeezed) 21 else if (compact) 25 else 28
-        val buttonModifier = Modifier.padding(horizontal = inset).widthIn(max = 330.dp).fillMaxWidth().height(buttonHeight)
-        if (friends) {
-            // Play with friends: how long the match runs, then a table to invite them to.
-            Txt("Play with friends", Modifier.testTag("friends-title"), size = if (compact) 21 else 24, weight = FontWeight.W500)
-            Spacer(Modifier.size(if (compact) 6.dp else 10.dp))
-            val cardHeight = if (squeezed) 50.dp else if (compact) 62.dp else 84.dp
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                // A narrow column leaves no margin for the unpicked card's tilt.
-                val cardWidth = if (inset < 44.dp) 124.dp else 132.dp
-                TargetChoice("Quick", "+2 wins · −2 busts", target == 2, -2f, cardWidth, cardHeight, Modifier.testTag("target-quick")) { target = 2 }
-                TargetChoice("Classic", "+6 wins · −6 busts", target == 6, 2f, cardWidth, cardHeight, Modifier.testTag("target-classic")) { target = 6 }
-            }
-            Spacer(Modifier.size(if (squeezed) 6.dp else if (compact) 10.dp else 16.dp))
-            BigSealButton("Open a table", Modifier.testTag("create-button").then(buttonModifier), fontSize = buttonFont) {
-                if (requireName()) {
-                    focus.clearFocus()
-                    controller.createTable(name, target)
+        // Joining is what somebody with an invite came for, so the other ways to play are quieter then.
+        val quiet = invite != null
+        val buttonHeight = if (compact) (if (quiet) 42.dp else 50.dp) else (if (quiet) 52.dp else 62.dp)
+        val buttonFont = if (compact) (if (quiet) 21 else 25) else (if (quiet) 24 else 28)
+        val buttonModifier = Modifier.size(width, buttonHeight)
+        val titleGap = if (compact) 6.dp else 10.dp
+        val cardHeight = if (compact && quiet) 50.dp else if (compact || quiet) 62.dp else 84.dp
+        val cardGap = if (!compact) 16.dp else if (quiet) 10.dp else 14.dp
+        val linkGap = if (compact) 4.dp else 12.dp
+        // The friends step is the taller one. Both take its room, so nothing above them moves from one to the other.
+        val title = (if (compact) 25.dp else 29.dp) * LocalDensity.current.fontScale
+        val steps = title + titleGap + cardHeight + cardGap + buttonHeight + linkGap + LINK_HEIGHT
+        // With an invitation above it in a small window, the shorter step starts at the top, which keeps its links on screen.
+        val place = if (compact && quiet) Arrangement.Top else Arrangement.Center
+        Column(Modifier.heightIn(min = steps), verticalArrangement = place, horizontalAlignment = Alignment.CenterHorizontally) {
+            if (friends) {
+                // Play with friends: how long the match runs, then a table to invite them to.
+                Txt("Play with friends", Modifier.testTag("friends-title").readFirst(), size = if (compact) 21 else 24, weight = FontWeight.W500)
+                Spacer(Modifier.size(titleGap))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    // A narrow column leaves no margin for the unpicked card's tilt.
+                    val cardWidth = if (width < 272.dp) 124.dp else 132.dp
+                    TargetChoice("Quick", "+2 wins · −2 busts", target == 2, -2f, cardWidth, cardHeight, Modifier.testTag("target-quick")) { target = 2 }
+                    TargetChoice("Classic", "+6 wins · −6 busts", target == 6, 2f, cardWidth, cardHeight, Modifier.testTag("target-classic")) { target = 6 }
                 }
-            }
-            Spacer(Modifier.size(if (compact) 4.dp else 12.dp))
-            LinkButton("back", { focus.clearFocus(); friends = false }, Modifier.testTag("friends-back"), size = 18)
-        } else {
-            // Online is the headline: the server finds people, and bots fill the seats it can't.
-            BigSealButton("Play online", Modifier.testTag("play-online").then(buttonModifier), fontSize = buttonFont) {
-                if (requireName()) {
-                    focus.clearFocus()
-                    controller.playOnline(name)
+                Spacer(Modifier.size(cardGap))
+                BigSealButton("Open a table", Modifier.testTag("create-button").then(buttonModifier), fontSize = buttonFont, look = if (quiet) QuietSeal else RedSeal) {
+                    if (requireName()) {
+                        focus.clearFocus()
+                        controller.createTable(name, target)
+                    }
                 }
-            }
-            // The torn edges and tilts reach past each button's box, so they need a clear gap to look apart.
-            Spacer(Modifier.size(if (squeezed) 10.dp else if (compact) 14.dp else 22.dp))
-            BigSealButton(
-                "Play with friends",
-                Modifier.testTag("friends-button").then(buttonModifier),
-                fontSize = buttonFont,
-                fill = Ink,
-                edge = Color(0xFF241C18),
-                tilt = 1.1f,
-            ) {
-                if (requireName()) {
-                    focus.clearFocus()
-                    friends = true
+                Spacer(Modifier.size(linkGap))
+                LinkButton("back", { focus.clearFocus(); friends = false; sawFriends = true }, Modifier.testTag("friends-back"), size = 18)
+            } else {
+                // Online is the headline: the server finds people, and bots fill the seats it can't.
+                BigSealButton("Play online", Modifier.testTag("play-online").then(buttonModifier), fontSize = buttonFont, look = if (quiet) QuietSeal else RedSeal) {
+                    if (requireName()) {
+                        focus.clearFocus()
+                        controller.playOnline(name)
+                    }
                 }
-            }
-            Spacer(Modifier.size(if (compact) 4.dp else 12.dp))
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                LinkButton("Standings", { focus.clearFocus(); onStandings() }, Modifier.testTag("standings-button"), size = 18)
-                Txt("·", size = 16, opacity = 0.4f)
-                LinkButton("How to play", { focus.clearFocus(); onHelp() }, Modifier.testTag("help-button"), size = 18)
+                Spacer(Modifier.size(22.dp))
+                BigSealButton(
+                    "Play with friends",
+                    Modifier.testTag("friends-button").then(if (sawFriends) Modifier.readFirst() else Modifier).then(buttonModifier),
+                    fontSize = buttonFont,
+                    look = if (quiet) QuietSeal else InkSeal,
+                    tilt = 1.1f,
+                ) {
+                    if (requireName()) {
+                        focus.clearFocus()
+                        friends = true
+                    }
+                }
+                Spacer(Modifier.size(linkGap))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    LinkButton("Standings", { focus.clearFocus(); onStandings() }, Modifier.testTag("standings-button").then(if (fromStandings && !sawFriends) Modifier.readFirst() else Modifier), size = 18)
+                    Txt("·", Modifier.unread(), size = 16, opacity = 0.4f)
+                    LinkButton("How to play", { focus.clearFocus(); onHelp() }, Modifier.testTag("help-button").readAfter(helpOpen), size = 18)
+                }
             }
         }
-        Spacer(Modifier.size(if (compact) 2.dp else 6.dp))
         // goHome leaves the last status behind: an abandoned connection attempt says nothing true here.
         StatusNote(controller.statusText.takeUnless { it == "Connecting…" || it == "Rejoining your match…" }.orEmpty())
-        UpdateNote(controller, compact)
     }
 
-    PaperScreen {
+    PaperScreen("28") {
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            val height = maxHeight
-            val inset = if (maxWidth < 340.dp) 20.dp else 44.dp
+            val (maxWidth, height) = sizeNow()
             // Two columns only on a phone that's really on its side. A keyboard also makes a portrait phone wider
             // than it is tall, and two columns there are too narrow for the buttons.
             if (maxWidth > height && height < SIDEWAYS_HEIGHT && maxWidth >= SIDEWAYS_WIDTH) {
                 Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                     // The keyboard leaves room only for the name.
-                    if (height >= 210.dp) {
-                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Txt("28", size = 56, weight = FontWeight.W500, spacing = 6f)
-                            HomeTable(name, ((height - 90.dp) / HOME_TABLE_HEIGHT).coerceIn(0.5f, 1f))
-                        }
+                    val beside = height >= 210.dp
+                    if (beside) {
+                        HomePicture(name, titleSize = 56, Modifier.weight(1f).fillMaxHeight().padding(vertical = 8.dp)) { UpdateNote(controller, compact = true) }
                     }
                     Column(
                         Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
-                    ) { controls(compact = true, inset = 16.dp) }
+                    ) { controls(compact = true, width = minOf((if (beside) maxWidth / 2 else maxWidth) - 32.dp, BUTTON_WIDTH)) }
                 }
             } else {
-                val short = height < 600.dp
-                val updateVisible = controller.updateOffer != UpdateOffer.NONE
-                val rest = START_REST_HEIGHT - (if (friends) 0.dp else HOME_STEP_SAVING) +
-                    (if (short) 0.dp else 24.dp) + (if (invite != null) 98.dp else 0.dp) +
-                    (if (updateVisible) 116.dp else 0.dp)
-                val scale = minOf(
-                    ((height - rest) / HOME_TABLE_HEIGHT).coerceIn(0.5f, 1f),
-                    (maxWidth - 8.dp) / HOME_TABLE_WIDTH,
-                )
-                Column(
-                    Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 14.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                // A split screen is short. A phone with its keyboard up only looks it, and its buttons keep their size.
+                val keyboard = with(LocalDensity.current) { WindowInsets.ime.getBottom(this).toDp() }
+                val compact = height + keyboard < 600.dp
+                val inset = if (maxWidth < 340.dp) 20.dp else 44.dp
+                HomePicture(
+                    name,
+                    titleSize = if (height < 600.dp) 56 else 76,
+                    Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = height).padding(vertical = if (compact) 8.dp else 14.dp),
                 ) {
-                    // With the keyboard up there's no room for the brand: the field being typed in comes first.
-                    if (height >= BRAND_HEIGHT) {
-                        Txt("28", size = if (short) 56 else 76, weight = FontWeight.W500, spacing = 6f)
-                        // An invite takes its room on a smaller phone, and the table is only decoration.
-                        if (height - rest >= HOME_TABLE_HEIGHT / 2) HomeTable(name, scale)
-                        Spacer(Modifier.size(10.dp))
-                    }
-                    controls(compact = false, inset = inset)
+                    controls(compact, width = minOf(maxWidth - inset * 2, BUTTON_WIDTH))
+                    UpdateNote(controller, compact)
                 }
+            }
+        }
+    }
+}
+
+/**
+ * The game's title and the table's picture above [rest], all in the middle. They are only decoration: the picture is as
+ * large as the room [rest] leaves, and below half its size it goes, and then the title.
+ */
+@Composable
+private fun HomePicture(name: String, titleSize: Int, modifier: Modifier, rest: @Composable ColumnScope.() -> Unit) {
+    Layout(
+        listOf(
+            { Txt("28", size = titleSize, weight = FontWeight.W500, spacing = 6f) },
+            { HomeTable(name) },
+            { Column(horizontalAlignment = Alignment.CenterHorizontally, content = rest) },
+        ),
+        modifier,
+    ) { (title, picture, below), constraints ->
+        val free = constraints.copy(minWidth = 0, minHeight = 0)
+        val shown = mutableListOf(below.single().measure(free))
+        val gap = 10.dp.roundToPx()
+        var room = constraints.minHeight - shown[0].height - gap
+        val heading = title.single().measure(free)
+        if (heading.height <= room) {
+            room -= heading.height
+            if (room >= (HOME_TABLE_HEIGHT / 2).roundToPx()) shown.add(0, picture.single().measure(free.copy(maxHeight = room)))
+            shown.add(0, heading)
+        }
+        val used = shown.sumOf { it.height } + if (shown.size > 1) gap else 0
+        val height = maxOf(used, constraints.minHeight)
+        layout(constraints.maxWidth, height) {
+            var y = (height - used) / 2
+            shown.forEachIndexed { i, it ->
+                if (i > 0 && i == shown.lastIndex) y += gap
+                it.place((constraints.maxWidth - it.width) / 2, y)
+                y += it.height
             }
         }
     }
@@ -411,52 +500,64 @@ private fun StartScreen(
 
 /** Four seats around a small fan of real cards. Yours has your initial in it, and the others are waiting. */
 @Composable
-private fun HomeTable(name: String, scale: Float) {
+private fun HomeTable(name: String) {
     val atlas = rememberCardAtlas()
-    Box(Modifier.size(width = HOME_TABLE_WIDTH * scale, height = HOME_TABLE_HEIGHT * scale), contentAlignment = Alignment.Center) {
-        Box(
-            Modifier.requiredSize(width = HOME_TABLE_WIDTH, height = HOME_TABLE_HEIGHT).graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            },
-        ) {
-            fun place(x: Int, y: Int) = Modifier.absoluteOffset((x - 24).dp, (y - 24).dp).size(48.dp)
-            Box(place(150, 22), contentAlignment = Alignment.Center) { BrushedEnso(false, Modifier.alpha(0.55f)) }
-            Box(place(36, 92), contentAlignment = Alignment.Center) { BrushedEnso(false, Modifier.alpha(0.55f)) }
-            Box(place(264, 92), contentAlignment = Alignment.Center) { BrushedEnso(false, Modifier.alpha(0.55f)) }
-            Box(place(150, 164), contentAlignment = Alignment.Center) {
-                BrushedEnso(false)
-                Txt(name.trim().take(1).uppercase().ifEmpty { "?" }, size = 19, weight = FontWeight.W600, color = Red, spacing = 0f)
-            }
-            if (atlas != null) {
-                // Jack of spades, ace of hearts, nine of diamonds, ten of clubs: the cards that carry the points.
-                listOf(3 to 0, 0 to 2, 1 to 1, 2 to 3).forEachIndexed { i, (suit, rank) ->
-                    val spread = i - 1.5f
-                    AtlasCard(
-                        atlas,
-                        suit,
-                        rank,
-                        Modifier
-                            .absoluteOffset((121 + spread * 27).dp, (48 + kotlin.math.abs(spread) * 4).dp)
-                            .size(width = 58.dp, height = 86.dp)
-                            .graphicsLayer { rotationZ = spread * 9f },
-                    )
+    Box(
+        // Drawn at its own size, then made smaller where there is less room.
+        Modifier.unread().layout { measurable, constraints ->
+            val drawn = measurable.measure(Constraints.fixed(HOME_TABLE_WIDTH.roundToPx(), HOME_TABLE_HEIGHT.roundToPx()))
+            val scale = minOf(1f, constraints.maxWidth / drawn.width.toFloat(), constraints.maxHeight / drawn.height.toFloat())
+            layout((drawn.width * scale).toInt(), (drawn.height * scale).toInt()) {
+                drawn.placeWithLayer(0, 0) {
+                    scaleX = scale
+                    scaleY = scale
+                    transformOrigin = TransformOrigin(0f, 0f)
                 }
+            }
+        },
+    ) {
+        fun place(x: Int, y: Int) = Modifier.absoluteOffset((x - 24).dp, (y - 24).dp).size(48.dp)
+        Box(place(150, 22), contentAlignment = Alignment.Center) { BrushedEnso(false, Modifier.alpha(0.55f)) }
+        Box(place(36, 92), contentAlignment = Alignment.Center) { BrushedEnso(false, Modifier.alpha(0.55f)) }
+        Box(place(264, 92), contentAlignment = Alignment.Center) { BrushedEnso(false, Modifier.alpha(0.55f)) }
+        Box(place(150, 164), contentAlignment = Alignment.Center) {
+            BrushedEnso(false)
+            Initial(initial(name).ifEmpty { "?" }, 48.dp, size = 19, color = Red)
+        }
+        if (atlas != null) {
+            // Jack of spades, ace of hearts, nine of diamonds, ten of clubs: the cards that carry the points.
+            listOf(3 to 0, 0 to 2, 1 to 1, 2 to 3).forEachIndexed { i, (suit, rank) ->
+                val spread = i - 1.5f
+                AtlasCard(
+                    atlas,
+                    suit,
+                    rank,
+                    Modifier
+                        .absoluteOffset((121 + spread * 27).dp, (48 + kotlin.math.abs(spread) * 4).dp)
+                        .size(width = 58.dp, height = 86.dp)
+                        .graphicsLayer { rotationZ = spread * 9f },
+                )
             }
         }
     }
 }
 
-/** The loudest button in the game: a red seal that presses into the paper. */
+/** How a big seal is painted: its paper, the edge under it and its words. */
+private class Seal(val fill: Color, val edge: Color, val words: Color = PaperLight)
+private val RedSeal = Seal(Red, Color(0xFF7C2C21))
+private val InkSeal = Seal(Ink, Color(0xFF241C18))
+private val QuietSeal = Seal(Color(0xFFE9DDCC), Color(0xFFB9A893), Ink)
+
+/** The loudest button in the game: a red seal that presses into the paper. [detail] goes under its words. */
 @Composable
 private fun BigSealButton(
     text: String,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     fontSize: Int = 32,
-    fill: Color = Red,
-    edge: Color = Color(0xFF7C2C21),
+    look: Seal = RedSeal,
     tilt: Float = -1.2f,
+    detail: @Composable () -> Unit = {},
     onClick: () -> Unit,
 ) {
     val source = remember { MutableInteractionSource() }
@@ -469,13 +570,16 @@ private fun BigSealButton(
             }
             .drawBehind {
                 val outline = sealOutline(size, text.hashCode(), 9.dp.toPx(), 2.dp.toPx())
-                if (!pressed) translate(top = 4.dp.toPx()) { drawPath(outline, edge) }
-                drawPath(outline, fill)
+                if (!pressed) translate(top = 4.dp.toPx()) { drawPath(outline, look.edge) }
+                drawPath(outline, look.fill)
             }
             .clickable(source, indication = null, enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Txt(text, size = fontSize, weight = FontWeight.W600, color = PaperLight, spacing = 0f, maxLines = 1)
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Txt(text, size = fontSize, weight = FontWeight.W600, color = look.words, spacing = 0f, maxLines = 1)
+            detail()
+        }
     }
 }
 
@@ -485,12 +589,14 @@ private fun NameField(
     name: String,
     onName: (String) -> Unit,
     onDone: () -> Unit,
-    error: Boolean = false,
-    focusRequester: FocusRequester = remember { FocusRequester() },
+    width: Dp,
+    error: Boolean,
+    focusRequester: FocusRequester,
 ) {
     val style = TextStyle(
         fontFamily = Cormorant,
-        fontSize = 23.sp,
+        // A long name shrinks to stay whole, with room left beside it for the cursor.
+        fontSize = sizeToFit(name, width - 20.dp, size = 23, least = 14, spacing = 0f).sp,
         color = Ink,
         textAlign = TextAlign.Center,
     )
@@ -500,7 +606,7 @@ private fun NameField(
       BasicTextField(
         value = name,
         onValueChange = onName,
-        modifier = Modifier.testTag("name-input").focusRequester(focusRequester).width(230.dp),
+        modifier = Modifier.testTag("name-input").semantics { contentDescription = "Your name" }.focusRequester(focusRequester).width(width),
         singleLine = true,
         textStyle = style,
         cursorBrush = SolidColor(Ink),
@@ -516,6 +622,7 @@ private fun NameField(
                         val lineColor = if (focused || error) Red else Ink.copy(alpha = 0.45f)
                         drawLine(lineColor, Offset(0f, y), Offset(size.width, y), stroke)
                     }
+                    .heightIn(min = 44.dp * LocalDensity.current.fontScale) // the same for smaller letters
                     .padding(horizontal = 8.dp, vertical = 8.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -550,7 +657,42 @@ private fun TargetChoice(title: String, caption: String, selected: Boolean, tilt
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Txt(title, size = 22, weight = if (selected) FontWeight.W600 else FontWeight.W500)
-            Txt(caption, size = 15, opacity = 0.65f)
+            Txt(caption, size = sizeToFit(caption, width - 10.dp, size = 15, least = 11), opacity = 0.65f)
+        }
+    }
+}
+
+// --- seats ---
+
+/**
+ * Four seats, ours at the near side: round an oval, or side by side in a window too wide or too short for one ([row]).
+ * The rings of players across from each other are level, whatever is under them. [rowHeight] keeps the room a taller
+ * seat will need.
+ */
+@Composable
+private fun Seats(row: Boolean, width: Dp, ringHeight: Dp, rowHeight: Dp = SEAT_HEIGHT, seat: @Composable (view: Int, modifier: Modifier) -> Unit) {
+    if (row) {
+        val gap = if (width < 500.dp) 6.dp else 14.dp
+        val each = Modifier.width(minOf((width - 16.dp - gap * 3) / 4, SEAT_WIDTH))
+        Row(Modifier.heightIn(min = rowHeight), horizontalArrangement = Arrangement.spacedBy(gap)) {
+            listOf(3, 2, 1, 0).forEach { seat(it, each) }
+        }
+    } else {
+        Box(
+            Modifier.size(width = minOf(width - 16.dp, 360.dp), height = ringHeight).drawBehind {
+                drawOval(
+                    Ink.copy(alpha = 0.18f),
+                    topLeft = Offset(48.dp.toPx(), 40.dp.toPx()),
+                    size = Size(size.width - 96.dp.toPx(), size.height - 80.dp.toPx()),
+                    style = Stroke(1.4.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(7f, 9f))),
+                )
+            },
+        ) {
+            val level = Modifier.padding(top = (ringHeight - SEAT_HEIGHT) / 2)
+            seat(2, Modifier.align(Alignment.TopCenter).width(SEAT_WIDTH))
+            seat(3, level.align(Alignment.TopStart).width(SEAT_WIDTH))
+            seat(1, level.align(Alignment.TopEnd).width(SEAT_WIDTH))
+            seat(0, Modifier.align(Alignment.BottomCenter).width(SEAT_WIDTH))
         }
     }
 }
@@ -565,13 +707,16 @@ private fun TargetChoice(title: String, caption: String, selected: Boolean, tilt
 @Composable
 private fun SearchScreen(controller: GameController, typedName: String, found: Boolean) {
     val search = controller.uiModel.search
-    val selfNames = listOf(typedName.trim().ifEmpty { "You" }, memberDisplayName(controller.selfEmail))
+    val called = controller.uiModel.names[controller.selfEmail]?.let { controller.displayName(controller.selfEmail) }
+    val selfNames = listOf(called ?: typedName.trim().ifEmpty { "You" }, controller.displayName(controller.selfEmail))
     // Once seated the search is gone, and the seats the server gave stand in for it.
     val seats = if (search != null) {
-        searchSeats(search.found, search.names, selfNames, search.members, controller.selfEmail)
+        // Its names are only the letters in the emails, so they come from the ids when it has those.
+        val names = if (search.members.size == search.names.size) search.members.map(controller::displayName) else search.names
+        searchSeats(search.found, names, selfNames, search.members, controller.selfEmail)
     } else {
         val members = controller.uiModel.members.filter { it != controller.selfEmail && !it.startsWith("bot-") }
-        searchSeats(1 + members.size, members.map { memberDisplayName(it) }, selfNames, members, controller.selfEmail)
+        searchSeats(1 + members.size, members.map(controller::displayName), selfNames, members, controller.selfEmail)
     }
     val humans = seats.count { it.name != null }
     var botsAsked by remember { mutableStateOf(false) }
@@ -594,22 +739,23 @@ private fun SearchScreen(controller: GameController, typedName: String, found: B
             // A newcomer sits down; anyone already here stays still on a redraw.
             key(name) {
                 val profile = if (seat.self) {
-                    playerProfile(controller.selfEmail).copy(displayName = name, avatar = name.take(1).uppercase())
+                    playerProfile(controller.selfEmail).copy(displayName = name, avatar = initial(name))
                 } else {
                     // the colour they will have at the table comes from their id
-                    seat.member?.let { playerProfile(it).copy(displayName = name, avatar = name.take(1).uppercase()) }
+                    seat.member?.let { playerProfile(it).copy(displayName = name, avatar = initial(name)) }
                         ?: playerProfile(name)
                 }
-                TakenSeat(profile, if (seat.self) "you" else null, null, modifier.testTag(if (seat.self) "search-seat-self" else "search-seat-found"))
+                TakenSeat(profile, if (seat.self) "you" else null, false, null, modifier.testTag(if (seat.self) "search-seat-self" else "search-seat-found"))
             }
         }
     }
 
-    PaperScreen(Modifier.testTag("search-screen")) {
+    PaperScreen("Finding players", Modifier.testTag("search-screen")) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            val wide = maxWidth > maxHeight
-            val tight = wide && maxHeight < LOBBY_TIGHT
-            val ringHeight = (maxHeight - SEARCH_REST).coerceIn(240.dp, 360.dp)
+            val (maxWidth, maxHeight) = sizeNow()
+            val fontScale = LocalDensity.current.fontScale
+            val row = maxWidth > maxHeight || maxHeight < SEATS_IN_ROW
+            val tight = row && maxHeight < SEATS_TIGHT * fontScale
             Column(
                 Modifier.verticalScroll(rememberScrollState()).fillMaxWidth().heightIn(min = maxHeight).padding(vertical = if (tight) 4.dp else 10.dp),
                 verticalArrangement = Arrangement.Center,
@@ -623,33 +769,13 @@ private fun SearchScreen(controller: GameController, typedName: String, found: B
                     opacity = 0.65f,
                 )
                 Spacer(Modifier.size(if (tight) 2.dp else 8.dp))
-                if (wide) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        listOf(3, 2, 1, 0).forEach { seat(it, Modifier) }
-                    }
-                } else {
-                    Box(
-                        Modifier.size(width = 330.dp, height = ringHeight).drawBehind {
-                            drawOval(
-                                Ink.copy(alpha = 0.18f),
-                                topLeft = Offset(30.dp.toPx(), 40.dp.toPx()),
-                                size = Size(size.width - 60.dp.toPx(), size.height - 80.dp.toPx()),
-                                style = Stroke(1.4.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(7f, 9f))),
-                            )
-                        },
-                    ) {
-                        seat(2, Modifier.align(Alignment.TopCenter))
-                        seat(3, Modifier.align(Alignment.CenterStart))
-                        seat(1, Modifier.align(Alignment.CenterEnd))
-                        seat(0, Modifier.align(Alignment.BottomCenter))
-                    }
-                }
-                SearchClock(found, left, Modifier.padding(top = if (tight) 2.dp else 6.dp))
+                Seats(row, maxWidth, ringHeight = (maxHeight - SEARCH_REST * fontScale).coerceIn(240.dp, 360.dp)) { view, modifier -> seat(view, modifier) }
+                SearchClock(found, left, inLine = tight, Modifier.padding(top = if (tight) 0.dp else 6.dp))
                 Txt("Quick match · first to 2", size = if (tight) 14 else 15, opacity = 0.55f)
-                Spacer(Modifier.size(if (tight) 4.dp else 10.dp))
+                Spacer(Modifier.size(if (tight) 15.dp else 18.dp))
                 BigSealButton(
                     if (botsAsked && !found) "Starting…" else "Start now",
-                    Modifier.testTag("search-bots-now").padding(horizontal = 44.dp).widthIn(max = 330.dp).fillMaxWidth()
+                    Modifier.testTag("search-bots-now").padding(horizontal = 44.dp).widthIn(max = BUTTON_WIDTH).fillMaxWidth()
                         .height(if (tight) 46.dp else 58.dp)
                         .alpha(if (found || botsAsked) 0.55f else 1f),
                     enabled = !found && !botsAsked,
@@ -667,24 +793,33 @@ private fun SearchScreen(controller: GameController, typedName: String, found: B
     }
 }
 
-/** The seconds until bots fill in, large, with what they mean underneath. */
+/** The seconds until bots fill in, large, with what they mean underneath, or beside them where the height is short. */
 @Composable
-private fun SearchClock(found: Boolean, left: Int?, modifier: Modifier = Modifier) {
-    Column(modifier.testTag("search-clock"), horizontalAlignment = Alignment.CenterHorizontally) {
-        if (!found && left != null && left > 0) {
-            Txt("$left", Modifier.testTag("search-seconds"), size = 44, weight = FontWeight.W500, color = Red, spacing = 0f)
+private fun SearchClock(found: Boolean, left: Int?, inLine: Boolean, modifier: Modifier = Modifier) {
+    val seconds = left?.takeIf { !found && it > 0 }
+    val words = when {
+        found -> "dealing…"
+        left == null -> "asking the server…"
+        left > 0 -> "second${if (left == 1) "" else "s"} until your table is full"
+        else -> "taking seats…"
+    }
+
+    // The number comes a moment after the screen and goes when the table is full, and its room stays.
+    @Composable
+    fun number(size: Int) {
+        if (seconds != null) Txt("$seconds", Modifier.testTag("search-seconds"), size = size, weight = FontWeight.W500, color = Red, spacing = 0f)
+    }
+    val scale = LocalDensity.current.fontScale
+    if (inLine) {
+        Row(modifier.testTag("search-clock").heightIn(min = 37.dp * scale), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            number(30)
+            Txt(words, size = 15, opacity = 0.65f, italic = true)
         }
-        Txt(
-            when {
-                found -> "dealing…"
-                left == null -> "asking the server…"
-                left > 0 -> "second${if (left == 1) "" else "s"} until your table is full"
-                else -> "taking seats…"
-            },
-            size = 15,
-            opacity = 0.65f,
-            italic = true,
-        )
+    } else {
+        Column(modifier.testTag("search-clock").heightIn(min = 72.dp * scale), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+            number(44)
+            Txt(words, size = 15, opacity = 0.65f, italic = true)
+        }
     }
 }
 
@@ -694,7 +829,7 @@ private fun WaitingSeat(modifier: Modifier) {
     val reduce = LocalReduceMotion.current
     val pulse = rememberInfiniteTransition(label = "waiting-seat")
     val glow by pulse.animateFloat(0.42f, 0.2f, infiniteRepeatable(tween(1_200), RepeatMode.Reverse), label = "glow")
-    Column(modifier.width(104.dp).testTag("search-seat-empty"), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(modifier.testTag("search-seat-empty"), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(72.dp), contentAlignment = Alignment.Center) {
             BrushedEnso(false, Modifier.alpha(if (reduce) 0.32f else glow))
         }
@@ -712,33 +847,51 @@ private fun StandingsScreen(
     data: StandingsData?,
     window: StandingsWindow,
     loading: Boolean,
+    failed: Boolean,
     onWindow: (StandingsWindow) -> Unit,
     onClaimName: (String) -> Unit,
     onClose: () -> Unit,
 ) {
-    PaperScreen {
-        Panel(Modifier.fillMaxWidth(0.92f).widthIn(max = 460.dp).heightIn(max = 660.dp), padding = 18.dp) {
-            Row(
+    ClosesOnBack(onClose)
+    PaperScreen("Standings") {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+        val (_, height) = sizeNow()
+        val density = LocalDensity.current
+        // The keyboard can leave room for little more than the name box. Then the whole panel scrolls, to where that is.
+        // Otherwise only the list does. Large type fills the panel sooner.
+        val typing = height < STANDINGS_LOWEST * (if (WindowInsets.ime.getBottom(density) > 0) density.fontScale else 1f)
+        Box(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = height), contentAlignment = Alignment.Center) {
+        Panel(Modifier.widthIn(max = 500.dp).fillMaxWidth(0.92f).then(if (typing) Modifier else Modifier.heightIn(max = minOf(height, 660.dp))), padding = 18.dp) {
+            // Large text on a small phone leaves no room for the switch beside the title, and it goes under it.
+            FlowRow(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
-                Txt("Standings", size = 26, weight = FontWeight.W500, align = TextAlign.Start)
-                StandingsWindowToggle(window, onWindow)
+                Txt("Standings", Modifier.padding(end = 12.dp), size = 26, weight = FontWeight.W500, align = TextAlign.Start)
+                SegmentedTabs(STANDINGS_TABS, window.ordinal, size = 15, horizontal = 11.dp) { onWindow(StandingsWindow.entries[it]) }
             }
             Spacer(Modifier.size(12.dp))
             if (data != null) {
                 YourStandingCard(data.you, onClaimName)
                 Spacer(Modifier.size(10.dp))
             }
+            val list = rememberScrollState()
             Column(
-                Modifier
-                    .weight(1f, fill = false)
+                (if (typing) Modifier else Modifier.weight(1f, fill = false).verticalScroll(list))
                     .fillMaxWidth()
-                    .alpha(if (loading && data != null) 0.55f else 1f)
-                    .verticalScroll(rememberScrollState()),
+                    .alpha(if (loading && data != null) 0.55f else 1f),
             ) {
                 when {
+                    failed -> Column(
+                        Modifier.fillMaxWidth().padding(vertical = 16.dp).testTag("standings-error"),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Txt("Couldn't reach the server. Check your connection, then try again.", size = 19, opacity = 0.8f)
+                        PaperButton("Retry", { onWindow(window) }, Modifier.testTag("standings-retry"), fill = PressTint)
+                    }
                     data == null -> Txt(
                         "fetching…",
                         Modifier.fillMaxWidth().padding(vertical = 22.dp),
@@ -797,50 +950,8 @@ private fun StandingsScreen(
             Spacer(Modifier.size(10.dp))
             PaperButton("Close", onClose, Modifier.testTag("standings-close"))
         }
-    }
-}
-
-@Composable
-private fun StandingsWindowToggle(active: StandingsWindow, onSelect: (StandingsWindow) -> Unit) {
-    Row(
-        Modifier
-            .background(Ink.copy(alpha = 0.08f), RoundedCornerShape(999.dp))
-            .border(1.dp, Ink.copy(alpha = 0.14f), RoundedCornerShape(999.dp))
-            .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        StandingsTabButton("This Week", active == StandingsWindow.WEEK, "standings-tab-week") {
-            if (active != StandingsWindow.WEEK) onSelect(StandingsWindow.WEEK)
         }
-        StandingsTabButton("All Time", active == StandingsWindow.ALL, "standings-tab-all") {
-            if (active != StandingsWindow.ALL) onSelect(StandingsWindow.ALL)
         }
-    }
-}
-
-@Composable
-private fun StandingsTabButton(label: String, selected: Boolean, tag: String, onClick: () -> Unit) {
-    Box(
-        Modifier
-            .testTag(tag)
-            .semantics { this.selected = selected }
-            .background(if (selected) PaperLight else Color.Transparent, RoundedCornerShape(999.dp))
-            .then(
-                if (selected) Modifier.border(1.dp, Ink.copy(alpha = 0.16f), RoundedCornerShape(999.dp))
-                else Modifier
-            )
-            .clickable(role = Role.Tab, onClick = onClick)
-            .padding(horizontal = 11.dp, vertical = 5.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Txt(
-            label,
-            size = 15,
-            weight = if (selected) FontWeight.W600 else FontWeight.W500,
-            color = if (selected) Red else Ink,
-            opacity = if (selected) 1f else 0.65f,
-        )
     }
 }
 
@@ -927,41 +1038,44 @@ internal fun InlineNameClaimRow(placeholder: String, onSave: (String) -> Unit) {
     val focus = LocalFocusManager.current
     val submit = {
         val clean = draft.trim()
-        val low = clean.lowercase()
-        if (clean.isNotEmpty() && low != "player" && low != "guest") {
+        if (isRealName(clean)) {
             focus.clearFocus()
             onSave(clean)
         }
     }
     Row(
-        Modifier.fillMaxWidth(),
+        Modifier.fillMaxWidth().height(36.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val fieldStyle = serif(16, align = TextAlign.Start)
-        Box(
-            Modifier
-                .weight(1f)
-                .height(36.dp)
-                .background(PaperLight, RoundedCornerShape(5.dp))
-                .border(1.dp, Ink.copy(alpha = 0.3f), RoundedCornerShape(5.dp))
-                .padding(horizontal = 10.dp),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            if (draft.isEmpty()) {
-                Txt(placeholder, size = 15, opacity = 0.48f, align = TextAlign.Start, maxLines = 1)
-            }
-            BasicTextField(
-                value = draft,
-                onValueChange = { draft = it.take(NAME_LIMIT) },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                textStyle = fieldStyle,
-                cursorBrush = SolidColor(Ink),
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { submit() }),
-            )
-        }
+        // The field is the whole box, so that all of it is scrolled into view above the keyboard.
+        BasicTextField(
+            value = draft,
+            onValueChange = { draft = firstCharacters(it, NAME_LIMIT) },
+            // Taller than it looks: what a finger needs, over the space above and below. Save gets that by itself.
+            modifier = Modifier.weight(1f).requiredHeight(48.dp).semantics { contentDescription = placeholder },
+            singleLine = true,
+            textStyle = serif(16, align = TextAlign.Start),
+            cursorBrush = SolidColor(Ink),
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { submit() }),
+            decorationBox = { field ->
+                Box(
+                    Modifier
+                        .padding(vertical = 6.dp)
+                        .height(36.dp)
+                        .background(PaperLight, RoundedCornerShape(5.dp))
+                        .border(1.dp, Ink.copy(alpha = 0.3f), RoundedCornerShape(5.dp))
+                        .padding(horizontal = 10.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    if (draft.isEmpty()) {
+                        Txt(placeholder, Modifier.wordless(), size = 15, opacity = 0.48f, align = TextAlign.Start, maxLines = 1)
+                    }
+                    field()
+                }
+            },
+        )
         Box(
             Modifier
                 .height(36.dp)
@@ -981,6 +1095,10 @@ private fun StandingRow(row: StandingsRow, last: Boolean) {
         Row(
             Modifier
                 .fillMaxWidth()
+                .readAs(
+                    "${row.rank}, ${if (row.isYou) "you, " else ""}${row.name}, ${row.points} points, " +
+                        "won ${row.won} of ${row.played} matches, ${row.handsWon} hands",
+                )
                 .then(
                     if (row.isYou) {
                         Modifier
@@ -1026,7 +1144,6 @@ private fun StandingRow(row: StandingsRow, last: Boolean) {
                     size = 14,
                     opacity = 0.64f,
                     align = TextAlign.Start,
-                    maxLines = 1,
                 )
             }
             Row(
@@ -1063,7 +1180,7 @@ private fun StandingsRankBadge(rank: Int) {
 @Composable
 private fun StandingsMonogram(name: String, size: Dp, isYou: Boolean) {
     val accent = if (isYou) Red else standingsAccentColor(name)
-    val initial = name.firstOrNull()?.uppercaseChar()?.toString() ?: "•"
+    val initial = initial(name).ifEmpty { "•" }
     Box(
         Modifier
             .size(size)
@@ -1071,7 +1188,7 @@ private fun StandingsMonogram(name: String, size: Dp, isYou: Boolean) {
             .border(1.5.dp, accent, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
-        Txt(initial, size = if (size >= 34.dp) 18 else 15, weight = FontWeight.W600, color = accent)
+        Initial(initial, size, size = if (size >= 34.dp) 18 else 15, color = accent)
     }
 }
 
@@ -1083,7 +1200,7 @@ private fun standingsAccentColor(name: String): Color {
 }
 
 private fun formatStandingsMeta(played: Int, won: Int, handsWon: Int): String {
-    val handsLabel = if (handsWon == 1) "1 hand" else "$handsWon hands"
+    val handsLabel = if (handsWon == 1) "1\u00A0hand" else "$handsWon\u00A0hands"
     if (played <= 0) {
         return if (handsWon > 0) "$handsLabel won" else "No matches yet"
     }
@@ -1094,7 +1211,7 @@ private fun formatStandingsMeta(played: Int, won: Int, handsWon: Int): String {
 }
 
 @Composable
-private fun Hairline() {
+internal fun Hairline() {
     Box(Modifier.fillMaxWidth().size(width = 0.dp, height = 1.dp).background(Ink.copy(alpha = 0.12f)))
 }
 
@@ -1102,7 +1219,7 @@ private fun Hairline() {
 
 @Composable
 private fun ConnectingScreen(controller: GameController) {
-    PaperScreen {
+    PaperScreen("Connecting") {
         Stack(gap = 14.dp) {
             Txt("28", size = 64, weight = FontWeight.W500, spacing = 4f)
             StatusNote(controller.statusText.ifEmpty { "Connecting…" })
@@ -1140,66 +1257,56 @@ private fun LobbyScreen(controller: GameController, shareInvite: (String) -> Uni
                 }
             }
         } else {
+            val away = member in model.lobbyAway
+            val role = when (member) {
+                controller.selfEmail -> "you"
+                host -> "host"
+                else -> null
+            }
             TakenSeat(
-                playerProfile(member, model.members),
-                when {
-                    member == controller.selfEmail -> "you"
-                    member == host -> "host"
-                    else -> null
-                },
+                playerProfile(member, model.members, model.names),
+                listOfNotNull(if (away) "away" else null, role).joinToString(" · ").ifEmpty { null },
+                away,
                 if (model.isHost && member != controller.selfEmail) ({ controller.kick(member) }) else null,
                 modifier,
             )
         }
     }
 
-    PaperScreen {
+    PaperScreen("Your table") {
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            val wide = maxWidth > maxHeight
+            val (maxWidth, maxHeight) = sizeNow()
+            val fontScale = LocalDensity.current.fontScale
+            val row = maxWidth > maxHeight || maxHeight < SEATS_IN_ROW
             // A phone on its side has to fit it all, down to the links, without scrolling.
-            val tight = wide && maxHeight < LOBBY_TIGHT
-            val ringHeight = (maxHeight - LOBBY_REST).coerceIn(300.dp, 400.dp)
+            val tight = row && maxHeight < SEATS_TIGHT * fontScale
             // Centred when it fits, as on a tall phone, and scrolling when it doesn't.
             Column(
                 Modifier.verticalScroll(rememberScrollState()).fillMaxWidth().heightIn(min = maxHeight).padding(vertical = if (tight) 4.dp else 10.dp),
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Txt(model.roomName.orEmpty(), Modifier.padding(horizontal = 20.dp), size = if (tight) 22 else 26, weight = FontWeight.W500, maxLines = 1)
+                TableName(model.roomName.orEmpty(), size = if (tight) 22 else 26, least = 20, Modifier.padding(horizontal = 20.dp), weight = FontWeight.W500)
                 Txt("$kind, ±${model.matchTarget}", size = if (tight) 15 else 17, opacity = 0.65f)
                 Spacer(Modifier.size(if (tight) 2.dp else 8.dp))
-                if (wide) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        listOf(3, 2, 1, 0).forEach { seat(it, Modifier) }
-                    }
-                } else {
-                    Box(
-                        Modifier.size(width = 330.dp, height = ringHeight).drawBehind {
-                            drawOval(
-                                Ink.copy(alpha = 0.18f),
-                                topLeft = Offset(30.dp.toPx(), 40.dp.toPx()),
-                                size = Size(size.width - 60.dp.toPx(), size.height - 80.dp.toPx()),
-                                style = Stroke(1.4.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(7f, 9f))),
-                            )
-                        },
-                    ) {
-                        seat(2, Modifier.align(Alignment.TopCenter))
-                        seat(3, Modifier.align(Alignment.CenterStart))
-                        seat(1, Modifier.align(Alignment.CenterEnd))
-                        seat(0, Modifier.align(Alignment.BottomCenter))
-                    }
-                }
-                Spacer(Modifier.size(if (tight) 4.dp else 10.dp))
-                if (model.isHost) {
-                    if (full) {
-                        BigSealButton("Start the hand", Modifier.testTag("start-game").padding(horizontal = 44.dp).widthIn(max = 330.dp).fillMaxWidth().height(if (tight) 46.dp else 62.dp), fontSize = if (tight) 24 else 28) {
+                Seats(
+                    row, maxWidth,
+                    ringHeight = (maxHeight - LOBBY_REST * fontScale).coerceIn(300.dp, 400.dp),
+                    rowHeight = if (model.isHost) SEAT_HEIGHT + KICK_HEIGHT else SEAT_HEIGHT,
+                ) { view, modifier -> seat(view, modifier) }
+                // Clear of the button's torn, tilted edge. The words take the button's room, so the table stays where it is
+                // when the last seat fills.
+                Spacer(Modifier.size(if (tight) 14.dp else 18.dp))
+                Box(Modifier.height(if (tight) 46.dp else 62.dp), contentAlignment = Alignment.Center) {
+                    if (!model.isHost) {
+                        Txt("Waiting for the host to start", size = 21, opacity = 0.6f)
+                    } else if (full) {
+                        BigSealButton("Start the hand", Modifier.testTag("start-game").padding(horizontal = 44.dp).widthIn(max = BUTTON_WIDTH).fillMaxSize(), fontSize = if (tight) 24 else 28) {
                             controller.startGame()
                         }
                     } else {
                         Txt("Waiting for ${4 - model.members.size} more", Modifier.testTag("start-game"), size = 21, opacity = 0.6f)
                     }
-                } else {
-                    Txt("Waiting for the host to start", size = 21, opacity = 0.6f)
                 }
                 Spacer(Modifier.size(if (tight) 0.dp else 6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1207,7 +1314,10 @@ private fun LobbyScreen(controller: GameController, shareInvite: (String) -> Uni
                     LinkButton(if (model.isHost) "Close table" else "Leave table", { controller.leaveTable() }, Modifier.testTag("leave-table"), size = 18)
                 }
                 // The hint above already says what the host does next.
-                StatusNote(controller.statusText.takeUnless { it.startsWith("Your table is ready") }.orEmpty())
+                val waitsForAway = if (model.isHost && full && model.lobbyAway.isNotEmpty()) "The game can start once everyone is back." else ""
+                Box(Modifier.heightIn(min = 21.dp * fontScale)) {
+                    StatusNote(controller.statusText.takeUnless { it.startsWith("Your table is ready") }.orEmpty().ifEmpty { waitsForAway })
+                }
             }
         }
     }
@@ -1216,7 +1326,8 @@ private fun LobbyScreen(controller: GameController, shareInvite: (String) -> Uni
 @Composable
 private fun OpenSeat(canFill: Boolean, open: Boolean, waiting: Boolean, modifier: Modifier, onFill: () -> Unit) {
     val body = if (canFill && open) modifier.testTag("add-bot").clickable(role = Role.Button, onClick = onFill) else modifier
-    Column(body.width(104.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    val words = if (waiting) "Seating a bot" else if (canFill && open) "Empty seat, add a bot" else "Empty seat"
+    Column(body.readAs(words), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(72.dp), contentAlignment = Alignment.Center) {
             BrushedEnso(false, Modifier.alpha(0.42f))
             Txt(if (waiting) "…" else "+", size = 30, opacity = 0.6f, spacing = 0f)
@@ -1227,7 +1338,7 @@ private fun OpenSeat(canFill: Boolean, open: Boolean, waiting: Boolean, modifier
 }
 
 @Composable
-private fun TakenSeat(profile: PlayerProfile, tag: String?, onKick: (() -> Unit)?, modifier: Modifier) {
+private fun TakenSeat(profile: PlayerProfile, tag: String?, away: Boolean, onKick: (() -> Unit)?, modifier: Modifier) {
     val reduce = LocalReduceMotion.current
     val arrive = remember { Animatable(if (reduce) 1f else 0.2f) }
     LaunchedEffect(Unit) {
@@ -1236,11 +1347,14 @@ private fun TakenSeat(profile: PlayerProfile, tag: String?, onKick: (() -> Unit)
             arrive.animateTo(1f, tween(130))
         }
     }
-    Column(modifier.width(104.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        val words = listOfNotNull(profile.displayName, tag?.replace(" · ", ", ")).joinToString(", ")
+        Column(Modifier.fillMaxWidth().readAs(words), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
             Modifier.size(72.dp).graphicsLayer {
                 scaleX = arrive.value
                 scaleY = arrive.value
+                alpha = if (away) 0.45f else 1f
             },
             contentAlignment = Alignment.Center,
         ) {
@@ -1248,15 +1362,16 @@ private fun TakenSeat(profile: PlayerProfile, tag: String?, onKick: (() -> Unit)
             if (profile.isBot) {
                 BasicText(profile.avatar, style = TextStyle(fontSize = 28.sp, color = Color.Black))
             } else {
-                Txt(profile.avatar, size = 26, weight = FontWeight.W600, color = accentColor(profile.accent), spacing = 0f)
+                Initial(profile.avatar, 72.dp, size = 26, color = accentColor(profile.accent))
             }
         }
-        Txt(profile.displayName, size = 17, maxLines = 1)
+        NameTxt(profile.displayName, size = 17, least = 12)
         if (tag != null) Txt(tag, size = 14, opacity = 0.6f, maxLines = 1)
+        }
         if (onKick != null) {
-            Box(Modifier.size(40.dp).testTag("kick").clickable(role = Role.Button, onClick = onKick), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(KICK_HEIGHT).testTag("kick").semantics { contentDescription = "Remove ${profile.displayName}" }.clickable(role = Role.Button, onClick = onKick), contentAlignment = Alignment.Center) {
                 Box(Modifier.size(22.dp).border(1.dp, Red.copy(alpha = 0.4f), CircleShape), contentAlignment = Alignment.Center) {
-                    BasicText("✕", style = TextStyle(color = Red, fontSize = 12.sp))
+                    BasicText("✕", Modifier.wordless(), style = TextStyle(color = Red, fontSize = 12.sp))
                 }
             }
         }
@@ -1278,15 +1393,40 @@ internal fun accentColor(css: String): Color {
 /** Deliberately not the start screen: its actions could fork a second game under the same identity. */
 @Composable
 private fun ReconnectingScreen(controller: GameController) {
+    val toLobby = controller.returningTo == SessionPlace.LOBBY
     val pulse = rememberInfiniteTransition(label = "reconnect")
     val titleAlpha by pulse.animateFloat(1f, 0.45f, infiniteRepeatable(tween(1_100), RepeatMode.Reverse), label = "title")
-    PaperScreen(Modifier.testTag("reconnecting-screen")) {
-        Panel(Modifier.fillMaxWidth(0.86f).widthIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+    PaperScreen("Connection lost", Modifier.testTag("reconnecting-screen")) {
+        Panel(Modifier.widthIn(max = 490.dp).fillMaxWidth(0.86f).verticalScroll(rememberScrollState())) {
             Txt("Connection lost", Modifier.alpha(titleAlpha), size = 22, weight = FontWeight.W500)
             Spacer(Modifier.size(10.dp))
-            Txt("Your match is still running — getting you back to the table…", size = 19, opacity = 0.85f)
+            Txt(
+                if (toLobby) "Your seat is kept for a few minutes — getting you back to the table…"
+                else "Your match is still running — getting you back to the table…",
+                size = 19,
+                opacity = 0.85f,
+            )
             Spacer(Modifier.size(14.dp))
-            PaperButton("Abandon the match", { controller.abandonInterrupted() }, Modifier.testTag("reconnecting-abandon"), color = Red)
+            PaperButton(
+                if (toLobby) "Leave the table" else "Abandon the match",
+                { controller.stopReturning() },
+                Modifier.testTag("reconnecting-abandon"),
+                color = Red,
+            )
+        }
+    }
+}
+
+/** Only the player may take the seat back: two devices reconnecting by themselves would fight over it for ever. */
+@Composable
+private fun PlayingElsewhereScreen(controller: GameController) {
+    PaperScreen("Playing on another device", Modifier.testTag("elsewhere-screen")) {
+        Panel(Modifier.widthIn(max = 490.dp).fillMaxWidth(0.86f).verticalScroll(rememberScrollState())) {
+            Txt("Playing on another device", size = 22, weight = FontWeight.W500)
+            Spacer(Modifier.size(10.dp))
+            Txt("Your game is open on another device. You can carry on there, or here.", size = 19, opacity = 0.85f)
+            Spacer(Modifier.size(14.dp))
+            PaperButton("Play here", { controller.playHere() }, Modifier.testTag("play-here"))
         }
     }
 }
@@ -1338,16 +1478,19 @@ private fun UpdateNote(controller: GameController, compact: Boolean) {
                 color = accent,
             )
         }
-        Spacer(Modifier.size(4.dp))
-        Txt(
-            when (offer) {
-                UpdateOffer.READY -> "Restart now to switch to the new version."
-                UpdateOffer.DOWNLOADING -> "You can keep playing while it finishes."
-                else -> "Tap below to get the latest version of 28."
-            },
-            size = if (compact) 15 else 16,
-            opacity = 0.78f,
-        )
+        // In a small window the title and the button say enough.
+        if (!compact || offer == UpdateOffer.DOWNLOADING) {
+            Spacer(Modifier.size(4.dp))
+            Txt(
+                when (offer) {
+                    UpdateOffer.READY -> "Restart now to switch to the new version."
+                    UpdateOffer.DOWNLOADING -> "You can keep playing while it finishes."
+                    else -> "Tap below to get the latest version of 28."
+                },
+                size = if (compact) 15 else 16,
+                opacity = 0.78f,
+            )
+        }
         when (offer) {
             UpdateOffer.AVAILABLE -> {
                 Spacer(Modifier.size(if (compact) 10.dp else 12.dp))
@@ -1395,7 +1538,7 @@ private fun UpdateNote(controller: GameController, compact: Boolean) {
 @Composable
 private fun UpdateRequiredScreen() {
     val context = LocalContext.current
-    PaperScreen(Modifier.testTag("update-screen")) {
+    PaperScreen("Time to update", Modifier.testTag("update-screen")) {
         Stack(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 28.dp), gap = 12.dp) {
             Txt("28", size = 64, weight = FontWeight.W500, spacing = 4f)
             Txt("Time to update", size = 24, weight = FontWeight.W500)
@@ -1413,7 +1556,7 @@ private fun UpdateRequiredScreen() {
 @Composable
 internal fun UnsupportedScreen(reason: String, onPlayInBrowser: () -> Unit) {
     Box(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }) {
-        PaperScreen(Modifier.testTag("unsupported-screen")) {
+        PaperScreen("Can't run the table", Modifier.testTag("unsupported-screen")) {
             // SDL never starts here, so the system bars stay up, over the paper.
             Stack(Modifier.windowInsetsPadding(WindowInsets.systemBars).verticalScroll(rememberScrollState()).padding(horizontal = 28.dp), gap = 12.dp) {
                 Txt("28", size = 64, weight = FontWeight.W500, spacing = 4f)

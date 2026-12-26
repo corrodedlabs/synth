@@ -16,6 +16,9 @@ export interface ResponsiveTableLayout {
   readonly handWidthScale: number;
   readonly handCardScale: number;
   readonly tableCardScale: number;
+  // How far under the table's cards their shadows fall. The cards of a short window are small, and shadows as
+  // far below them as elsewhere would lie beside them.
+  readonly shadowY: number;
   // The width of a seat's ring. The partner's name sits beside theirs, so their
   // card can lie just under it.
   readonly markerSize: number;
@@ -24,19 +27,32 @@ export interface ResponsiveTableLayout {
 const clamp = (value: number, minimum: number, maximum: number) =>
   Math.min(maximum, Math.max(minimum, value));
 
+const SHORT_HEIGHT = 550;
+
+// A phone on its side. The same line is drawn in three other places, and they only fit together while it is the
+// same in all of them: the (max-height: 550.49px) and (orientation: landscape) media queries in ui/feel.css and
+// index.html, SHORT_LANDSCAPE in Android's PlayOverlay.kt, and short_landscape in native/src/table.c.
+export function isShortLandscape(width: number, height: number): boolean {
+  return height <= SHORT_HEIGHT && width > height;
+}
+
 // A single screen-space composition for the whole table. DOM identities and
 // Three.js cards consume these same anchors, so resizing cannot make a seat
-// drift away from the card lane that belongs to it.
-export function responsiveTableLayout(width: number, height: number): ResponsiveTableLayout {
-  const shortLandscape = height <= 550 && width > height;
+// drift away from the card lane that belongs to it. `cutout` is what a phone's
+// notch or camera takes from the wider side: both side seats move in by it, so
+// the table is the same on the left and the right.
+export function responsiveTableLayout(width: number, height: number, cutout = 0): ResponsiveTableLayout {
+  const shortLandscape = isShortLandscape(width, height);
+  const shadowY = height <= SHORT_HEIGHT ? -0.25 : -0.4;
   const compact = width <= 700;
 
   if (shortLandscape) {
     const markerSize = width <= 700 ? 60 : 64;
-    const sideSeatX = markerSize / 2 + 18;
+    const sideSeatX = Math.max(markerSize / 2 + 18, cutout + markerSize / 2 + 4);
     const topSeatY = clamp(height * 0.2, 72, 88);
     const sideY = height * 0.52;
-    const sideCardInset = sideSeatX + markerSize / 2 + 32;
+    // One trick in the middle of the table, and not a card beside each player far apart.
+    const reach = clamp(width * 0.09, 62, 80);
 
     return {
       viewport: { width, height },
@@ -47,14 +63,15 @@ export function responsiveTableLayout(width: number, height: number): Responsive
       },
       playedCards: {
         0: { x: width / 2, y: height * 0.633 },
-        1: { x: width - sideCardInset, y: sideY },
+        1: { x: width / 2 + reach, y: sideY },
         2: { x: width / 2, y: topSeatY + 105 },
-        3: { x: sideCardInset, y: sideY },
+        3: { x: width / 2 - reach, y: sideY },
       },
       handCenter: { x: width / 2, y: height * 0.825 },
       handWidthScale: clamp(width / 1100, 0.58, 0.78),
       handCardScale: 0.68,
-      tableCardScale: 0.62,
+      tableCardScale: 0.95,
+      shadowY,
       markerSize,
     };
   }
@@ -89,6 +106,7 @@ export function responsiveTableLayout(width: number, height: number): Responsive
       handWidthScale: clamp(width / 500, 0.7, 0.84) * squaring,
       handCardScale: (width <= 375 ? 1.08 : 1.12) * squaring,
       tableCardScale: 1.08 * squaring,
+      shadowY,
       markerSize,
     };
   }
@@ -124,6 +142,7 @@ export function responsiveTableLayout(width: number, height: number): Responsive
     handWidthScale: clamp(width / 1024, 0.8, 1),
     handCardScale: short ? 0.86 : 1,
     tableCardScale: short ? 0.76 : 0.95,
+    shadowY,
     markerSize,
   };
 }

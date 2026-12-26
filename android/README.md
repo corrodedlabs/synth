@@ -18,6 +18,7 @@ You need Android SDK platform 36, NDK 27.1.12297006 and CMake 3.22.1, Java 21, a
 git submodule update --init apsis
 cd android
 ./gradlew :core:test              # the game core, no device needed
+./gradlew :app:testDebugUnitTest  # the connection, what the phone remembers, Back, and where the prompts and popovers go; no device either
 ./gradlew installDebug            # arm64 phones
 ./gradlew installDebug -Psynth.abis=x86_64   # an x86_64 emulator
 ```
@@ -30,18 +31,42 @@ cmake --build build/native && ctest --test-dir build/native
 build/native/synth_table --demo
 ```
 
-The native table takes the commands listed in `native/src/table.h`. Rerun `app/scripts/bake-atlas.mjs`
+The native table takes the commands listed in `native/src/table.h`. While the app is off screen the table stands
+still and gets none: on the way back `GameController.tableBack` sends it everything as it is now. With Reduced
+motion on, or the phone's own "Remove animations", cards go straight to their places (`motion 0`). Rerun `app/scripts/bake-atlas.mjs`
 when the card art changes. The atlas's card back gets a printed frame the web's back doesn't have (an ink
 line, a red one and a suit in each corner), because the table draws backs small and flat. Each back is drawn
 over a darker copy a little larger and nearer the player, so a pile shows its edges. The dealer's deck is
 `DECK_SCALE` × a played card; where it would crowd a seat on a narrow phone, `choose_inward` shrinks it a
 little (`deck_fit`) and `test_shuffle` checks that it stays clear at every size. The copied Java in `org/libsdl/app` must match the SDL version Apsis pins.
 
+## The bids and the trump cards
+
+`promptRoom` (`ui/PromptRoom.kt`) works out where they go from where the table draws the seats and the hand: between
+the side seats on a wide screen, and otherwise between the side seats' names and the hand. Where that leaves too
+little room, the side seats move up during the auction, and beside the partner in a split-screen window. Nothing else
+may set a size or a place for them. `PromptRoomTest` checks every size, with seats copied from the native table: update
+them when `table_layout` changes.
+
+The arrange panel and the reactions open right over their buttons. They move only where they would cover a card's number
+and suit, a prompt or, if possible, a player (`popoverSpot`, `ui/PopoverSpot.kt`): on a phone on its side and in the
+smallest split screens. A new prompt that may wait while one is open says where it is with
+`keptClear`. `PopoverSpotTest` checks it, with its numbers from the native table too.
+
+## The table on a phone on its side
+
+`table_layout`'s `short_landscape` branch brings the four played cards together in the middle, as the website's copy of
+the layout (`TableLayout.ts`) does. Both side seats move in by the larger of the left and right cutouts,
+so the camera hole makes no difference between the two sides (the `cutout` command). At every size `fit_trick` keeps the
+others' cards off a band just above a raised card of the hand (`raised_top`): there go **Reveal trump**, the play hints
+and, a little lower, the vote on a player who left. Only our own played card lies there. `test_sideways_trick` checks it.
+
 ## Testing
 
 `app/scripts/test-android-match.mjs` plays a whole match between the app and a browser through a real
 server, with real taps, including a dropped socket and a trip to the background. With `SCENARIO=online`
-the two meet through Play online instead and play as partners. Its header shows how to run it.
+the two meet through Play online instead and play as partners. At the end it gives the phone's screen six sizes, some
+short, and checks that the result shows both its buttons at each. Its header shows how to run it.
 
 An emulator proves behaviour and not speed: it draws with a software GPU. It needs a software GPU flag,
 `-gpu swiftshader_indirect`, because `-gpu host` crashed at startup with `-no-window`. Timing belongs
@@ -69,7 +94,7 @@ To test either way:
 |---|---|
 | `adb shell setprop debug.apsis.force_legacy 1` | A 1.3 phone takes the fallback, as if it were 1.1. A driver that has the features only as 1.2 ones, as the emulator's does, runs it at 1.2. |
 | `adb shell setprop debug.apsis.force_no_indexing 1` | The phone is treated as lacking descriptor indexing, and the table uses the plain texture table. With `force_legacy` too, this is how an Adreno 620 or Mali-G76 phone runs. |
-| `adb shell setprop debug.apsis.force_stale_size 1` | For the first 3 seconds the engine hears the surface's size turned sideways, as an older Android can report it. Before the fix this left the table drawn for a landscape screen in portrait, as on a Redmi Note 8 Pro; now the table follows the window and logs `drawing for the window`. |
+| `adb shell setprop debug.apsis.force_stale_size 1` | For the first 3 seconds the engine hears the surface's size turned sideways, as an older Android can report it (seen on a Redmi Note 8 Pro). The table must follow the window all the same, and logs `drawing for the window`. |
 | `adb shell setprop debug.synth.force_unsupported 1` | In debug builds, any phone gets the "can't run the table" screen |
 | `APSIS_FORCE_LEGACY=1 build/native/synth_table --demo` | The fallback on desktop. Add `APSIS_FORCE_NO_INDEXING=1` for the plain texture table. |
 
@@ -93,12 +118,76 @@ Reports go as `(diagnostics "<json>")` on a connection of their own. The server 
 days (`save-report!` in `storage.rkt`) and never logs one whole. To read the newest 20:
 
 ```sh
-fly ssh console -a twenty-eight-game -C "racket /app/reports.rkt 20"
+fly ssh console -a twenty-eight-game -C "sh /app/rows.sh reports 20"
 ```
 
 `synth_table --diagnostics` prints the table's snapshot on desktop. To see the app's reports without the
 real server, run any WebSocket listener and start a debug build with
 `adb shell am start -n com.respawnfi.twentyeight/dev.synth.app.GameActivity --es server ws://10.0.2.2:<port>`.
+
+## Crash reports
+
+Crashes, freezes and errors go to Sentry (`CrashReports.kt`), and in 1 start in 10 how long the app took to start
+(`traces.sample-rate` in the manifest), in release builds only and only while Diagnostics is on. The manifest turns off Sentry's own start; `SynthApp.onCreate` starts it, and the Diagnostics switch stops
+it at once and deletes what was waiting to go. No player ID or name goes in: `scrubPlayers` in `android/core`
+cuts them out of every text. Sentry's install ID is deleted at each launch and stripped from errors and traces,
+so nothing ties one run of the app to another.
+
+When the graphics driver fails, Apsis's `nm_fatal` logs why and calls `abort()`, so it counts as a crash, and
+Play shows the message with it. Release bundles carry the native libraries' function names for Play
+(`debugSymbolLevel`, checked by the workflow). To see how a phone records one, in a debug build:
+`adb shell am broadcast -n com.respawnfi.twentyeight/dev.synth.app.DebugBridge --es cmd fatal`, then
+`adb logcat -b crash -d`.
+
+## Links into the app
+
+The app claims every link on the two web hosts, since Android can't tell an invite (`/?join=ROOM`) from a page
+by its query. `readAppLink` in `android/core` sorts them: an invite, `synth28://join/ROOM` included, is offered
+on the start screen, and any other page goes to the browser by name, so it can't come back here. In the middle
+of a game an invite only shows a note.
+
+## Coming back, and playing elsewhere
+
+`GameSession` stores the match or the lobby the player is in, and goes back to it after a drop or a fresh start of
+the app: `rejoin` for a match, `join-room` for a table that hasn't started, for 15 minutes (the server keeps the
+seat for less). A player who has just pressed something gets three tries to connect, as on the website, before hearing
+that the game isn't answering; the network's own reason goes to logcat only (`no connection:`). When the server says `session-replaced`, another device has taken the seat: everything stops behind
+"Playing on another device" until the player presses "Play here". Nothing may take the seat back by itself, or two
+devices would take it from each other for ever.
+
+Giving up a match or a table may happen with no connection to say it on, so it is also written down
+(`SessionStore.left`). The next connection starts by saying it, on a connection of its own (`sayWeLeft`). Sitting down
+anywhere clears the note, so it can't end a later match. While the server still has us in the old seat, the next table
+is asked for again every second instead of going back to the match.
+
+A card shows on the table before the server has taken it. When it refuses the card, or had already played another for
+us, the session asks for the table with `rejoin` on the same connection (`correctTable`), and the snapshot puts the card
+back. `cardReturned` says why.
+
+## Screen readers
+
+A whole match can be played with TalkBack. The table is SDL's, which a screen reader can't see into, so
+`TableReader` (`ui/Reader.kt`) lays a node over each card of the hand, where `table_fan_bounds` says it's drawn, and
+one over the trick. They draw nothing and take no touches: without a reader, fingers still reach the table. `Narrator`
+(`android/core`) says what happens. The others' bids and cards wait and are said together at our turn or at the end
+of the trick. In the screens:
+
+- `readAs` gives a drawing its words, `unread` hides what the Narrator or a neighbour already says
+- `readFirst` is where the reader starts in a panel, and `readAfter` on a panel's button is where it comes back to
+- buttons smaller than 48 dp get a touch area of 48 dp from Compose by themselves, where there is free room around
+  them. So buttons side by side are 48 dp themselves or stand far enough apart, and what scrolls keeps its padding inside
+  the scroller, which would cut the area off. Bids in a small window can't have it: there is no room beside them.
+
+## Names
+
+Players' names come apart from their emails, in any script (`player-names`, `docs/agents/architecture-backend.md`).
+`GameModel.names` holds them for as long as the connection lasts, and `playerProfile` and `memberDisplayName` turn a
+member into a name everywhere, so pass them the names. The player's own is in there from the start, because the server
+names nobody to a host alone at a new table. The app sends its own with `set-name` ahead of
+`connect-user`, and again when it changes, without a new connection. The email keeps its random ID whatever the name:
+that is the player. A table is opened under the name the server answers with. `characters` (`Names.kt`) counts length
+as the server does. Show a table's name with `TableName` (`ui/Paper.kt`): a long one loses the end of its player's
+name, never the number that tells tables apart. `scrubPlayers` takes names out of whatever goes to Sentry, so give it any new source of them.
 
 ## The protocol version
 
@@ -145,7 +234,8 @@ backup and credentials are kept outside this repository. Keep that backup: futur
 the same upload key unless it is reset in Play Console. Never put the key in a build sandbox.
 
 The app is `com.respawnfi.twentyeight` (its Kotlin package stays `dev.synth.app`), targets Android 16 (API 36), and builds for arm64 phones by default.
-The version name is `0.2` (`0.1` ran from version code 1 to 6). Version codes keep counting: every upload needs a higher one than the last, so 0.2 starts at 7.
+The version name is `versionName` in `android/app/build.gradle.kts`: raise it there for each release. The version
+code is given to the workflow by hand, and every upload needs a higher one than the last, whatever the name.
 
 To release through GitHub Actions:
 

@@ -81,7 +81,7 @@ function measureScreen() {
     bottom: Math.round(rect.bottom * 10) / 10,
   });
   const shown = (el) => {
-    if (!(el instanceof Element) || el.getClientRects().length === 0) return false;
+    if (!(el instanceof Element) || el.getClientRects().length === 0 || el.closest(".unseen") !== null) return false;
     if (getComputedStyle(el).visibility !== "visible") return false;
     let opacity = 1;
     for (let node = el; node && node !== document.documentElement; node = node.parentElement) {
@@ -280,8 +280,9 @@ function measureScreen() {
   for (const el of controls) {
     const rect = el.getBoundingClientRect();
     if (scrolledOut(el, rect)) continue;
-    // The smallest phone on its side trades 4px of each bid chip for not covering the partner or the hand.
-    if (Math.min(rect.width, rect.height) < (H <= 340 && el.matches(".bid-chip") ? 36 : 40)) {
+    // The smallest phone on its side trades 4px of each bid chip for not covering the partner or the hand, and
+    // the narrowest upright for seven to a row.
+    if (Math.min(rect.width, rect.height) < ((H <= 340 || W <= 300) && el.matches(".bid-chip") ? 36 : 40)) {
       fault("small-target", nameOf(el), {
         width: Math.round(rect.width),
         height: Math.round(rect.height),
@@ -335,6 +336,7 @@ function measureScreen() {
       const scroller = parent.closest("#start-screen, #lobby-panel, #help-panel, #leaderboard-panel, #menu-panel, #arrange-panel, #room-list");
       if (!scroller) fault("text-off-screen", nameOf(parent), { text: node.nodeValue.trim().slice(0, 28), rect: box(rect) });
     }
+    if (parent.matches("#bid-label strong")) continue; // a long name is cut there on purpose, to one line
     const style = getComputedStyle(parent);
     if (
       style.overflowX !== "visible" && style.overflowX !== "auto" && style.overflowX !== "scroll" &&
@@ -353,6 +355,7 @@ function measureScreen() {
       const b = texts[j];
       if (a.parent === b.parent) continue;
       if (a.parent.contains(b.parent) || b.parent.contains(a.parent)) continue;
+      if (a.parent.parentElement === b.parent.parentElement && a.parent.matches("#bid-label strong")) continue; // its cut end
       // A popover is opaque, on top, and opened on purpose: it hides what's under it.
       const popover = (el) => el.closest("#menu-panel, #arrange-panel, #emote-strip");
       if (popover(a.parent) !== popover(b.parent)) continue;
@@ -482,6 +485,10 @@ async function newTouchPage({ gate = false } = {}) {
       "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36",
   });
   await context.addInitScript(() => {
+    // The page deals the next hand by itself after some seconds, looking four times a second. __holdDeal stops
+    // it, so that the result stays while every size is measured.
+    const every = window.setInterval.bind(window);
+    window.setInterval = (tick, ms, ...rest) => every(ms === 250 ? () => window.__holdDeal || tick() : tick, ms, ...rest);
     try {
       localStorage.setItem("game28-animation-speed", "quick");
     } catch {
@@ -1006,6 +1013,7 @@ async function walkMatch() {
   }
   if (!revealed) console.log("play-reveal: this deal never left us void; state not measured");
 
+  await page.evaluate(() => (window.__holdDeal = true));
   await page.waitForSelector("#result-panel:not(.hidden)", { timeout: 15_000 });
   await page.waitForTimeout(1500);
   await sweep(page, "result");
@@ -1028,7 +1036,10 @@ async function walkMatch() {
   table.all.forEach((player) => {
     player.hand = [];
   });
-  await page.evaluate(() => window.__game.nextHand());
+  await page.evaluate(() => {
+    window.__holdDeal = false;
+    window.__game.nextHand();
+  });
   await page.waitForFunction(
     () => window.__game.state().phase !== "hand-finished" && window.__game.state().hand.length > 0,
     null,
@@ -1168,22 +1179,11 @@ async function walkOver() {
   await page.waitForSelector("#go-home:not(.hidden)", { timeout: 15_000 });
   await page.waitForTimeout(2500);
   await sweep(page, "match-over");
-  // A long match leaves a chip for every hand.
-  await page.evaluate(() => {
-    const row = document.getElementById("result-hands");
-    row.replaceChildren(
-      ...[1, 2, -2, 1, 1, -4, 2, 2, 1, -2, 1, 2, 1, -2, 1, 2].map((swing) => {
-        const chip = document.createElement("span");
-        chip.className = `hand-chip ${swing > 0 ? "gain" : "loss"}`;
-        chip.textContent = swing > 0 ? `+${swing}` : `−${-swing}`;
-        return chip;
-      })
-    );
-    row.classList.remove("hidden");
-    document.getElementById("result-note").textContent = "Set: bhagyalakshmi-reddy bid 24 and took 19";
-    document.getElementById("result-detail").textContent = "first to 6 · 16 hands played";
-  });
-  await sweep(page, "match-over-long");
+  // Someone without a name is asked for one here: the tallest result there is.
+  await page.evaluate(() => document.getElementById("result-claim").classList.remove("hidden"));
+  // Windows a little higher than a phone on its side have the big layout and the least room for it.
+  const low = process.env.SIZES ? [] : [[1024, 560], [700, 560], [620, 560]].map(([width, height]) => ({ width, height }));
+  await sweep(page, "match-over-claim", { sizes: [...SIZES, ...low] });
   await context.close();
   table.all.forEach((player) => player.close());
 }

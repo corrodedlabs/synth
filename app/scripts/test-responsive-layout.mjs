@@ -37,7 +37,7 @@ await page.goto(URL);
 await page.waitForSelector("#play-online", { state: "visible", timeout: 15000 });
 await page.fill("#player-name", `Responsive-${Date.now().toString(36).slice(-5)}`);
 await page.click("#friends-button");
-await page.click('.mode-card[data-target="6"]');
+await page.click('.mode-card[data-target="2"]');
 await page.click("#create-button");
 await page.waitForSelector("#lobby-panel:not(.hidden)", { timeout: 15000 });
 for (let count = 2; count <= 4; count++) {
@@ -79,6 +79,15 @@ await page.setViewportSize({ width: 1280, height: 800 });
 
 await page.click("#start-game");
 await page.waitForSelector("#table-moment.visible", { timeout: 15000 });
+const score = await page.evaluate(() => ({
+  target: window.__game.state().matchTarget,
+  circles: ["pips-us", "pips-them"].map((id) => document.querySelectorAll(`#${id} .pip`).length),
+}));
+check(
+  "from the first deal the score has a circle for each point the match is played to",
+  score.target === 2 && score.circles.every((count) => count === 2),
+  score
+);
 const dealAnnouncement = await page.evaluate(() => {
   const panel = document.getElementById("table-moment")?.getBoundingClientRect();
   const overlaps = (first, second) =>
@@ -149,7 +158,8 @@ async function checkBidPanelAtEverySize() {
         seats,
         chips: [...panel.querySelectorAll(".bid-chip")].filter((chip) => chip.getClientRects().length).map(box),
         hand: window.__game.handCardBounds(),
-        pageWidth: document.scrollingElement.scrollWidth,
+        // on a scaled screen the window itself is a fraction of a pixel off the size asked for
+        sidewaysBy: document.scrollingElement.scrollWidth - innerWidth,
       };
     });
     const overlaps = (first, second) =>
@@ -184,7 +194,7 @@ async function checkBidPanelAtEverySize() {
       prompt.chips.length > 0 && prompt.chips.every((chip) => chip.right - chip.left >= finger && chip.bottom - chip.top >= finger),
       prompt.chips
     );
-    check(`${name}: the page has no sideways scroll`, prompt.pageWidth <= viewport.width, prompt.pageWidth);
+    check(`${name}: the page has no sideways scroll`, prompt.sidewaysBy <= 0, prompt.sidewaysBy);
     await page.screenshot({ path: `${SHOTS}/${viewport.width}x${viewport.height}-bid.png` });
   }
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -235,6 +245,37 @@ check("reached a trick with all three opponent cards", frozen);
 if (!frozen) {
   await browser.close();
   process.exit(1);
+}
+
+// On a phone on its side the trick lies together in the middle, and the reveal button goes between it and the hand.
+async function checkTrickSideways(name) {
+  const at = await page.evaluate(() => {
+    const button = document.getElementById("expose-button");
+    const was = button.className;
+    button.classList.remove("hidden");
+    const { left, top, right, bottom } = button.getBoundingClientRect();
+    button.className = was;
+    const cards = window.__game.playedCardBounds();
+    return {
+      width: innerWidth,
+      button: { left, top, right, bottom },
+      cards,
+      handTop: Math.min(...window.__game.handCardBounds().map((card) => card.top)),
+    };
+  });
+  const [, right, , left] = [0, 1, 2, 3].map((player) => at.cards.find((card) => card.player === player));
+  check(
+    `${name}: the side cards lie together, as far from the middle on each side`,
+    right.left - left.right < at.width / 4 && Math.abs(left.centerX + right.centerX - at.width) <= 4,
+    at
+  );
+  check(
+    `${name}: the reveal button is in the middle, clear of the trick and the hand`,
+    Math.abs(at.button.left + at.button.right - at.width) <= 2 &&
+      at.cards.every((card) => at.button.top - card.bottom >= 7.5) &&
+      at.handTop - at.button.bottom >= 8,
+    at
+  );
 }
 
 // Let card flights and any deal announcement finish before measuring.
@@ -348,7 +389,74 @@ for (const viewport of viewports) {
   check(`${name}: game canvas fills the viewport without shifting`, Boolean(canvasFits), layout.canvas);
   check(`${name}: seats clear the score and emote controls`, chromeCollisions.length === 0, chromeCollisions);
   check(`${name}: local hand fits above the footer`, handFits, layout.hand);
+  if (viewport.height <= 550) await checkTrickSideways(name);
   await page.screenshot({ path: `${SHOTS}/${viewport.width}x${viewport.height}.png` });
+}
+
+// The score keeps over the partner and the hand, clear of the corners, however long its numbers and the bidder's name.
+for (const viewport of [
+  { width: 280, height: 653 },
+  { width: 320, height: 568 },
+  { width: 360, height: 800 },
+  { width: 390, height: 844 },
+  { width: 568, height: 320 },
+  { width: 640, height: 360 },
+  { width: 667, height: 375 },
+  { width: 844, height: 390 },
+  { width: 915, height: 412 },
+  { width: 768, height: 1024 },
+  { width: 1280, height: 800 },
+]) {
+  await page.setViewportSize(viewport);
+  await page.waitForTimeout(450);
+  const scores = await page.evaluate(() => {
+    const box = (element) => {
+      const { left, top, right, bottom } = element.getBoundingClientRect();
+      return { left, top, right, bottom };
+    };
+    const at = (id) => box(document.getElementById(id));
+    const words = ["hp-us", "hp-them", "contract-whose", "pips-us", "pips-them"].map((id) => document.getElementById(id));
+    const were = words.map((element) => element.innerHTML);
+    const match = '<i class="pip"></i>'.repeat(6) + '<span class="pip-number">−5</span>'; // the longer match
+    const long = ['28<span class="hp-goal">/28</span>', "28", "Venkatasubramanian S's bid", match, match];
+    const measured = [were, long].map((texts) => {
+      words.forEach((element, index) => (element.innerHTML = texts[index]));
+      return { parts: [at("score-pips"), at("hand-progress")], corners: [at("menu-button"), at("contract-marks"), at("contract-whose")] };
+    });
+    // With the ordinary score, which leaves whose bid it is the most room to grow towards the partner's name.
+    words.forEach((element, index) => (element.innerHTML = were[index]));
+    const partner = document.querySelector("#seat-label-2 .player-display-name");
+    const partnerWas = partner.textContent;
+    partner.textContent = "Venkatasubramanian";
+    words[2].textContent = "Padmanabhan iyer's bid";
+    const names = [box(partner), at("contract-whose")];
+    partner.textContent = partnerWas;
+    words[2].innerHTML = were[2];
+    const ring = box(document.querySelector("#seat-label-2 .seat-marker"));
+    return { ringAt: (ring.left + ring.right) / 2, measured, names };
+  });
+  const name = `${viewport.width}×${viewport.height}`;
+  const middle = ({ parts }) => (Math.min(...parts.map((part) => part.left)) + Math.max(...parts.map((part) => part.right))) / 2;
+  check(
+    `${name}: the score is over the partner's ring, short or long`,
+    scores.measured.every((texts) => Math.abs(middle(texts) - scores.ringAt) <= 2),
+    scores
+  );
+  check(
+    `${name}: the score clears the menu and the contract`,
+    scores.measured.every(({ parts, corners }) =>
+      parts.every((part) =>
+        corners.every((corner) => Math.max(corner.left - part.right, part.left - corner.right, corner.top - part.bottom) >= 4)
+      )
+    ),
+    scores
+  );
+  const [partner, whose] = scores.names;
+  check(
+    `${name}: whose bid it is clears the partner's name`,
+    whose.left >= partner.right || whose.top >= partner.bottom || whose.bottom <= partner.top,
+    scores.names
+  );
 }
 
 // The local fourth card must settle into its own band above the remaining hand.

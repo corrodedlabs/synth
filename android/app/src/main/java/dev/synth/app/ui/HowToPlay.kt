@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -13,24 +14,22 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.captionBar
-import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -49,16 +48,21 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.synth.app.openFullRules
 import dev.synth.core.Suit
 
-private val HelpInsets: WindowInsets
-    @Composable get() = WindowInsets.displayCutout.union(WindowInsets.captionBar).union(WindowInsets.ime)
+// Each step's name and test tag.
+private val HELP_TABS = listOf("1. Cards" to "help-step-0", "2. Bid" to "help-step-1", "3. Play" to "help-step-2")
 
 /** Smooth 0..1 progress between [start] and [end], clamped and ease-out cubic. */
 private fun windowProgress(t: Float, start: Float, end: Float): Float {
@@ -112,6 +116,7 @@ private fun PauseHint(paused: Boolean) {
     if (LocalReduceMotion.current) return
     Txt(
         if (paused) "Paused" else "Hold to pause",
+        Modifier.unread(),
         size = 12,
         weight = if (paused) FontWeight.W600 else FontWeight.W400,
         color = if (paused) Red else Ink,
@@ -129,7 +134,7 @@ internal fun HowToPlayOverlay(onClose: () -> Unit) {
     val context = LocalContext.current
     val dismissSource = remember { MutableInteractionSource() }
     var step by rememberSaveable { mutableStateOf(0) }
-    val stepTitles = listOf("Cards", "Bid", "Play")
+    ClosesOnBack(onClose)
 
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         // Scrim sits as a sibling behind the panel so taps inside the panel never dismiss it.
@@ -137,62 +142,54 @@ internal fun HowToPlayOverlay(onClose: () -> Unit) {
             Modifier
                 .fillMaxSize()
                 .background(Ink.copy(alpha = 0.34f))
+                .semantics { contentDescription = "Close"; traversalIndex = 1f }
                 .clickable(dismissSource, indication = null, onClick = onClose),
         )
-        Box(
+        BoxWithConstraints(
             Modifier
                 .fillMaxSize()
-                .windowInsetsPadding(HelpInsets)
-                .padding(vertical = 16.dp),
+                .windowInsetsPadding(MenuInsets),
             contentAlignment = Alignment.Center,
         ) {
+            val (width, height) = sizeNow()
+            // A phone on its side, or a split screen: less empty space, and on the first the words beside the picture.
+            val short = height < 480.dp
+            val beside = short && width >= 560.dp
             Panel(
                 Modifier
+                    .padding(vertical = if (short) 8.dp else 16.dp)
+                    .widthIn(max = if (beside) 680.dp else 435.dp)
                     .fillMaxWidth(0.92f)
-                    .widthIn(max = 400.dp)
                     .testTag("help-panel"),
                 fill = PaperLight,
-                padding = 18.dp,
+                padding = if (short) 12.dp else 18.dp,
                 entering = true,
             ) {
-                Txt("How to play", size = 24, weight = FontWeight.W500)
-                Spacer(Modifier.size(10.dp))
-                Row(
-                    Modifier
-                        .background(Ink.copy(alpha = 0.07f), RoundedCornerShape(999.dp))
-                        .border(1.dp, Ink.copy(alpha = 0.13f), RoundedCornerShape(999.dp))
-                        .padding(3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    stepTitles.forEachIndexed { idx, label ->
-                        val active = step == idx
-                        Box(
-                            Modifier
-                                .testTag("help-step-$idx")
-                                .background(if (active) PaperLight else Color.Transparent, RoundedCornerShape(999.dp))
-                                .then(
-                                    if (active) Modifier.border(1.dp, Ink.copy(alpha = 0.16f), RoundedCornerShape(999.dp))
-                                    else Modifier
-                                )
-                                .clickable(role = Role.Tab) { step = idx }
-                                .padding(horizontal = 14.dp, vertical = 5.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Txt(
-                                "${idx + 1}. $label",
-                                size = 14,
-                                weight = if (active) FontWeight.W600 else FontWeight.W500,
-                                color = if (active) Red else Ink,
-                                opacity = if (active) 1f else 0.65f,
-                            )
-                        }
+                val title = @Composable { Txt("How to play", Modifier.readFirst(), size = 24, weight = FontWeight.W500) }
+                val tabs = @Composable { SegmentedTabs(HELP_TABS, step, size = 14, horizontal = 14.dp) { step = it } }
+                if (short) {
+                    // On one line where both fit.
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        title()
+                        tabs()
                     }
+                } else {
+                    title()
+                    Spacer(Modifier.size(10.dp))
+                    tabs()
                 }
-                Spacer(Modifier.size(14.dp))
+                Spacer(Modifier.size(if (short) 8.dp else 14.dp))
+                // With large text in a small window the step scrolls, so the buttons below always show.
                 Box(
                     Modifier
+                        .weight(1f, fill = false)
                         .fillMaxWidth()
-                        .heightIn(min = 264.dp),
+                        .verticalScroll(remember(step) { ScrollState(0) })
+                        .heightIn(min = if (beside) 196.dp else if (short) 0.dp else 264.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     AnimatedContent(
@@ -201,15 +198,15 @@ internal fun HowToPlayOverlay(onClose: () -> Unit) {
                         label = "help-step",
                     ) { current ->
                         when (current) {
-                            0 -> HelpCardsStep()
-                            1 -> HelpBidStep()
-                            else -> HelpPlayStep(onFullRules = { openFullRules(context) })
+                            0 -> HelpCardsStep(beside)
+                            1 -> HelpBidStep(beside, short)
+                            else -> HelpPlayStep(beside, short, onFullRules = { openFullRules(context) })
                         }
                     }
                 }
-                Spacer(Modifier.size(12.dp))
-                Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.copy(alpha = 0.12f)))
-                Spacer(Modifier.size(10.dp))
+                Spacer(Modifier.size(if (short) 8.dp else 12.dp))
+                Hairline()
+                Spacer(Modifier.size(if (short) 6.dp else 10.dp))
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -220,13 +217,13 @@ internal fun HowToPlayOverlay(onClose: () -> Unit) {
                     } else {
                         LinkButton("Close", onClose, Modifier.testTag("help-close"), size = 16)
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    // Only to look at: too small to touch, and the steps at the top go there by name.
+                    Row(Modifier.wordless(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         repeat(3) { idx ->
                             Box(
                                 Modifier
                                     .size(if (step == idx) 8.dp else 6.dp)
-                                    .background(if (step == idx) Red else Ink.copy(alpha = 0.22f), CircleShape)
-                                    .clickable { step = idx },
+                                    .background(if (step == idx) Red else Ink.copy(alpha = 0.22f), CircleShape),
                             )
                         }
                     }
@@ -257,9 +254,33 @@ internal fun HowToPlayOverlay(onClose: () -> Unit) {
     }
 }
 
+/** A step's picture, the first thing in [content], with its words under it, or [beside] it on a phone on its side. */
+@Composable
+private fun HelpStep(beside: Boolean, gap: Dp, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    Layout(content, modifier) { children, constraints ->
+        val space = gap.roundToPx()
+        val between = 16.dp.roundToPx()
+        val pictureWidth = if (beside) (constraints.maxWidth - between) * 56 / 100 else constraints.maxWidth
+        val wordsWidth = if (beside) constraints.maxWidth - between - pictureWidth else constraints.maxWidth
+        val picture = children.first().measure(Constraints.fixedWidth(pictureWidth))
+        val words = children.drop(1).map { it.measure(Constraints(maxWidth = wordsWidth)) }
+        val wordsHeight = words.sumOf { it.height } + space * (words.size - 1)
+        val height = if (beside) maxOf(picture.height, wordsHeight) else picture.height + space + wordsHeight
+        layout(constraints.maxWidth, height) {
+            picture.place(0, if (beside) (height - picture.height) / 2 else 0)
+            val left = if (beside) pictureWidth + between else 0
+            var y = if (beside) (height - wordsHeight) / 2 else picture.height + space
+            words.forEach {
+                it.place(left + (wordsWidth - it.width) / 2, y)
+                y += it.height + space
+            }
+        }
+    }
+}
+
 /** Step 1: Spotlight wave across J/9/A/10 point cards + visual 4-seat partner diagram. */
 @Composable
-private fun HelpCardsStep() {
+private fun HelpCardsStep(beside: Boolean) {
     val atlas = rememberCardAtlas()
     var paused by remember { mutableStateOf(false) }
     val phase = rememberPausableLoop(durationMs = 5200, paused = paused, staticValue = 0.025f) * 4f
@@ -270,13 +291,9 @@ private fun HelpCardsStep() {
         Triple(2, 3, "1 pt"),
     )
 
-    Column(
-        Modifier.fillMaxWidth().holdToPause { paused = it },
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
+    HelpStep(beside, gap = 10.dp, Modifier.holdToPause { paused = it }) {
         Row(
-            Modifier.fillMaxWidth().padding(top = 6.dp),
+            Modifier.fillMaxWidth().readAs("A jack is worth 3 points, a nine 2, an ace 1 and a ten 1.").padding(top = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.Bottom,
         ) {
@@ -320,6 +337,7 @@ private fun HelpCardsStep() {
         Box(
             Modifier
                 .fillMaxWidth()
+                .readAs("Your partner sits opposite you. The players on your left and right are the other team.")
                 .height(82.dp)
                 .background(PaperDark.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
                 .border(1.dp, Ink.copy(alpha = 0.12f), RoundedCornerShape(8.dp)),
@@ -370,7 +388,7 @@ private fun SeatChip(label: String, color: Color, modifier: Modifier = Modifier)
 
 /** Step 2: Live looping mini-animation — Deal 4 cards → Bid 16..18 → Flip hidden trump face-down. */
 @Composable
-private fun HelpBidStep() {
+private fun HelpBidStep(beside: Boolean, short: Boolean) {
     val atlas = rememberCardAtlas()
     var paused by remember { mutableStateOf(false) }
     val t = rememberPausableLoop(durationMs = 8400, paused = paused, staticValue = 0.85f)
@@ -394,16 +412,13 @@ private fun HelpBidStep() {
 
     val sampleHand = listOf(3 to 0, 0 to 1, 0 to 2, 2 to 7)
 
-    Column(
-        Modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
+    HelpStep(beside, gap = 10.dp) {
         // Animated mini-table stage (Column layout guarantees zero overlap at every phone size)
         Column(
             Modifier
                 .fillMaxWidth()
-                .height(212.dp)
+                .readAs("Everyone gets 4 cards, then bids points, from 16 to 28. The winner hides the trump suit.")
+                .height(if (short) 190.dp else 212.dp)
                 .background(PaperDark.copy(alpha = 0.50f), RoundedCornerShape(10.dp))
                 .border(1.dp, Ink.copy(alpha = 0.13f), RoundedCornerShape(10.dp))
                 .holdToPause { paused = it }
@@ -516,7 +531,7 @@ private fun HelpBidStep() {
 
 /** Step 3: Live looping trick animation — J♠ led → No ♠? → Reveal ♥︎ trump → 9♥ beats J♠! */
 @Composable
-private fun HelpPlayStep(onFullRules: () -> Unit) {
+private fun HelpPlayStep(beside: Boolean, short: Boolean, onFullRules: () -> Unit) {
     val atlas = rememberCardAtlas()
     var paused by remember { mutableStateOf(false) }
     val t = rememberPausableLoop(durationMs = 9500, paused = paused, staticValue = 0.86f)
@@ -535,15 +550,12 @@ private fun HelpPlayStep(onFullRules: () -> Unit) {
         else -> "3. Any ♥︎ trump beats J♠︎!"
     }
 
-    Column(
-        Modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
+    HelpStep(beside, gap = if (short) 5.dp else 8.dp) {
         Column(
             Modifier
                 .fillMaxWidth()
-                .height(196.dp)
+                .readAs("An opponent leads the jack of spades and you have no spade: tap Reveal trump. Any trump beats the jack.")
+                .height(if (short && !beside) 160.dp else 196.dp)
                 .background(PaperDark.copy(alpha = 0.50f), RoundedCornerShape(10.dp))
                 .border(1.dp, Ink.copy(alpha = 0.13f), RoundedCornerShape(10.dp))
                 .holdToPause { paused = it }

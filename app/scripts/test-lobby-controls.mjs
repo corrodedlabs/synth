@@ -1,7 +1,7 @@
 // Exercises every lobby membership control through the real UI:
 // kick a bot, kick a human, guest leaves, host closes the table, and
-// disconnect cleanup (a closed tab frees its room). Friends come in by the
-// table's invite link: the start screen no longer lists open tables.
+// a closed tab, whose seat the server keeps for LOBBY-HOLD-SECONDS. Friends
+// come in by the table's invite link.
 // Usage: node scripts/test-lobby-controls.mjs [url]
 import { chromium } from "playwright";
 import { existsSync, mkdirSync } from "node:fs";
@@ -69,12 +69,23 @@ const unavailableNote = async (page) => {
   });
 };
 
+// The start screen's red buttons. There is one: what this visitor most likely came for.
+const redButtons = (page) =>
+  page.evaluate(() =>
+    ["join-link", "play-online", "friends-button", "create-button"].filter((id) => {
+      const button = document.getElementById(id);
+      const face = getComputedStyle(button, "::before");
+      return button.getClientRects().length > 0 && face.content !== "none" && face.backgroundColor === "rgb(163, 60, 46)";
+    }).join(" ")
+  );
+
 // Whoever opens a dead table's link is told why before any join is offered, on a working start screen.
 const inviteIsDead = async (link, why = "") => {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   page.on("pageerror", (error) => errors.push(`[late] ${error}`));
   await page.goto(link);
   const note = await unavailableNote(page);
+  if (note) check("with no join offered, Play online is the red button", (await redButtons(page)) === "play-online");
   await page.close();
   return note.includes(why) ? note : "";
 };
@@ -89,6 +100,7 @@ const atStartScreen = (page) =>
 
 // --- setup: pick the QUICK card, then open a table for friends ---
 const host = await newPlayer("host", "Host");
+check("without an invite Play online is the red button", (await redButtons(host)) === "play-online");
 await openTable(host, 2);
 const roomName = await host.evaluate(() => window.__game.roomName());
 const roomLink = await host.evaluate(() => window.__game.inviteLink());
@@ -104,8 +116,8 @@ await host.waitForTimeout(500);
 check("starting early leaves the table in the lobby",
   (await host.evaluate(() => window.__game.state().phase)) === "lobby");
 
-const guest = await newPlayer("guest", "Guest");
-await joinByInvite(guest, roomLink, "Guest");
+const guest = await newPlayer("guest", "Gita");
+await joinByInvite(guest, roomLink, "Gita");
 await guest.waitForSelector("#lobby-panel:not(.hidden)", { timeout: 15000 });
 await waitMembers(host, 3);
 await waitMembers(guest, 3);
@@ -135,7 +147,7 @@ await waitMembers(guest, 2);
 check("bot kicked — both lobbies show 2", true);
 
 // --- host kicks the guest ---
-await host.locator("#seat-list li", { hasText: "guest" }).locator(".kick-button").click();
+await host.locator("#seat-list li", { hasText: "Gita" }).locator(".kick-button").click();
 await waitMembers(host, 1);
 await guest.waitForFunction(
   () => !document.getElementById("start-screen").classList.contains("hidden"),
@@ -149,7 +161,7 @@ check(`kicked guest sees a message ("${guestStatus}")`, guestStatus.includes("re
 await guest.screenshot({ path: `${SHOTS}/02-guest-kicked.png` });
 
 // --- guest rejoins, then leaves voluntarily ---
-await joinByInvite(guest, roomLink, "Guest");
+await joinByInvite(guest, roomLink, "Gita");
 await waitMembers(host, 2);
 await guest.click("#leave-table");
 await waitMembers(host, 1);
@@ -160,7 +172,7 @@ await guest.waitForFunction(
 check("guest left — host sees 1, guest at start screen", await atStartScreen(guest));
 
 // --- second guest joins; host closes the table ---
-await joinByInvite(guest, roomLink, "Guest");
+await joinByInvite(guest, roomLink, "Gita");
 await waitMembers(guest, 2);
 await host.click("#leave-table"); // host's button reads "Close table"
 await guest.waitForFunction(
@@ -198,6 +210,13 @@ await host.waitForFunction(
 );
 check("standings panel opens with an answer", true);
 await host.click("#leaderboard-close");
+// Closed before the answer comes: it must not open again by itself.
+await host.evaluate(() => {
+  document.getElementById("standings-button").click();
+  document.getElementById("leaderboard-close").click();
+});
+await host.waitForTimeout(1500);
+check("closed standings stay closed when an answer comes", !(await host.isVisible("#leaderboard-panel")));
 
 // --- invite links: a shared URL drops a friend straight into the table ---
 await openTable(host, 6);
@@ -242,13 +261,33 @@ const inviteRoom = await host.evaluate(() => window.__game.state().roomName);
 check(`invite start screen names the table ("${joinLabel}")`, joinLabel.includes(inviteRoom));
 const seatsNote = await invited.evaluate(() => document.getElementById("join-note").textContent);
 check(`and says how many seats are free ("${seatsNote}")`, seatsNote === "3 seats free");
+check("and Join is the only red button", (await redButtons(invited)) === "join-link");
 await invited.fill("#player-name", "Linked");
+await invited.click("#friends-button");
+check("with friends' tables too", (await redButtons(invited)) === "join-link");
+await invited.click("#friends-back");
+// Tab goes from the name to joining, and then to the other ways to play.
+await invited.focus("#player-name");
+const tabbed = [];
+for (let i = 0; i < 3; i++) {
+  await invited.keyboard.press("Tab");
+  tabbed.push(await invited.evaluate(() => document.activeElement.id));
+}
+check(`Tab reaches Join first (${tabbed.join(", ")})`, tabbed.join() === "join-link,play-online,friends-button");
 await invited.click("#join-link");
 await invited.waitForSelector("#lobby-panel:not(.hidden)", { timeout: 15000 });
 await invited.waitForFunction(() => window.__game.state().members.length === 2, undefined, {
   timeout: 10000,
 });
 check("invited friend lands in the host's lobby", true);
+// The seats left and right of them: the host, with a line under the name, and an empty one.
+for (const [width, height] of [[320, 568], [390, 844], [844, 390], [1280, 800]]) {
+  await invited.setViewportSize({ width, height });
+  const [left, right] = await invited.evaluate(() =>
+    [3, 1].map((view) => document.querySelector(`#seat-list .seat-view-${view} :is(.player-avatar, .empty-ring)`).getBoundingClientRect().top)
+  );
+  check(`${width}×${height}: the side seats' rings are level (${left.toFixed(1)}, ${right.toFixed(1)})`, Math.abs(left - right) <= 1);
+}
 await host.waitForFunction(() => window.__game.state().members.length === 2, undefined, {
   timeout: 10000,
 });
@@ -275,14 +314,20 @@ check(
 );
 const lateNote = await unavailableNote(late);
 check(`the failure is explained ("${lateNote}")`, lateNote.includes("was closed by its host"));
+check("and Play online is the red button again", (await redButtons(late)) === "play-online");
 await late.close();
 
-// --- disconnect cleanup: host makes a new table, then the tab dies ---
+// --- disconnect: host makes a new table, then the tab dies. The table waits for them for the server's
+// LOBBY-HOLD-SECONDS; pass the same number as HOLD to see it cleaned up after that ---
 await openTable(host, 6);
 const room2Link = await host.evaluate(() => window.__game.inviteLink());
 await host.close(); // simulates a closed tab / lost connection
 await guest.waitForTimeout(1500);
-check("disconnected host's table was cleaned up", await inviteIsDead(room2Link));
+check("disconnected host's table waits for them", !(await inviteIsDead(room2Link)));
+if (process.env.HOLD) {
+  await guest.waitForTimeout(Number(process.env.HOLD) * 1000);
+  check("and is cleaned up when they don't come back", await inviteIsDead(room2Link));
+}
 
 if (errors.length) {
   console.log("CONSOLE ERRORS:");
