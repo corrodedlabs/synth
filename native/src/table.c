@@ -295,8 +295,10 @@ static float raised_top(const Table *t)
 /* GameState.ts's layTrick: the trick is a cross between the partner and our fan, laid out from what is on
  * screen. The partner's card lies just under their ring, ours just above the fan, and the side seats sit
  * with their cards level with the middle of the two. So each card lies in front of whoever threw it, and the
- * partner's never sits down by ours. In a short window the side seats go up as far as Reveal trump needs, which
- * PlayOverlay.kt puts just above the hand. Needs the camera and the hand's centre. */
+ * partner's never sits down by ours. The side seats go up as far as Reveal trump needs. Two things differ from the
+ * website on purpose: that limit holds in every window here, since PlayOverlay.kt always puts the button just above
+ * the hand and the website only does in a short one, and clear_cutout has already moved the seats at every size.
+ * Needs the camera and the hand's centre. */
 static void fit_trick(Table *t)
 {
     TableLayout base = t->layout;
@@ -305,7 +307,7 @@ static void fit_trick(Table *t)
     /* A card's size on screen depends on where it lies, so settle it twice. */
     for (int pass = 0; pass < 2; pass++) {
         float top_half = lane_half(t, 2), our_half = lane_half(t, 0), side_half = lane_half(t, 1);
-        float top_y = base.seats[2].y + base.marker / 2 + (top_half * 0.3f > 8 ? top_half * 0.3f : 8) + top_half;
+        float top_y = base.seats[2].y + base.marker / 2 + (top_half * 0.3f > 10 ? top_half * 0.3f : 10) + top_half;
         float ours = fan - (our_half * 0.3f > 12 ? our_half * 0.3f : 12) - our_half;
         float bottom_y = base.played[0].y < ours ? base.played[0].y : ours;
         float side_y = fminf((top_y + bottom_y) / 2, base.raised_top - REVEAL_BAND - side_half);
