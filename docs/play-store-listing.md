@@ -21,9 +21,9 @@ Target keywords woven naturally into metadata: `28 card game`, `twenty eight`, `
 
 > 28 Card Game - Twenty Eight
 
-**Short description** (80/80)
+**Short description** (78/80)
 
-> Play 28 (Twenty-Eight) online multiplayer with friends or bots. Bid, hide trump.
+> Play the 28 card game (Thuruppu) online with friends or bots. Bid, hide trump.
 
 **Full description**
 
@@ -60,7 +60,7 @@ Target keywords woven naturally into metadata: `28 card game`, `twenty eight`, `
 >
 > Also playable in any web browser at 28.corrodedlabs.com.
 >
-> Known as Twenty-Eight, 28, Thuruppu, or Irupathiyettu (ഇരുപത്തിയെട്ട്) — the classic South Asian trump card game
+> 28 is an Indian card game, also known as Twenty-Eight, Thuruppu or Irupathiyettu (ഇരുപത്തിയെട്ട്) — a trump card game
 > and close cousin of 29 (Twenty-Nine) and 56.
 
 ---
@@ -268,39 +268,53 @@ seconds, no slow intro) to YouTube and paste its URL into the listing's Promo Vi
 
 ## What's new (release notes)
 
-Play Console → the release → Release notes. At most 500 characters per language.
+Play Console → the release → Release notes. At most 500 characters per language. Say what changed: Google doesn't allow
+promotion or asking for ratings here. Have a native speaker review the Hindi and Malayalam before publishing.
 
 ```
 <en-US>
-• Lost your connection or closed the app? Your seat waits, and you come back to the same table.
-• Names in any script: हिन्दी, മലയാളം, العربية and more.
-• Bids, trump and the next hand now have time limits, so nobody can hold up the table.
-• The whole game can be played with TalkBack.
-• Fixes for crashes when bidding in a small window or changing the display size.
-• Crash reports are sent only while Diagnostics is on, and hold no name or player ID.
+New in 28 Card Game (Twenty-Eight / Thuruppu):
+• Online multiplayer: if your connection drops or you close the app, your seat waits and you come back to the same table.
+• Bidding, choosing trump and the next hand have time limits, so nobody holds up the game.
+• Play with friends using your name in any script: हिन्दी, മലയാളം, العربية.
+• A simpler bid panel, and a clearer card table on phones held sideways.
+• Play the whole game with TalkBack.
+• Fixed crashes when bidding in a small window.
 </en-US>
 <en-IN>
-• Lost your connection or closed the app? Your seat waits, and you come back to the same table.
-• Names in any script: हिन्दी, മലയാളം, العربية and more.
-• Bids, trump and the next hand now have time limits, so nobody can hold up the table.
-• The whole game can be played with TalkBack.
-• Fixes for crashes when bidding in a small window or changing the display size.
-• Crash reports are sent only while Diagnostics is on, and hold no name or player ID.
+New in 28 Card Game (Twenty-Eight / Thuruppu):
+• Online multiplayer: if your connection drops or you close the app, your seat waits and you come back to the same table.
+• Bidding, choosing trump and the next hand have time limits, so nobody holds up the game.
+• Play with friends using your name in any script: हिन्दी, മലയാളം, العربية.
+• A simpler bid panel, and a clearer card table on phones held sideways.
+• Play the whole game with TalkBack.
+• Fixed crashes when bidding in a small window.
 </en-IN>
+<en-GB>
+New in 28 Card Game (Twenty-Eight / Thuruppu):
+• Online multiplayer: if your connection drops or you close the app, your seat waits and you come back to the same table.
+• Bidding, choosing trump and the next hand have time limits, so nobody holds up the game.
+• Play with friends using your name in any script: हिन्दी, മലയാളം, العربية.
+• A simpler bid panel, and a clearer card table on phones held sideways.
+• Play the whole game with TalkBack.
+• Fixed crashes when bidding in a small window.
+</en-GB>
 <hi-IN>
-• कनेक्शन टूटे या ऐप बंद हो जाए, आपकी सीट बनी रहती है और आप उसी टेबल पर लौटते हैं।
-• नाम किसी भी लिपि में लिखें: हिन्दी, മലയാളം, العربية और भी।
-• बोली, तुरुप और अगले हाथ के लिए अब समय-सीमा है, ताकि खेल न रुके।
+28 ताश कार्ड गेम (ट्वेंटी-एट) में नया:
+• ऑनलाइन मल्टीप्लेयर: कनेक्शन टूटे या ऐप बंद हो जाए, आपकी सीट बनी रहती है और आप उसी टेबल पर लौटते हैं।
+• बोली, तुरुप (ट्रम्प) और अगले हाथ के लिए अब समय-सीमा है, ताकि खेल न रुके।
+• दोस्तों के साथ खेलें, नाम किसी भी लिपि में: हिन्दी, മലയാളം, العربية।
+• बोली लगाना आसान, और फ़ोन आड़ा रखने पर टेबल ज़्यादा साफ़।
 • पूरा खेल TalkBack के साथ खेला जा सकता है।
-• छोटी विंडो में बोली लगाने और डिस्प्ले का आकार बदलने पर ऐप का बंद होना ठीक किया गया।
-• क्रैश रिपोर्ट केवल Diagnostics चालू होने पर भेजी जाती है, बिना नाम या खिलाड़ी ID के।
+• छोटी विंडो में बोली लगाने पर ऐप का बंद होना ठीक किया गया।
 </hi-IN>
 <ml-IN>
-• കണക്ഷൻ പോയാലും ആപ്പ് അടച്ചാലും നിങ്ങളുടെ സീറ്റ് കാത്തിരിക്കും; അതേ മേശയിലേക്ക് മടങ്ങാം.
-• പേര് ഏത് ലിപിയിലും എഴുതാം: മലയാളം, हिन्दी, العربية തുടങ്ങിയവ.
+28 ചീട്ടുകളിയിൽ (ഇരുപത്തിയെട്ട് / തുറുപ്പ്) പുതിയത്:
+• ഓൺലൈൻ മൾട്ടിപ്ലെയർ: കണക്ഷൻ പോയാലും ആപ്പ് അടച്ചാലും നിങ്ങളുടെ സീറ്റ് കാത്തിരിക്കും; അതേ മേശയിലേക്ക് മടങ്ങാം.
 • ലേലത്തിനും തുറുപ്പിനും അടുത്ത കൈയ്ക്കും ഇപ്പോൾ സമയപരിധിയുണ്ട്.
+• കൂട്ടുകാരോടൊപ്പം കളിക്കാം, പേര് ഏത് ലിപിയിലും: മലയാളം, हिन्दी, العربية.
+• ലേലം വിളിക്കാൻ കൂടുതൽ എളുപ്പം.
 • TalkBack ഉപയോഗിച്ച് മുഴുവൻ കളിയും കളിക്കാം.
-• ചെറിയ വിൻഡോയിലും ഡിസ്പ്ലേ വലുപ്പം മാറ്റുമ്പോഴും ആപ്പ് അടഞ്ഞുപോകുന്നത് പരിഹരിച്ചു.
-• Diagnostics ഓണായിരിക്കുമ്പോൾ മാത്രം ക്രാഷ് റിപ്പോർട്ട് അയയ്ക്കും; പേരോ ID-യോ ഇല്ല.
+• ചെറിയ വിൻഡോയിൽ ലേലം വിളിക്കുമ്പോൾ ആപ്പ് അടഞ്ഞുപോകുന്നത് പരിഹരിച്ചു.
 </ml-IN>
 ```
