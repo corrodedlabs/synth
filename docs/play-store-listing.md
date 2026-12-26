@@ -229,28 +229,28 @@ Have a native speaker review before publishing.
 
 ## Visual Assets & Store Listing Experiments
 
-All Play Store art lives in `android/icon/store/` and is baked by `app/scripts/bake-store.mjs` (with the Vite dev
-server up: `cd app && npm run dev -- --port 5179`):
+All Play Store art lives in `android/icon/store/`. `app/scripts/bake-store.mjs` bakes the screenshots and the feature
+graphic; the icons are drawn elsewhere. It needs no server:
 
 ```sh
 cd app
-node scripts/bake-store.mjs <raw screenshots dir>                  # en screenshots + icon variants + feature graphic
+node scripts/bake-store.mjs <raw screenshots dir>                  # en screenshots + feature graphic
 node scripts/bake-store.mjs --lang=hi <raw screenshots dir>        # android/icon/store/hi-IN/screenshot-1..5.png
 node scripts/bake-store.mjs --lang=ml <raw screenshots dir>        # android/icon/store/ml-IN/screenshot-1..5.png
-node scripts/bake-store.mjs --icons-only                           # only icon variants + feature graphic
+node scripts/bake-store.mjs --icons-only                           # only the feature graphic
 node scripts/bake-store.mjs --tablet <tablet screenshots dir>      # 7-inch & 10-inch landscape tablet screenshots
 ```
 
 ### App Icon Store Listing Experiment
 Keep `play-icon-512.png` as the Control and A/B test the two card-forward variants (Play Console → Grow users →
 Store presence → Store listing experiments, 7–14 days, target 90% confidence):
-- **Control:** `android/icon/store/play-icon-512.png` (current red ensō + `28` on paper)
+- **Control:** `android/icon/store/play-icon-512.png` (the current icon: two cards and a red `28` on a teal Kalamkari rosette, on paper)
 - **Variant A (recommended):** `android/icon/store/play-icon-variant-ink.png` (sumi-ink backdrop, fanned `J♥` & `9♠`
   brush-ink cards + bold crimson `28` seal — high contrast against Play's white search grid)
 - **Variant B:** `android/icon/store/play-icon-variant-crimson.png` (vermilion backdrop, fanned `J♥` & `9♠` cards +
   bold ivory `28` seal)
 
-### Screenshots, in listing order (high-contrast dark sumi-ink frames)
+### Screenshots, in listing order (parchment, with a teal phone frame)
 Upload `android/icon/store/screenshot-1.png` … `screenshot-5.png` for `en-US` / `en-IN` / `en-GB`, and the matching
 localized sets from `android/icon/store/hi-IN/` and `android/icon/store/ml-IN/`:
 

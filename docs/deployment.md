@@ -1,7 +1,5 @@
 # Deployment — Netlify (frontend) + fly.io (backend)
 
-Last updated: 2026-12-08
-
 **Live now:** https://28.corrodedlabs.com (frontend, Netlify site
 `twenty-eight-game`; respawnfi.com, its old name, and https://twenty-eight-game.netlify.app redirect to it) ·
 `wss://twenty-eight-game.fly.dev/test` (backend, fly app `twenty-eight-game`,
@@ -26,15 +24,60 @@ fly tokens create deploy -a twenty-eight-game -n github-actions-deploy -x 8760h 
 gh secret set NETLIFY_AUTH_TOKEN -R corrodedlabs/synth
 ```
 
-To deploy by hand from the repo root: `fly deploy --remote-only --ha=false`
-and `netlify deploy --build --prod` (path resolution breaks if run from
-`app/`).
+To deploy by hand, from the repo root: `fly deploy --remote-only --ha=false` for
+the server. For the website, run the Build and Deploy steps of `deploy.yml`:
+`netlify deploy --build --prod` alone leaves out the edge functions (invite
+previews and the old name's redirects).
 
 ```
 Browser ── https ──▶ Netlify (static Vite build, app/dist)
    │
    └── wss://<app>.fly.dev/test ──▶ fly.io (Racket server, 1 machine)
 ```
+
+### What a deploy loses
+
+- **Matches survive.** A match in play goes on from the start of its hand, with the score kept. Its players have
+  `RECONNECT-GRACE` seconds from the new start to come back, which the website and the app do by themselves. Paused
+  matches stay paused.
+- **Waiting tables and searches are lost.** They live in memory only: guests and hosts have to open a table or search
+  again, and an old invite link says its table isn't there.
+- Clients have to connect again, so pick a quiet time.
+
+### Rolling back
+
+Redeploying an old version doesn't change `master`, so the next push deploys the bad one again. Revert the commit on
+`master` too.
+
+**The server.** Find the release before in the list, and deploy its image from the repo root:
+
+```sh
+fly releases -a twenty-eight-game --image
+fly deploy -a twenty-eight-game --ha=false --image registry.fly.io/twenty-eight-game:deployment-<id>
+```
+
+The database stays as it is. Changes to it only add columns and tables, so the server before runs on it; keep it that
+way.
+
+**The website.** In the Netlify dashboard, open the site's Deploys, pick the last good one (each is named after its
+commit) and press Publish deploy. It's live at once, without a build.
+
+The website and the server are never swapped at the same moment, so each has to work with the other's previous version.
+
+### Backups
+
+fly.io takes a snapshot of the volume every day and keeps five days of them:
+
+```sh
+fly volumes list -a twenty-eight-game
+fly volumes snapshots list <volume id>
+fly volumes snapshots create <volume id>          # one more, before a risky deploy
+fly volumes create data -a twenty-eight-game --region sin --size 1 --snapshot-id <snapshot id>   # a new volume from one
+```
+
+The server uses the new volume once its machine is moved to it: see [fly's guide](https://docs.fly.io/volumes/snapshots).
+Putting an old snapshot back loses everything since: standings, names, and the keys of new players. Going back to an
+older server doesn't need it.
 
 ## Backend → fly.io
 
@@ -61,7 +104,8 @@ Notes:
   re-dealt with the match score carried) and bot seats get fresh bots, so
   deploys and crashes no longer kill games. Players who connect while this
   goes on wait for it, 15 seconds at most. A restored match nobody
-  reclaims aborts itself when the grace runs out. The same database feeds
+  comes back to ends when the grace runs out, or is paused if it was one player
+  against bots. The same database feeds
   the start screen's standings panel (humans only, keyed on the stable
   browser id so renames keep history).
 - The app name in `fly.toml` (`twenty-eight-game`) must be globally unique on
@@ -73,19 +117,17 @@ Notes:
   `fly.toml`): `fly checks list -a <app>`.
 - The in-process bots dial back into the server via `GAME-PORT`, which the
   `--port` flag sets automatically — nothing to configure.
-- Clients ping every 25 s, so fly's proxy will not cull quiet lobby sockets.
+- Clients ping when a connection has been quiet for 25 s (the website for 10 s in a match), so fly's proxy will not cull
+  quiet lobby sockets.
 
 ## Frontend → Netlify
 
 `netlify.toml` does everything: base `app/`, build `npm run build`, publish
 `app/dist`, and bakes `VITE_SERVER_URL` into the bundle at build time.
 
-Either connect the repo in the Netlify UI (it picks up `netlify.toml`), or:
-
-```sh
-netlify init      # link the repo/site once
-netlify deploy --build --prod
-```
+`deploy.yml` builds and deploys it with the Netlify CLI, and moves the edge
+functions to where the CLI looks for them. To set up another site, link it once
+with `netlify init`.
 
 If your fly app name differs from `twenty-eight-game`, set
 `VITE_SERVER_URL=wss://<your-app>.fly.dev/test` — in `netlify.toml` or as a
@@ -98,7 +140,8 @@ you remove it from the toml; prefer keeping one source).
   time sends the reports somewhere else, such as a fake Sentry on this computer. The development server reports
   nothing unless it's set.
 - Each release is named `twenty-eight-web@<commit>`, from Netlify's `COMMIT_REF` or the checkout
-  (`app/vite.config.ts`). With `SENTRY_AUTH_TOKEN` set, the build also uploads its source maps under that name.
+  (`app/vite.config.ts`). With `SENTRY_AUTH_TOKEN` set, the build also uploads its source maps under that name and
+  leaves them out of the site. `deploy.yml` doesn't set it, so production's error reports show minified code.
 - Nothing about a player may be sent: `app/src/sentryScrub.ts` takes it out, and the privacy policy
   (`app/public/privacy/index.html`) says so. Change the two together.
 
@@ -108,8 +151,8 @@ you remove it from the toml; prefer keeping one source).
   (an invite link). WhatsApp often shows only a square thumbnail cut from the
   middle, so everything that matters sits in the central 630×630 of the
   1200×630 image. Both are baked by `app/scripts/bake-og.mjs` from the client's
-  own card art and fonts. With the dev server up (`npm run dev -- --port 5179`),
-  run `node scripts/bake-og.mjs http://localhost:5179/ public` from `app/`.
+  fonts and the app's icon: run `node scripts/bake-og.mjs` from `app/`, with no
+  server needed.
   Keep them well under 300 KB, or WhatsApp drops them.
 - **Invite text:** the edge function `app/netlify/edge-functions/invite-preview.ts`
   runs on `/`. With a `join` param it rewrites the page's og: and twitter:
@@ -188,8 +231,7 @@ cd app && VITE_SERVER_URL=ws://localhost:8080/test npm run build && npm run prev
 
 - A player whose connection drops while waiting at a table keeps the seat for
   `LOBBY-HOLD-SECONDS` (300). After that a guest is removed, and a host's table closes.
-- Tables disappear from the "open tables" list the moment their game starts,
-  and bots are released (connections closed) when a game ends, when they are
+- Bots are released (connections closed) when a game ends, when they are
   kicked, or when their table closes.
 - There is no login: a player is an email the app generates, plus a random key it makes on the device.
   The server keeps a hash of the key and refuses anyone else who sends that id, and it shows an email only
@@ -202,25 +244,20 @@ cd app && VITE_SERVER_URL=ws://localhost:8080/test npm run build && npm run prev
   (hand, trick, scores, whose turn, pending request). Everyone else sees
   "X lost connection… / X is back" in the status line and play simply
   resumes. The server notices a dead socket within ~1s (every wait watches
-  all four seats); only when the grace expires does it abort the game
-  (`game-aborted`), release the bots, and return the remaining humans to
-  the start screen.
-- Abandonment (a deliberate "leave match", or a reconnect grace running
-  out) no longer kills the match outright when other humans remain: the
-  table is told who abandoned (`seat-abandoned`) and the survivors choose —
-  replace the seat with a bot (`replace-with-bot`; the seat keeps its hand,
-  the match plays on, and host duties pass to the next human if it was the
-  host) or end the match (`close-game` → `game-aborted`). When the last
-  human leaves, the match closes by itself. The leaver's page resets to a
-  working start screen either way.
+  all four seats).
+- When the grace runs out, or a player leaves on purpose: in Play online a bot
+  takes the seat at once. At a friends' table the others are told
+  (`seat-abandoned`) and choose: a bot in the seat (`replace-with-bot`; it gets
+  the seat's hand, and the next human deals if the host left), or the end of
+  the match (`close-game` → `game-aborted`). When the last human leaves, the
+  match closes.
+- A player alone with bots who drops out has the match paused for 6 hours
+  (`SOLO-PAUSE-SECONDS`), also over a restart, and picks it up by coming back.
 - The Android app's diagnostics reports are kept for 30 days in the `reports`
   table of `/data/game.db`. Read the newest with
   `fly ssh console -a twenty-eight-game -C "sh /app/rows.sh reports 20"`.
   Don't start Racket on the machine to look at the database: `rows.sh` uses
   `sqlite3`, which takes 5 MB where a second Racket takes 130.
-- The "open tables" list is live: every room change is pushed
-  (`active-rooms`) to all connected players who are not seated anywhere, so
-  browsers never show stale tables.
 
 ## Deleting a player's data
 

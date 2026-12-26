@@ -6,7 +6,7 @@ import { chromium } from "playwright";
 import { existsSync, mkdirSync } from "node:fs";
 
 const URL = process.argv[2] ?? "http://localhost:5179/?port=8084";
-const SHOTS = "/tmp/turn-timer-shots";
+const SHOTS = "/tmp/game-shots-turn-timer";
 mkdirSync(SHOTS, { recursive: true });
 
 const browser = await chromium.launch({

@@ -17,14 +17,14 @@ mkdirSync(OUT, { recursive: true });
 
 const WIDTHS = [280, 320, 360, 390, 412, 430, 480, 500, 540, 568, 600, 640, 667, 671, 700, 701, 736, 768, 820, 844, 900, 915, 1024, 1180, 1280, 1440, 1920];
 const HEIGHTS = [320, 360, 375, 390, 412, 480, 500, 550, 551, 600, 650, 651, 699, 700, 724, 767, 768, 800, 844, 915, 1024, 1180];
-// Skip the shapes no window takes: a sliver, or anything under 500 tall that isn't a phone on its side. The
-// smallest of those is 568 wide, and the whole table can't fit a prompt in much less.
 // The sizes the screens were reviewed at that the grid leaves out.
 const REVIEWED = ["320x568", "430x932", "640x400", "768x1024", "1440x900", "1920x1080", "2560x1080"];
 const sized = (text) => {
   const [width, height] = text.split("x").map(Number);
   return { width, height };
 };
+// Skip the shapes no window takes: a sliver, or anything under 500 tall that isn't a phone on its side. The
+// smallest of those is 568 wide, and the whole table can't fit a prompt in much less.
 const sensible = ({ width, height }) =>
   width / height <= 3 && width / height >= 0.42 && !(height < 500 && (width < 568 || width / height < 1.5));
 const SIZES = process.env.SIZES

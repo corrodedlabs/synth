@@ -2,18 +2,17 @@
 //   - five high-contrast phone screenshots (screenshot-1.png … screenshot-5.png, 1080 × 1920)
 //   - localized Hindi/Malayalam phone screenshots into hi-IN/ and ml-IN/ with --lang=hi or --lang=ml
 //   - the feature graphic (feature-graphic-1024x500.png, 1024 × 500)
-//   - two card-forward 512 × 512 Play Store icon variants for Store Listing Experiments:
-//       play-icon-variant-ink.png and play-icon-variant-crimson.png
 //   - with --tablet, landscape 16:9 tablet screenshots: tablet-7in-1..5.png (1920 × 1080) and
 //     tablet-10in-1..5.png (2560 × 1440).
-//   - with --icons-only, bakes only the icon variants and feature graphic (no screenshots folder needed).
+//   - with --icons-only, only the feature graphic, which needs no screenshots.
+// The icons themselves (play-icon-*.png) are drawn elsewhere; the graphic uses play-icon-512.png.
 //
-// With the dev server up (`cd app && npm run dev -- --port 5179`):
-//   node scripts/bake-store.mjs <folder of app screenshots> [out folder] [http://localhost:5179/]
-//   node scripts/bake-store.mjs --lang=hi <folder> [out folder] [http://localhost:5179/]
-//   node scripts/bake-store.mjs --lang=ml <folder> [out folder] [http://localhost:5179/]
-//   node scripts/bake-store.mjs --icons-only [out folder] [http://localhost:5179/]
-//   node scripts/bake-store.mjs --tablet <folder of tablet screenshots> [out folder] [http://localhost:5179/]
+// From app/, with no server needed:
+//   node scripts/bake-store.mjs <folder of app screenshots> [out folder]
+//   node scripts/bake-store.mjs --lang=hi <folder> [out folder]
+//   node scripts/bake-store.mjs --lang=ml <folder> [out folder]
+//   node scripts/bake-store.mjs --icons-only [out folder]
+//   node scripts/bake-store.mjs --tablet <folder of tablet screenshots> [out folder]
 // Play wants PNG or JPEG without transparency, so every page here paints an opaque background.
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
