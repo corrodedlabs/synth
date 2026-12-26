@@ -358,29 +358,6 @@
         55% { transform: scale(1.09); }
         100% { transform: scale(1); }
       }
-      #arrange-panel {
-        position: absolute;
-        left: 16px;
-        bottom: 212px;
-        z-index: 34;
-        width: min(304px, calc(100vw - 20px));
-        padding: 14px;
-        pointer-events: auto;
-        background: linear-gradient(rgba(255, 252, 243, 0.97), rgba(246, 235, 218, 0.98));
-        border: 1px solid rgba(89, 56, 40, 0.42);
-        border-radius: 19px;
-        box-shadow:
-          inset 0 0 0 3px rgba(255, 255, 255, 0.52),
-          0 16px 38px rgba(59, 47, 42, 0.24);
-      }
-      #arrange-panel::after {
-        position: absolute;
-        inset: 5px;
-        border: 1px solid rgba(143, 99, 65, 0.16);
-        border-radius: 14px;
-        content: "";
-        pointer-events: none;
-      }
       .arrange-panel-heading {
         display: flex;
         align-items: center;
@@ -451,14 +428,6 @@
         background: rgba(255, 251, 239, 0.96);
         border-color: rgba(125, 73, 55, 0.38);
         transform: translateY(-1px);
-      }
-      #arrange-panel button.selected {
-        color: #623b2d;
-        background: linear-gradient(145deg, rgba(231, 206, 169, 0.72), rgba(250, 240, 220, 0.94));
-        border-color: rgba(125, 73, 55, 0.52);
-        box-shadow:
-          inset 0 0 0 1px rgba(255, 253, 245, 0.68),
-          0 3px 8px rgba(91, 57, 42, 0.11);
       }
       #arrange-panel button[data-arrangement-mode="custom"] {
         grid-column: 1 / -1;
@@ -715,11 +684,7 @@
       }
       #trick-outcome {
         position: absolute;
-        /* Keep the outcome above the trick cross: the winner card remains
-           visible underneath instead of competing with its explanation. */
-        top: 14.5%;
         left: 50%;
-        z-index: 30;
         max-width: min(86vw, 440px);
         padding: 10px 17px;
         border: 1px solid rgba(59, 47, 42, 0.46);
@@ -799,9 +764,6 @@
           width: 132px;
           height: 144px;
           font-size: 15px;
-        }
-        .seat-name-label .player-identity {
-          inset: 0;
         }
         .seat-name-label .seat-marker {
           width: 66px;
