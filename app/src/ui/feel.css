@@ -1123,6 +1123,14 @@ input {
   cursor: pointer;
   z-index: 2;
 }
+/* A window just too low for all of it: a smaller hero keeps Home on the panel under the box for a name. Lower
+   still, on their side, phones have a layout of their own. */
+@media (max-height: 599.49px) {
+  #kintsugi-hero {
+    margin: -34px -26px;
+    transform: scale(0.72);
+  }
+}
 .ks-rays {
   position: absolute;
   left: 50%;
