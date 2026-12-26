@@ -222,14 +222,15 @@ export class ZenCardTextures {
     const sx = w / 200;
     const sy = h / 300;
     const line = (inset: number, width: number, colour: string, radius: number) => {
+      const [left, top, right, bottom, r] = [inset * sx, inset * sy, w - inset * sx, h - inset * sy, radius * sx];
+      // By hand: browsers before 2022 (Chrome 98, Safari 15) have no ctx.roundRect.
       ctx.beginPath();
-      ctx.roundRect(
-        inset * sx,
-        inset * sy,
-        w - inset * 2 * sx,
-        h - inset * 2 * sy,
-        radius * sx
-      );
+      ctx.moveTo(left + r, top);
+      ctx.arcTo(right, top, right, bottom, r);
+      ctx.arcTo(right, bottom, left, bottom, r);
+      ctx.arcTo(left, bottom, left, top, r);
+      ctx.arcTo(left, top, right, top, r);
+      ctx.closePath();
       ctx.lineWidth = width * sx;
       ctx.strokeStyle = colour;
       ctx.stroke();
