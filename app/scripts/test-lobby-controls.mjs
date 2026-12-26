@@ -1,7 +1,7 @@
 // Exercises every lobby membership control through the real UI:
 // kick a bot, kick a human, guest leaves, host closes the table, and
-// disconnect cleanup (a closed tab frees its room). Friends come in by the
-// table's invite link: the start screen no longer lists open tables.
+// a closed tab, whose seat the server keeps for LOBBY-HOLD-SECONDS. Friends
+// come in by the table's invite link.
 // Usage: node scripts/test-lobby-controls.mjs [url]
 import { chromium } from "playwright";
 import { existsSync, mkdirSync } from "node:fs";

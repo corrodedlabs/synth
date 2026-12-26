@@ -5,9 +5,10 @@
 // match (same room, same hand number, same match score; the interrupted
 // hand re-deals), and play it out.
 // Usage: node scripts/test-restart.mjs [url]   (vite up; nothing on the game port)
+// The server's log stays in /tmp/game-shots-restart.
 import { chromium } from "playwright";
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, openSync, rmSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -15,6 +16,8 @@ import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
 
 const URL = process.argv[2] ?? "http://localhost:5179/?port=8083";
+const SHOTS = "/tmp/game-shots-restart";
+mkdirSync(SHOTS, { recursive: true });
 const PORT = Number(new globalThis.URL(URL).searchParams.get("port"));
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -29,12 +32,13 @@ const portOpen = () =>
   });
 
 const data = mkdtempSync(join(tmpdir(), "game28-restart-"));
+const log = openSync(join(SHOTS, "server.log"), "w"); // one file for both servers
 let server = null;
 const startServer = async () => {
   server = spawn("racket", ["server.rkt", "--port", String(PORT)], {
     cwd: REPO,
     env: { ...process.env, "GAME-DB": join(data, "game.db") },
-    stdio: "ignore",
+    stdio: ["ignore", log, log],
   });
   for (let i = 0; i < 120 && server.exitCode === null; i++) {
     if (await portOpen()) return;

@@ -4,12 +4,17 @@
 //   HEADED=1 node scripts/test-domain-move.mjs [http://localhost:4173]
 // The redirects themselves are the edge function's, tested in netlify/lib/domain-move.test.ts.
 import { chromium } from "playwright";
+import { existsSync } from "node:fs";
 
 const BUILD = process.argv[2] ?? "http://localhost:4173";
 const OLD = "https://respawnfi.com";
 const NEW = "https://28.corrodedlabs.com";
 
-const browser = await chromium.launch({ headless: !process.env.HEADED, channel: process.env.CI ? undefined : "chrome" });
+const browser = await chromium.launch({
+  ...(existsSync("/usr/bin/chromium") ? { executablePath: "/usr/bin/chromium" } : { channel: "chrome" }),
+  headless: !process.env.HEADED,
+  args: process.platform === "darwin" ? [] : ["--enable-unsafe-swiftshader", "--use-angle=swiftshader"],
+});
 // Both names answer from the local build. The game server isn't needed: nothing here plays.
 const serve = async (context) => {
   await context.route(/^https:\/\/(respawnfi\.com|28\.corrodedlabs\.com)\//, async (route) => {

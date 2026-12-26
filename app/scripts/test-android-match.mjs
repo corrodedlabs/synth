@@ -257,53 +257,53 @@ try {
     await sleep(2500);
     shot("3-online-table");
   } else {
-  await tapTag("friends-button");
-  await sleep(800);
-  check(hasTag("target-quick") && hasTag("target-classic") && hasTag("create-button"),
-    "the friends step offers Quick, Classic and Open a table");
-  shot("0-friends");
-  await tapTag("target-quick");
-  await tapTag("create-button");
-  for (let i = 0; i < 20 && (await phoneState()).phase !== "LOBBY"; i++) await sleep(500);
-  const created = await phoneState();
-  check(created.phase === "LOBBY", "the phone created a table");
-  shot("1-lobby");
+    await tapTag("friends-button");
+    await sleep(800);
+    check(hasTag("target-quick") && hasTag("target-classic") && hasTag("create-button"),
+      "the friends step offers Quick, Classic and Open a table");
+    shot("0-friends");
+    await tapTag("target-quick");
+    await tapTag("create-button");
+    for (let i = 0; i < 20 && (await phoneState()).phase !== "LOBBY"; i++) await sleep(500);
+    const created = await phoneState();
+    check(created.phase === "LOBBY", "the phone created a table");
+    shot("1-lobby");
 
-  await page.goto(URL);
-  await page.waitForSelector("#play-online", { state: "visible", timeout: 20000 });
-  // The start screen lists no tables now: ask the server for the phone's, then follow its invite link.
-  const phoneTable = await page.evaluate((server) => new Promise((resolve, reject) => {
-    const socket = new WebSocket(server);
-    const timer = setTimeout(() => reject(new Error("no open tables reported")), 10000);
-    socket.onopen = () => {
-      socket.send(`(connect-user "lister-${Date.now()}@game.local" "none")`);
-      setTimeout(() => socket.send("(get-active-rooms)"), 300);
-    };
-    socket.onmessage = ({ data }) => {
-      const name = String(data).match(/\(name \. "((?:[^"\\]|\\.)*)"\)/);
-      if (!String(data).startsWith("(active-rooms") || !name) return;
-      clearTimeout(timer);
-      socket.close();
-      resolve(JSON.parse(`"${name[1]}"`));
-    };
-  }), (() => {
-    const params = new globalThis.URL(URL).searchParams;
-    return params.get("server") ?? `ws://localhost:${params.get("port") ?? 8081}/test`;
-  })());
-  const joinUrl = new globalThis.URL(URL);
-  joinUrl.searchParams.set("join", phoneTable);
-  await page.goto(joinUrl.toString());
-  await page.waitForSelector("#join-link:not(.hidden)", { timeout: 20000 });
-  await page.fill("#player-name", "Browser");
-  await page.click("#join-link");
-  await page.waitForFunction(() => window.__game.state().phase === "lobby", null, { timeout: 15000 });
-  console.log("ok: the browser joined the phone's table");
+    await page.goto(URL);
+    await page.waitForSelector("#play-online", { state: "visible", timeout: 20000 });
+    // The start screen lists no tables now: ask the server for the phone's, then follow its invite link.
+    const phoneTable = await page.evaluate((server) => new Promise((resolve, reject) => {
+      const socket = new WebSocket(server);
+      const timer = setTimeout(() => reject(new Error("no open tables reported")), 10000);
+      socket.onopen = () => {
+        socket.send(`(connect-user "lister-${Date.now()}@game.local" "none")`);
+        setTimeout(() => socket.send("(get-active-rooms)"), 300);
+      };
+      socket.onmessage = ({ data }) => {
+        const name = String(data).match(/\(name \. "((?:[^"\\]|\\.)*)"\)/);
+        if (!String(data).startsWith("(active-rooms") || !name) return;
+        clearTimeout(timer);
+        socket.close();
+        resolve(JSON.parse(`"${name[1]}"`));
+      };
+    }), (() => {
+      const params = new globalThis.URL(URL).searchParams;
+      return params.get("server") ?? `ws://localhost:${params.get("port") ?? 8081}/test`;
+    })());
+    const joinUrl = new globalThis.URL(URL);
+    joinUrl.searchParams.set("join", phoneTable);
+    await page.goto(joinUrl.toString());
+    await page.waitForSelector("#join-link:not(.hidden)", { timeout: 20000 });
+    await page.fill("#player-name", "Browser");
+    await page.click("#join-link");
+    await page.waitForFunction(() => window.__game.state().phase === "lobby", null, { timeout: 15000 });
+    console.log("ok: the browser joined the phone's table");
 
-  await tapTag("add-bot");
-  await sleep(1500);
-  await tapTag("add-bot");
-  await sleep(1500);
-  await tapTag("start-game");
+    await tapTag("add-bot");
+    await sleep(1500);
+    await tapTag("add-bot");
+    await sleep(1500);
+    await tapTag("start-game");
   }
 
   // The online scenario plays straight through: the drop and the background are the friends table's.
