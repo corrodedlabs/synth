@@ -1,3 +1,5 @@
+import { isBot } from "../ui/PlayerProfile";
+
 export const SUITS = ["hearts", "diamonds", "clubs", "spades"] as const;
 export const RANKS = ["J", "9", "A", "10", "K", "Q", "8", "7"] as const;
 
@@ -478,7 +480,7 @@ export function unplayableReason(model: GameModel): string | null {
 // still human; a botted host seat passes the duty to the first human.
 // Mirrors the server's acting-host.
 export function actingHostEmail(members: readonly string[]): string | null {
-  const isHuman = (member: string) => !/^bot-\d+$/.test(member);
+  const isHuman = (member: string) => !isBot(member);
   const last = members[members.length - 1];
   if (last !== undefined && isHuman(last)) return last;
   return members.find(isHuman) ?? null;

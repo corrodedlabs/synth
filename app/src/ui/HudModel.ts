@@ -1,4 +1,5 @@
 import type { StandingsData, TableState } from "../net/protocol";
+import { isBot } from "./PlayerProfile";
 // The score HUD, the result wording and the lobby seating as plain data, with
 // no DOM in sight, so the awkward cases (a negative score, a table to 2, a
 // seat nobody has taken yet) can be tested directly.
@@ -28,7 +29,7 @@ export function matchWinBonus(target: number, humans: number): number {
 }
 
 export function countHumanMembers(members: readonly string[]): number {
-  return members.filter((m) => !/^bot-\d+$/.test(m)).length;
+  return members.filter((m) => !isBot(m)).length;
 }
 
 export function matchGoalNote(

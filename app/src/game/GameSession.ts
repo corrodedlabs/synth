@@ -14,7 +14,7 @@ import { resolveServerUrl } from "../net/serverUrl";
 import { connectSocket, GameSocket, SocketError } from "../net/SocketService";
 import { reportProblem } from "../reportProblem";
 import { inSentence } from "../ui/nameText";
-import { forgetNames, learnNames, memberDisplayName } from "../ui/PlayerProfile";
+import { forgetNames, isBot, learnNames, memberDisplayName } from "../ui/PlayerProfile";
 import {
   CardModel,
   GameAction,
@@ -265,8 +265,6 @@ const MAX_PLAYERS = 4;
 // A little over the server's gap between one player's emotes. Two taps this far apart can still reach it
 // closer together on a bad connection, and it would drop the second after we had already shown it.
 const EMOTE_GAP_MS = 300;
-
-const isBot = (member: string) => /^bot-\d+$/.test(member);
 
 function timeWords(seconds: number): string {
   const minutes = Math.round(seconds / 60);
