@@ -13,32 +13,13 @@
 ;; It reads what rows.sh prints, so the server's machine has only that to run; see
 ;; record-abandonment! in storage.rkt for what a row holds and for how long.
 
-(require racket/date
-         racket/format
+(require racket/format
          racket/list
          racket/math
-         racket/string)
+         "./rows-summary.rkt")
 
 (provide print-abandonments
          day-summary)
-
-;; seconds since the epoch → "YYYY-MM-DD" (UTC)
-(define (utc-day seconds)
-  (parameterize ([date-display-format 'iso-8601])
-    (date->string (seconds->date seconds #f))))
-
-(define (median values)
-  (let ((sorted (sort values <))
-        (n (length values)))
-    (cond
-      ((zero? n) #f)
-      ((odd? n) (list-ref sorted (quotient n 2)))
-      (else (/ (+ (list-ref sorted (sub1 (quotient n 2)))
-                  (list-ref sorted (quotient n 2)))
-               2)))))
-
-(define (percent part whole)
-  (if (zero? whole) "-" (format "~a%" (exact-round (* 100 (/ part whole))))))
 
 ;; rows: (hand-number stage reason duration-s) for one day →
 ;; (total leaves timeouts expired hand1 bidding playing between median-dur)
@@ -52,13 +33,6 @@
         (count (λ (r) (equal? (cadr r) "playing")) rows)
         (count (λ (r) (equal? (cadr r) "between-hands")) rows)
         (median (map cadddr rows))))
-
-;; the lines of rows.sh, split up; anything else (a word from ssh) is passed over
-(define (read-rows in)
-  (for*/list ([line (in-lines in 'any)]
-              [fields (in-value (string-split line))]
-              #:when (and (= (length fields) 5) (string->number (car fields))))
-    (map (λ (field) (or (string->number field) field)) fields)))
 
 (define (print-abandonments in [out (current-output-port)])
   (define by-day (make-hash))
@@ -92,8 +66,8 @@
 (module+ test
   (require rackunit
            racket/file
-           racket/port
-           racket/system
+           racket/string
+           (submod "./rows-summary.rkt" for-tests)
            "./storage.rkt")
 
   (check-equal? (day-summary '((1 "bidding" "leave" 30)
@@ -114,17 +88,7 @@
     (record-abandonment! "android" 'online 2 1 1 'bidding 'disconnect-timeout 50
                          #:at (- now (* 3 86400))))
   (storage-stop!)
-  ;; the summary as it's made in earnest: rows.sh on the server, and this here
-  (define (summary-lines days)
-    (define rows
-      (with-output-to-string
-        (λ () (system* (find-executable-path "sh") "rows.sh" "abandonments" (number->string days)
-                       (path->string db)))))
-    (string-split
-     (with-output-to-string
-       (λ () (print-abandonments (open-input-string (string-append "Connecting to a machine...\r\n" rows)))))
-     "\n"))
-  (define lines (summary-lines 1))
+  (define lines (summary-lines print-abandonments "abandonments" 1 db))
   (check-equal? (length lines) 2 "a header and one day")
   (check-true (string-prefix? (cadr lines) (utc-day (current-seconds))))
   ;; 2 total, 50% leave, 0% timeout, 50% expired, 50% hand1, 0% bidding, 50% playing, 50% between, 150s

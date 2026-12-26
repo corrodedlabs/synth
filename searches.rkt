@@ -14,32 +14,12 @@
 ;; It reads what rows.sh prints, so the server's machine has only that to run; see
 ;; record-search! in storage.rkt for what a row holds and for how long.
 
-(require racket/date
-         racket/format
+(require racket/format
          racket/list
-         racket/math
-         racket/string)
+         "./rows-summary.rkt")
 
 (provide print-searches
          day-summary)
-
-;; seconds since the epoch → "YYYY-MM-DD" (UTC)
-(define (utc-day seconds)
-  (parameterize ([date-display-format 'iso-8601])
-    (date->string (seconds->date seconds #f))))
-
-(define (median values)
-  (let ((sorted (sort values <))
-        (n (length values)))
-    (cond
-      ((zero? n) #f)
-      ((odd? n) (list-ref sorted (quotient n 2)))
-      (else (/ (+ (list-ref sorted (sub1 (quotient n 2)))
-                  (list-ref sorted (quotient n 2)))
-               2)))))
-
-(define (percent part whole)
-  (if (zero? whole) "-" (format "~a%" (exact-round (* 100 (/ part whole))))))
 
 ;; rows: (waited-ms humans-found outcome found-ms-left-or-#f) for one day →
 ;; (searches found-someone median-wait-ms bots-now late-finds)
@@ -51,13 +31,6 @@
         (count (λ (row) (let ((left (cadddr row)))
                           (and left (<= left 5000))))
                rows)))
-
-;; the lines of rows.sh, split up; anything else (a word from ssh) is passed over
-(define (read-rows in)
-  (for*/list ([line (in-lines in 'any)]
-              [fields (in-value (string-split line))]
-              #:when (and (= (length fields) 5) (string->number (car fields))))
-    (map (λ (field) (or (string->number field) field)) fields)))
 
 (define (print-searches in [out (current-output-port)])
   (define by-day (make-hash))
@@ -88,8 +61,8 @@
 (module+ test
   (require rackunit
            racket/file
-           racket/port
-           racket/system
+           racket/string
+           (submod "./rows-summary.rkt" for-tests)
            "./storage.rkt")
 
   (check-equal? (day-summary '((5000 1 "filled-with-bots" #f)
@@ -109,17 +82,7 @@
     ;; outside a one-day window
     (record-search! (- now (* 3 86400)) 1000 1 'cancelled))
   (storage-stop!)
-  ;; the summary as it's made in earnest: rows.sh on the server, and this here
-  (define (summary-lines days)
-    (define rows
-      (with-output-to-string
-        (λ () (system* (find-executable-path "sh") "rows.sh" "searches" (number->string days)
-                       (path->string db)))))
-    (string-split
-     (with-output-to-string
-       (λ () (print-searches (open-input-string (string-append "Connecting to a machine...\r\n" rows)))))
-     "\n"))
-  (define lines (summary-lines 1))
+  (define lines (summary-lines print-searches "searches" 1 db))
   (check-equal? (length lines) 2 "a header and one day")
   (check-true (string-prefix? (cadr lines) (utc-day (current-seconds))))
   ;; 2 searches, 50% found someone, median 4.0s, 50% bots-now, 0 late
