@@ -3194,10 +3194,14 @@
                  (push-search-status! g)))
               #t))))))
 
-;; (cancel-search <email>)
+;; (cancel-search <email>). When the group has already formed it's too late, and
+;; the match goes on. The apps take search-cancelled to mean that no table is
+;; coming: one told so would ignore its seat and keep the others waiting.
 (define (cancel-search email)
-  (drop-searcher! email 'cancelled)
-  'search-cancelled)
+  (if (or (drop-searcher! email 'cancelled)
+          (not (user-in-running-game? email)))
+      'search-cancelled
+      'not-searching))
 
 ;; (play-bots-now <email>): the whole group goes in now, bots in the gaps
 (define (play-bots-now email)

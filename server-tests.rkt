@@ -596,6 +596,25 @@
        (check-false (inside '*group*) "nobody searches while they play")
        (send connection '(leave-game again-player))
        (until connection (tagged 'game-aborted))
+       (ws-close! connection))
+
+     (test-case "a cancel that comes after the group has formed doesn't call the match off"
+       (define connection (join 'late-canceller))
+       (define asked-again (begin (ask connection '(find-match late-canceller))
+                                  (send connection '(find-match late-canceller))
+                                  (until connection (tagged 'search-status 'error))))
+       (check-pred (tagged 'search-status) asked-again "whoever asks again hears how it stands")
+       (until connection answer?)
+       (with-no-way-in
+        (λ (way-in!)
+          (define (word? m) (memq m '(match-starting not-searching search-cancelled)))
+          (check-equal? (ask connection '(play-bots-now late-canceller) word?) 'match-starting)
+          ;; the apps take search-cancelled to mean that no table is coming
+          (check-equal? (ask connection '(cancel-search late-canceller) word?) 'not-searching)))
+       (check-pred (tagged 'room-members) (until connection (tagged 'room-members)))
+       (send connection '(leave-game late-canceller))
+       (until connection (tagged 'game-aborted))
+       (check-equal? (ask connection '(cancel-search late-canceller)) 'search-cancelled)
        (ws-close! connection)
        (putenv "SEARCH-WAIT-ALONE" "")
        (putenv "SEARCH-WAIT-RECENT" ""))
