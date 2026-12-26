@@ -35,7 +35,8 @@ Target keywords woven naturally into metadata: `28 card game`, `twenty eight`, `
 > • No ads, no popups, no coin paywalls, and no account signup.
 > • Hand-drawn brush-ink cards on warm paper, shuffled, cut, and dealt four at a time like a real table.
 > • Authentic 28 rules: J 9 A 10 point order, hidden trump (Thuruppu), asking to reveal trump, and bids from 16 to 28.
-> • Fast 30-second turn timer and automatic reconnect so matches keep moving smoothly.
+> • 30 seconds to play a card, 45 to bid, and quick reconnect if your mobile data drops.
+> • Your name in any script, and full TalkBack support.
 >
 > PLAY ONLINE MULTIPLAYER
 > • One tap matches you with live online players; smart bots fill any open seats so a full table starts in seconds.
@@ -48,7 +49,7 @@ Target keywords woven naturally into metadata: `28 card game`, `twenty eight`, `
 >
 > PLAY WITH SMART BOTS
 > • Play solo anytime against bots that bid, pick trump, and follow authentic 28 strategy.
-> • Choose Quick matches (first to 2) for a 5-minute break or Classic (first to 6) for a full session.
+> • Quick match (win at +2, lose at −2) or Classic match (win at +6, lose at −6).
 >
 > HOW 28 (TWENTY-EIGHT) PLAYS
 > • 4 players in 2 partnerships; your partner sits opposite you.
@@ -86,7 +87,8 @@ Target keywords woven naturally into metadata: `28 card game`, `twenty eight`, `
 > • Hand-drawn brush-ink cards on warm paper, shuffled and dealt four at a time just like a real table.
 > • Authentic 28 / Thuruppu rules: J 9 A 10 ranking, secret hidden trump, asking to reveal trump, and bids 16–28.
 > • Simple match scoring: make your bid for +1 (+2 from 20), fall short for −1 (−2 from 20).
-> • Built-in 30-second turn timer and quick reconnect on mobile data drops.
+> • 30 seconds to play a card, 45 to bid, and quick reconnect if your mobile data drops.
+> • Your name in any script, and full TalkBack support.
 >
 > PLAY ONLINE MULTIPLAYER
 > • One tap finds other 28 players online. Bots fill any empty seat so your match starts in seconds.
@@ -99,7 +101,7 @@ Target keywords woven naturally into metadata: `28 card game`, `twenty eight`, `
 >
 > PLAY WITH BOTS ANYTIME
 > • Smart bots that bid, hide trump, and play by the real rules whenever you want a quick game.
-> • Quick match (first to 2) or Classic match (first to 6).
+> • Quick match (win at +2, lose at −2) or Classic match (win at +6, lose at −6).
 >
 > HOW 28 PLAYS
 > • Four players, two teams; your partner sits across from you.
@@ -155,6 +157,8 @@ Have a native speaker review before publishing.
 > • കൈകൊണ്ട് വരച്ച ബ്രഷ്-മഷി ചീട്ടുകൾ, യഥാർത്ഥ കളി പോലെ കശക്കി നാലെണ്ണം വീതം വിളമ്പും.
 > • യഥാർത്ഥ 28 / തുറുപ്പ് നിയമങ്ങൾ: J 9 A 10 ക്രമം, മറഞ്ഞ തുറുപ്പ്, 16 മുതൽ 28 വരെ ലേലം.
 > • ലളിതമായ പോയിന്റ്: ലേലം നേടിയാൽ +1 (20 മുതൽ +2), കുറഞ്ഞാൽ −1 (20 മുതൽ −2).
+> • ചീട്ടിറക്കാൻ 30 സെക്കൻഡ്, ലേലത്തിന് 45; മൊബൈൽ ഡാറ്റ പോയാൽ വേഗം തിരിച്ചെത്താം.
+> • പേര് ഏത് ലിപിയിലും, ഒപ്പം പൂർണ്ണ TalkBack പിന്തുണ.
 >
 > ഓൺലൈൻ മൾട്ടിപ്ലെയർ
 > • ഒറ്റ ടാപ്പിൽ മറ്റ് കളിക്കാരെ കണ്ടെത്താം. ഒഴിഞ്ഞ സീറ്റുകളിൽ ബോട്ടുകൾ ഇരിക്കും, കളി നിമിഷങ്ങൾക്കകം തുടങ്ങും.
@@ -167,7 +171,7 @@ Have a native speaker review before publishing.
 >
 > ബോട്ടുകളോടൊപ്പം
 > • നിയമപ്രകാരം ലേലം വിളിക്കുന്ന, തുറുപ്പ് പിടിക്കുന്ന ബോട്ടുകൾ എപ്പോഴും തയ്യാർ.
-> • ചെറിയ കളി (2 വരെ) അല്ലെങ്കിൽ ക്ലാസിക് (6 വരെ).
+> • ചെറിയ കളി (+2-ൽ ജയം, −2-ൽ തോൽവി) അല്ലെങ്കിൽ ക്ലാസിക് (+6-ൽ ജയം, −6-ൽ തോൽവി).
 >
 > 28 എങ്ങനെ കളിക്കാം
 > • നാല് കളിക്കാർ, രണ്ട് ടീമുകൾ. നിങ്ങളുടെ പങ്കാളി എതിർവശത്ത് ഇരിക്കും.
@@ -203,6 +207,8 @@ Have a native speaker review before publishing.
 > • हाथ से बने ब्रश-इंक पत्ते, असली खेल की तरह फेंटे और चार-चार बाँटे जाते हैं।
 > • असली 28 नियम: J 9 A 10 का क्रम, छुपा हुआ ट्रम्प (तुरुप), 16 से 28 तक बोली।
 > • आसान अंक: बोली पूरी करें तो +1 (20 से +2), कम रहें तो −1 (20 से −2)।
+> • पत्ता चलने के लिए 30 सेकंड, बोली के लिए 45, और मोबाइल डेटा टूटने पर जल्दी वापसी।
+> • नाम किसी भी लिपि में, और TalkBack का पूरा साथ।
 >
 > ऑनलाइन मल्टीप्लेयर
 > • एक टैप में दूसरे खिलाड़ी मिलते हैं। खाली सीटों पर बॉट बैठते हैं, इसलिए खेल सेकंडों में शुरू होता है।
@@ -215,7 +221,7 @@ Have a native speaker review before publishing.
 >
 > बॉट्स के साथ खेलें
 > • स्मार्ट बॉट्स नियमों से बोली लगाते हैं, ट्रम्प चुनते हैं और खेलते हैं।
-> • छोटा खेल (2 तक) या क्लासिक (6 तक)।
+> • छोटा खेल (+2 पर जीत, −2 पर हार) या क्लासिक (+6 पर जीत, −6 पर हार)।
 >
 > 28 कैसे खेलते हैं
 > • चार खिलाड़ी, दो टीमें। आपका साथी आपके सामने बैठता है।
@@ -256,7 +262,8 @@ localized sets from `android/icon/store/hi-IN/` and `android/icon/store/ml-IN/`:
 
 1. `screenshot-1.png` — **Play 28 Online** (`NO ADS · NO SIGNUP`, full 8-card hand mid-trick with revealed trump)
 2. `screenshot-2.png` — **Play With Friends** (`WHATSAPP INVITE`, private table lobby with share link & bots)
-3. `screenshot-3.png` — **Bid 16 to 28** (`CLASSIC AUCTION`, real Android bidding grid)
+3. `screenshot-3.png` — **Bid 16 to 28** (`CLASSIC AUCTION`, real Android bidding grid). Shows the bid panel from before
+   0.8: take it again in every language, phone and tablet
 4. `screenshot-4.png` — **Hide the Trump** (`HIDDEN THURUPPU`, secret 4-suit trump picker)
 5. `screenshot-5.png` — **Instant 28 Tables** (`HAND-DRAWN CARDS`, start screen with online & friends entry)
 
@@ -274,7 +281,7 @@ promotion or asking for ratings here. Have a native speaker review the Hindi and
 ```
 <en-US>
 New in 28 Card Game (Twenty-Eight / Thuruppu):
-• Online multiplayer: if your connection drops or you close the app, your seat waits and you come back to the same table.
+• Online multiplayer: if your connection drops or you close the app, you have 45 seconds to return to your seat.
 • Bidding, choosing trump and the next hand have time limits, so nobody holds up the game.
 • Play with friends using your name in any script: हिन्दी, മലയാളം, العربية.
 • A simpler bid panel, and a clearer card table on phones held sideways.
@@ -283,7 +290,7 @@ New in 28 Card Game (Twenty-Eight / Thuruppu):
 </en-US>
 <en-IN>
 New in 28 Card Game (Twenty-Eight / Thuruppu):
-• Online multiplayer: if your connection drops or you close the app, your seat waits and you come back to the same table.
+• Online multiplayer: if your connection drops or you close the app, you have 45 seconds to return to your seat.
 • Bidding, choosing trump and the next hand have time limits, so nobody holds up the game.
 • Play with friends using your name in any script: हिन्दी, മലയാളം, العربية.
 • A simpler bid panel, and a clearer card table on phones held sideways.
@@ -292,7 +299,7 @@ New in 28 Card Game (Twenty-Eight / Thuruppu):
 </en-IN>
 <en-GB>
 New in 28 Card Game (Twenty-Eight / Thuruppu):
-• Online multiplayer: if your connection drops or you close the app, your seat waits and you come back to the same table.
+• Online multiplayer: if your connection drops or you close the app, you have 45 seconds to return to your seat.
 • Bidding, choosing trump and the next hand have time limits, so nobody holds up the game.
 • Play with friends using your name in any script: हिन्दी, മലയാളം, العربية.
 • A simpler bid panel, and a clearer card table on phones held sideways.
@@ -301,7 +308,7 @@ New in 28 Card Game (Twenty-Eight / Thuruppu):
 </en-GB>
 <hi-IN>
 28 ताश कार्ड गेम (ट्वेंटी-एट) में नया:
-• ऑनलाइन मल्टीप्लेयर: कनेक्शन टूटे या ऐप बंद हो जाए, आपकी सीट बनी रहती है और आप उसी टेबल पर लौटते हैं।
+• ऑनलाइन मल्टीप्लेयर: कनेक्शन टूटे या ऐप बंद हो जाए, तो 45 सेकंड तक आपकी सीट बनी रहती है।
 • बोली, तुरुप (ट्रम्प) और अगले हाथ के लिए अब समय-सीमा है, ताकि खेल न रुके।
 • दोस्तों के साथ खेलें, नाम किसी भी लिपि में: हिन्दी, മലയാളം, العربية।
 • बोली लगाना आसान, और फ़ोन आड़ा रखने पर टेबल ज़्यादा साफ़।
@@ -310,10 +317,10 @@ New in 28 Card Game (Twenty-Eight / Thuruppu):
 </hi-IN>
 <ml-IN>
 28 ചീട്ടുകളിയിൽ (ഇരുപത്തിയെട്ട് / തുറുപ്പ്) പുതിയത്:
-• ഓൺലൈൻ മൾട്ടിപ്ലെയർ: കണക്ഷൻ പോയാലും ആപ്പ് അടച്ചാലും നിങ്ങളുടെ സീറ്റ് കാത്തിരിക്കും; അതേ മേശയിലേക്ക് മടങ്ങാം.
-• ലേലത്തിനും തുറുപ്പിനും അടുത്ത കൈയ്ക്കും ഇപ്പോൾ സമയപരിധിയുണ്ട്.
+• ഓൺലൈൻ മൾട്ടിപ്ലെയർ: കണക്ഷൻ പോയാലും ആപ്പ് അടച്ചാലും 45 സെക്കൻഡ് നിങ്ങളുടെ സീറ്റ് കാത്തിരിക്കും.
+• ലേലത്തിനും തുറുപ്പിനും അടുത്ത കൈയ്ക്കും ഇപ്പോൾ സമയപരിധിയുണ്ട്; കളി നിന്നുപോകില്ല.
 • കൂട്ടുകാരോടൊപ്പം കളിക്കാം, പേര് ഏത് ലിപിയിലും: മലയാളം, हिन्दी, العربية.
-• ലേലം വിളിക്കാൻ കൂടുതൽ എളുപ്പം.
+• ലേലം എളുപ്പം; ഫോൺ ചരിച്ചുപിടിച്ചാൽ മേശ കൂടുതൽ വ്യക്തം.
 • TalkBack ഉപയോഗിച്ച് മുഴുവൻ കളിയും കളിക്കാം.
 • ചെറിയ വിൻഡോയിൽ ലേലം വിളിക്കുമ്പോൾ ആപ്പ് അടഞ്ഞുപോകുന്നത് പരിഹരിച്ചു.
 </ml-IN>
