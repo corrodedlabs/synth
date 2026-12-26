@@ -62,7 +62,7 @@ const val TIMED_OUT_MS = 2_600L
 private const val TIMES_UP = "Time's up"
 // How long the note about an invite opened mid-game stays.
 const val INVITE_NOTE_MS = 6_000L
-// Longer than a connection attempt takes to give up (HANDSHAKE_MS).
+// Longer than one try to connect takes to give up (HANDSHAKE_MS). An answer after it still shows.
 const val STANDINGS_WAIT_MS = 15_000L
 // The last seconds of our turn show beside "Your turn"; before then the clock stays out of the way.
 // The countdown to a deal the server will do itself starts to show at the same point.

@@ -209,6 +209,11 @@ const val CONNECT_BEAT_MS = 300L
 
 const val REJOIN_RETRY_MS = 3_000L
 
+// Tries before a player who has just pressed something is told we can't get through, and the wait between them.
+// CONNECT_TRIES and connectPatiently in GameSession.ts are the same.
+private const val CONNECT_TRIES = 3
+const val CONNECT_RETRY_MS = 1_000L
+
 // Longer than a slow connection takes. A server too old to know set-name never says.
 const val NAME_WAIT_MS = 1_500L
 
@@ -997,13 +1002,8 @@ class GameSession(
             callbacks.status("Connecting…")
         }
 
-        val connected = try {
-            leftSeat()?.takeIf { !it.told }?.let { sayWeLeft(it) }
-            socketFactory.connect(serverUrl)
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            callbacks.connectFailed(error.message ?: error.toString())
+        val connected = connectPatiently()
+        if (connected == null) {
             if (!silentStandings) callbacks.status(NO_ANSWER)
             goIdle()
             return@coroutineScope
@@ -1067,6 +1067,27 @@ class GameSession(
         } finally {
             heartbeat.cancel()
             reader.cancel()
+        }
+    }
+
+    // A few tries for someone who has just pressed a button. One for the quiet warm-up, and one on the way back to
+    // a match or a table: scheduleReturn keeps at it, behind a screen that offers a way out. Read afresh after each
+    // try, since the player can press something meanwhile. Null when we can't get through.
+    private suspend fun connectPatiently(): GameSocket? {
+        var tries = 1
+        while (true) {
+            try {
+                leftSeat()?.takeIf { !it.told }?.let { sayWeLeft(it) }
+                return socketFactory.connect(serverUrl)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                callbacks.connectFailed(error.message ?: error.toString())
+            }
+            val returning = pendingIntent == SessionIntent.REJOIN || pendingIntent == SessionIntent.RETURN
+            if (silentStandings || returning || tries++ >= CONNECT_TRIES) return null
+            if (pendingIntent != SessionIntent.STANDINGS) callbacks.status("Still connecting…")
+            delay(CONNECT_RETRY_MS)
         }
     }
 

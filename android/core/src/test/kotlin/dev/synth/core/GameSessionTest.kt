@@ -1072,14 +1072,83 @@ class GameSessionTest {
     @Test
     fun `a failed connect with no match reports and stays idle`() = runTest {
         val h = harness()
+        h.failConnects = 9
+        h.session.findMatch("Asha")
+        settle(CONNECT_RETRY_MS * 2)
+        assertEquals("The game isn't answering. Check your connection and try again.", h.statuses.last())
+        assertEquals(List(3) { "could not connect to ws://test" }, h.connectFailures) // for the log, never the player
+        assertEquals(GamePhase.IDLE, h.state.phase)
+        settle(REJOIN_RETRY_MS * 3)
+        assertEquals(3, h.connectUrls.size)
+
+        // pressed again, it gets as many tries again
+        h.session.findMatch("Asha")
+        settle(CONNECT_RETRY_MS * 2)
+        assertEquals(6, h.connectUrls.size)
+    }
+
+    @Test
+    fun `a connect that fails twice still finds players`() = runTest {
+        val h = harness()
+        h.failConnects = 2
+        h.session.findMatch("Asha")
+        settle()
+        assertEquals(GamePhase.CONNECTING, h.state.phase)
+        assertEquals("Still connecting…", h.statuses.last())
+        settle(CONNECT_RETRY_MS - 1)
+        assertEquals(1, h.connectUrls.size)
+        settle(1)
+        assertEquals(2, h.connectUrls.size)
+        settle(CONNECT_RETRY_MS + CONNECT_BEAT_MS)
+        assertEquals(GamePhase.SEARCHING, h.state.phase)
+        assertEquals("", h.statuses.last())
+        assertEquals(1, h.sockets.size)
+        assertEquals(FIND, h.socket.sent.last())
+    }
+
+    @Test
+    fun `going back while connecting stops the tries at once`() = runTest {
+        val h = harness()
         h.failConnects = 1
         h.session.findMatch("Asha")
         settle()
-        assertEquals("The game isn't answering. Check your connection and try again.", h.statuses.last())
-        assertEquals(listOf("could not connect to ws://test"), h.connectFailures) // for the log, never the player
-        assertEquals(GamePhase.IDLE, h.state.phase)
+        h.session.goHome()
         settle(REJOIN_RETRY_MS * 3)
         assertEquals(1, h.connectUrls.size)
+        assertEquals(emptyList(), h.sockets)
+        assertEquals(GamePhase.IDLE, h.state.phase)
+
+        // and in the middle of a try, then pressed again: only the new one goes through
+        h.connectGate = CompletableDeferred()
+        h.session.findMatch("Asha")
+        settle()
+        h.session.goHome()
+        h.session.findMatch("Asha")
+        h.connectGate!!.complete(Unit)
+        settle(REJOIN_RETRY_MS * 3)
+        assertEquals(3, h.connectUrls.size)
+        assertEquals(1, h.sockets.size)
+        assertEquals(1, h.socket.sent.count { it == FIND })
+    }
+
+    @Test
+    fun `the quiet warm-up tries once, unless the player asks for something meanwhile`() = runTest {
+        val h = harness()
+        h.failConnects = 1
+        h.session.warmStandings("Asha")
+        settle(REJOIN_RETRY_MS * 3)
+        assertEquals(1, h.connectUrls.size)
+        assertEquals(emptyList(), h.statuses)
+
+        h.failConnects = 1
+        h.connectGate = CompletableDeferred()
+        h.session.warmStandings("Asha")
+        settle()
+        h.session.findMatch("Asha")
+        h.connectGate!!.complete(Unit)
+        settle(CONNECT_RETRY_MS + CONNECT_BEAT_MS)
+        assertEquals(3, h.connectUrls.size)
+        assertEquals(GamePhase.SEARCHING, h.state.phase)
     }
 
     @Test
@@ -1291,16 +1360,16 @@ class GameSessionTest {
         h.session.createTable("Asha")
         settle()
         assertEquals(false, h.store.left?.told)
-        h.session.createTable("Asha")
-        settle()
+        settle(CONNECT_RETRY_MS)
         h.socket.drop() // before the server says anything
         settle()
         assertEquals(false, h.store.left?.told)
-        assertEquals(GamePhase.IDLE, h.state.phase)
-        h.session.createTable("Asha")
+        settle(CONNECT_RETRY_MS)
+        assertEquals(2, h.sockets.size)
         settle(10_000) // nor does this one
         assertTrue(h.socket.closed)
         assertEquals(false, h.store.left?.told)
+        assertEquals(GamePhase.IDLE, h.state.phase)
         h.session.createTable("Asha")
         settle()
         h.socket.receive("(error wrong-player-key)")

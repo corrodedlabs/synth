@@ -1,13 +1,19 @@
 package dev.synth.app
 
 import dev.synth.core.SocketError
+import java.util.concurrent.LinkedBlockingQueue
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import okhttp3.Response
@@ -31,6 +37,7 @@ class SocketTest {
             heard.trySend("closed")
             webSocket.close(code, null)
         }
+        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { heard.trySend("cut") }
     }))
 
     private fun check(body: suspend () -> Unit) = runBlocking { withTimeout(30_000) { body() } }
@@ -64,6 +71,21 @@ class SocketTest {
         assertFalse(socket.isOpen)
         assertEquals("(leave-game \"asha\")", heard.receive())
         assertEquals("closed", heard.receive())
+    }
+
+    @Test
+    fun `a connection given up just as it opened is closed`() = check {
+        answers()
+        val waiting = LinkedBlockingQueue<Runnable>()
+        val thread = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) = waiting.put(block)
+        }
+        val connecting = CoroutineScope(thread).launch { OkHttpSocketFactory().connect(url) }
+        waiting.take().run()
+        val opened = waiting.take() // it is open, and the session's thread hasn't got round to it yet
+        connecting.cancel()
+        opened.run()
+        assertEquals("cut", withTimeout(5_000) { heard.receive() })
     }
 
     @Test
