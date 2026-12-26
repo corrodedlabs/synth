@@ -6,12 +6,13 @@ Read this before changing `game.rkt`, `server.rkt`, `storage.rkt`, `names.rkt` o
 
 Six main files with clear responsibilities:
 
-- **`game.rkt`** — Pure game logic: card definitions (`card` prefab struct with name/rank/suit/point; the numeric rank doubles as trick strength J>9>A>10>K>Q>8>7), decks (`fresh-deck` for a match's first hand; after that `gather-tricks` picks up the last hand's tricks and `casual-shuffle` gives them 2 overhand shuffles and a cut, so hands keep some of a real table's pattern — `+casual-shuffles+` tunes it, see `docs/play-online-and-shuffle-plan.md`), dealing in packets of four (`deal-packets`), the auction (opener must bid ≥16, raises strictly higher, three consecutive passes end it; `#:first-player` rotates the opener), play validation (follow suit; must trump right after calling for the exposure), trick resolution honouring trump-exposure timing (`#:first-leader` rotates the lead), team scoring (`score-game`), and match scoring (`hand-game-points`: +1/−1 under bid 20, +2/−2 from 20; `match-winner` against `+match-target+` 6). No external dependencies; rackunit tests live in its `test` submodule.
+- **`game.rkt`** — Pure game logic: card definitions (`card` prefab struct with name/rank/suit/point; the numeric rank doubles as trick strength J>9>A>10>K>Q>8>7), decks (`fresh-deck` for a match's first hand; after that `gather-tricks` picks up the last hand's tricks and `casual-shuffle` gives them 3 riffles and a cut, see Shuffling below), dealing in packets of four (`deal-packets`), the auction (opener must bid ≥16, raises strictly higher, three consecutive passes end it; `#:first-player` rotates the opener), play validation (follow suit; must trump right after calling for the exposure), trick resolution honouring trump-exposure timing (`#:first-leader` rotates the lead), team scoring (`score-game`), and match scoring (`hand-game-points`: +1/−1 under bid 20, +2/−2 from 20; `match-winner` against `+match-target+` 6). No external dependencies; rackunit tests live in its `test` submodule.
 
-- **`server.rkt`** — WebSocket service with three internal modules:
-  - **User module**: `user` struct (connection, email, hand, comm-channel, pic-url), global `*connected-users*` hash
-  - **Room module**: `game-room` serializable struct (host, name, members), global `*game-rooms*` hash keyed by host email. `*ended-rooms*` remembers, by name and for a day, tables that are gone: `'closed` (`close-room-and-notify!`: the host shut it before a match) or `'finished` (`end-match!`, friends' tables only), so an old invite link can say why. A new table under the same name forgets the entry
-  - **Game module**: orchestrates a whole match per table — hand N's opener/leader is seat (N−1) mod 4, `hand-result` broadcasts game points after every hand, the game thread then blocks until the acting host sends `(next-hand <email>)`, and `match-over` ends it (target 6; the `MATCH-TARGET` env var shortens matches in tests). `match-state` collects each hand's won tricks; the gathered deck is the next hand's deck and rides in the live snapshot (`deck`), so a restored match still deals from it. A dropped player keeps their seat for `RECONNECT-GRACE` seconds (default 45): `connect-user` with the same email rebinds the seat's socket, `(rejoin <email>)` returns a `game-snapshot` built from the live `match-state` shadow the game thread maintains, and `player-disconnected`/`player-reconnected` keep the table informed. A seat lost for good (grace expiry or `(leave-game <email>)`) goes to the abandonment gate while other humans remain: `seat-abandoned` is broadcast and the survivors answer `(replace-with-bot …)` — `convert-to-bot!` re-identifies the seat's shared user struct in place, re-deals it its hand, and re-asks any pending request — or `(close-game …)` → `game-aborted`. The last human leaving (or a dead bot) closes the match. While an email is seated in a running match, `make-room`/`join-room` answer `(error already-in-match)` — a second game on the shared user struct would corrupt both — and the client responds by rejoining the match. Room changes push `(active-rooms …)` to every connected, unseated user so table lists stay live. Spawns threads for long-running game operations, uses Racket channels for async player communication
+- **`server.rkt`** — WebSocket service with four internal modules:
+  - **Outbox module**: each connection's queue of outgoing messages, see Sending below
+  - **User module**: `user` struct (connection, email, hand, comm-channel, pic-url), global `*connected-users*` hash, bots' connections, names, and what each viewer may see of an email
+  - **Room module**: `game-room` struct (host, name, members, target), global `*game-rooms*` hash keyed by host email, who sits where, and the seats held for members who dropped. `*ended-rooms*` remembers, by name and for a day, tables that are gone: `'closed` (`close-room-and-notify!`: the host shut it before a match) or `'finished` (`end-match!`, friends' tables only), so an old invite link can say why. A new table under the same name forgets the entry
+  - **Game module**: orchestrates a whole match per table — hand N's opener/leader is seat (N−1) mod 4, `hand-result` broadcasts game points after every hand, the game thread then blocks until the acting host sends `(next-hand <email>)`, and `match-over` ends it (target 6; the `MATCH-TARGET` env var shortens matches in tests). `match-state` collects each hand's won tricks; the gathered deck is the next hand's deck and rides in the live snapshot (`deck`), so a restored match still deals from it. A dropped player keeps their seat for `RECONNECT-GRACE` seconds (default 45): `connect-user` with the same email rebinds the seat's socket, `(rejoin <email>)` returns a `game-snapshot` built from the live `match-state` shadow the game thread maintains, and `player-disconnected`/`player-reconnected` keep the table informed. A seat lost for good (grace expiry or `(leave-game <email>)`) goes to the abandonment gate while other humans remain: `seat-abandoned` is broadcast and the survivors answer `(replace-with-bot …)` — `convert-to-bot!` re-identifies the seat's shared user struct in place, re-deals it its hand, and re-asks any pending request — or `(close-game …)` → `game-aborted`. The last human leaving (or a dead bot) closes the match; a player alone with bots who only dropped has it paused instead (see The solo pause). While an email is seated in a running match, `make-room`/`join-room` answer `(error already-in-match)` — a second game on the shared user struct would corrupt both — and the client responds by rejoining the match. Room changes push `(active-rooms …)` to every connected, unseated user so table lists stay live. Spawns threads for long-running game operations, uses Racket channels for async player communication
   - **Matchmaking (Play online)**, in the main module after the room helpers: one forming group (Quick only, so one pool). `(find-match <email>)` joins it, `(cancel-search …)` leaves it, `(play-bots-now …)` starts it now; every change pushes `(search-status ((found . n) (names . (…)) (seconds-left . s)))` to each human in it. The wait (constants grouped at the top of the section, each with an env override for tests): first searcher 5 s (`SEARCH-WAIT-ALONE`), or 10 s if anyone searched in the last 300 s (`SEARCH-WAIT-RECENT`, `SEARCH-RECENT-WINDOW`); a join extends it to at least 15 s from then (`SEARCH-WAIT-JOINED`); never past 30 s from the first start (`SEARCH-WAIT-CAP`); four humans start at once. The group's clock thread runs under `*game-custodian*`, and so does the match it starts. `start-online-match` (game module) seats the humans 0, 2, 1, 3 in search order, fills with bots, broadcasts `(room-members <name> <emails> 2)` and runs the match like `start-game`. Online matches never enter `*game-rooms*` (never listed, never joinable) and are marked in `*online-games*`: there a lost seat goes straight to `convert-to-bot!` with no `seat-abandoned` vote (the last human leaving still closes it). The live snapshot carries `(online . #t/#f)` so a restored online match stays online. A searcher whose socket closes is dropped. Every search ends in one anonymous `searches` row.
 
 - **`listener.rkt`** — The door: opens the port and takes WebSocket connections, with the limits below. It sits on
@@ -24,7 +25,7 @@ Six main files with clear responsibilities:
   off). Also `reports` (Android diagnostics) and `searches` (the Play online
   search log: start, wait, humans found, outcome, and the least time left
   when someone joined — no email, name or id; 30 days; `searches.rkt` prints
-  a per-day summary). The core three tables: `live_matches` (one resume row per running match,
+  a per-day summary). The other tables are under Tables below. The core three: `live_matches` (one resume row per running match,
   written before every hand and at each hand's end — a crash resumes at the
   top of the interrupted hand), `matches` (history), `players` (leaderboard;
   keyed on the stable id suffix of the email so renames keep history; bots
@@ -37,7 +38,86 @@ Six main files with clear responsibilities:
   A paused solo match that can't get its bots when its player returns stays paused, and their connection is
   ended, so the app reconnects and asks again.
 
-- **`client.rkt`** — Bot client. `client-lambda` is the AI loop; per-hand memory lives in the `state` struct (hand, known trump, exposure, cards seen, must-trump obligation). The heuristics are pure, unit-tested helpers: `bid-appetite`/`choose-bid` (expected team points ≈ 14 + P/2 from the first four cards, long-suit bonus, never past 21; the opener always bids), `choose-trump-suit` (longest suit, points break ties), and `choose-play` (cheapest sufficient winner, feed a winning partner, dump low value saving tens, ruff rich tricks, call the exposure when void on a worthwhile trick, lead boss cards tracked against `seen`). `simulate-game` runs a full 4-player game for testing.
+- **`client.rkt`** — Bot client. `client-lambda` is the AI loop; per-hand memory lives in the `state` struct (hand, known trump, exposure, cards seen, must-trump obligation). The heuristics are pure, unit-tested helpers: `bid-appetite`/`choose-bid` (expected team points ≈ 14 + P/2 from the first four cards, long-suit bonus, never past 21; the opener always bids), `choose-trump-suit` (longest suit, points break ties), and `choose-play` (cheapest sufficient winner, feed a winning partner, dump low value saving tens, ruff rich tricks, call the exposure when void on a worthwhile trick, lead boss cards tracked against `seen`). `spawn-bot` runs the loop on a thread of its own.
+
+### Shuffling
+
+A match's first hand is dealt from a random deck. After that `casual-shuffle` gives the last hand's tricks 3 riffles and
+a cut (`+casual-shuffles+`). That is as good as random; fewer, or overhand shuffles, leave cards of one trick together, so
+that players see the same cards side by side hand after hand. Measured over 10,000 to 20,000 deals of four cards at a
+time, from tricks played with random legal cards:
+
+| Deck, then a cut | Average longest suit in a hand | A hand gets 3 or 4 cards of a given trick |
+|---|---|---|
+| Random | 3.31 | 16% |
+| Gathered, not shuffled (nor cut) | 4.28 | |
+| 1 riffle | 3.45 | 36% |
+| 2 riffles | 3.33 | 17% |
+| 3 riffles | 3.32 | 16% |
+| 1 overhand shuffle | 3.57 | 48% |
+| 2 overhand shuffles | 3.47 | 35% |
+| 3 overhand shuffles | 3.42 | 28% |
+
+A test in `game.rkt` keeps the last column below 21%. The shuffle the apps draw is only a picture: it shows overhand
+shuffles, and its cards are face down and stand for nothing.
+
+### How long Play online waits
+
+| Situation | Bots fill the table after |
+|---|---|
+| First searcher, nobody else searched in the last 5 minutes | 5 s |
+| First searcher, someone did | 10 s |
+| A second or third player joins | at least 15 s from then |
+| In any case | 30 s from the first searcher's start |
+| Four players | at once |
+
+`searches.rkt` shows when to change this (the command is in `CLAUDE.md`). Make it longer when over 20% or so of the
+searches find someone in the last few seconds of the wait, and shorter when many people press "Play with bots now" before
+the end. If searches come at random, someone else searches within 10 seconds either way in about 5% of cases at 10
+searches an hour, 15% at 30, and 40% at 100.
+
+### The solo pause
+
+When the only human in a match drops and their grace runs out, the match isn't ended: it raises `exn:solo-suspend`, and
+`suspend-match!` lets the bots go and keeps a snapshot, in `*paused-matches*` and as a `live_matches` row with
+`(paused . #t)`. It stays for `SOLO-PAUSE-SECONDS` (6 hours). Meanwhile the player counts as being in a match, so
+`make-room`, `join-room` and `find-match` answer `(error already-in-match)`.
+- `rejoin` wakes it (`resume-paused-match!`) with new bots, from the start of the hand it stopped in, or the next hand
+  when it stopped between two.
+- `leave-game` closes it.
+- A thread (`ensure-pause-sweeper!`) closes the ones whose time is up, and counts each as abandoned.
+- After a restart it goes back into `*paused-matches*`, and no bots are made until the player returns.
+
+### Tables
+
+All are made at the start if they are missing (`+schema+` in `storage.rkt`). A change to them must only add, so that the
+server before can still run on the same file: that is how a release is rolled back.
+
+| Table | A row is | Kept |
+|---|---|---|
+| `live_matches` | a running or paused match, as its snapshot | until it ends |
+| `matches` | a finished match, with its players' emails | for good |
+| `players` | a player's matches played and won, for `get-leaderboard` | for good |
+| `player_names` | a player's name; `chosen` is 1 for one given through `set-name` | for good |
+| `player_keys` | the hash of a player's key | for good |
+| `standings_events` | a hand or a match one human finished, with its points | for good |
+| `standings_totals` | those added up: a player's day (UTC), or all time as day -1 | for good |
+| `sessions_daily` | a player who connected on a day, by platform | for good |
+| `match_events_daily` | a day's matches completed and abandoned, by platform | for good |
+| `searches` | a Play online search, linked to nobody | 30 days |
+| `match_abandonments` | a match that wasn't finished: platform, online or private, target, humans, hand, stage, reason, duration; linked to nobody | 30 days |
+| `reports` | an Android diagnostics report | 30 days, 500 a day at most |
+
+- **Standings:** a hand won is 2 points. A match won is 10 (Quick) or 15 (Classic), and 5 more when at least two humans
+  played. The trigger `count_standings_event` keeps `standings_totals` from every new event, so write only events.
+  `standings` reads the totals: "this week" is the last 7 days, whole days from the totals and the first part of one from
+  the events. Only named players with points are listed.
+- **Abandonments:** the reason is `leave`, `disconnect-timeout`, `pause-expired`, `bot-died` or `other`.
+  `abandonments.rkt` prints a summary per day.
+- **Ops metrics:** `(ops-metrics "<token>")` answers the Corroded Ops dashboard with JSON: players per day, week and month
+  and matches completed, for the website and Android, the last day's diagnostics reports, connections, matches running or
+  paused, uptime and memory (`ops-metrics-json`). The token is `OPS_METRICS_TOKEN`; without it set, the answer is always
+  `(error unauthorized)`.
 
 ### Concurrency Model
 
@@ -63,9 +143,21 @@ search clock. Regression coverage: the host-at-gate scenario in tests.rkt.
 
 **One seat per player:** a player is at one table, in the search, or in one match.
 Whatever decides that (make, join, leave, kick, a dropped connection, `find-match`,
-the start of a match) runs under `with-seating-lock`, because messages are answered
-on separate threads. Take it before the search lock, never inside it, and don't wait
-for anything (a bot connecting, say) while holding it.
+the start of a friends' match) runs under `with-seating-lock`, because messages are
+answered on separate threads. Don't wait for anything (a bot connecting, say) while
+holding it.
+The one exception is the start of an online match, which the search's clock or
+`play-bots-now` sets off under the search lock alone. `reserve-online-match!` marks
+its humans as playing before that lock is let go, so `make-room` and `join-room`, which
+first take the player out of the search, look once more whether they are in a match.
+
+**Lock order:** the seating lock comes first. While holding it, code may take the search,
+join, users or paused lock, or send (which takes `*told-lock*`). The join lock may take
+the paused one, and the search and vote locks may send. Nothing that holds another lock
+takes the seating lock, and nothing is taken while holding the users, paused or told
+lock. `*unproven-lock*`, `*probe-lock*` and `*unsaved-keys-lock*` are held only around
+their own data, the last also while asking the first. They are plain semaphores: a
+thread that takes one it already holds waits for ever.
 
 **Sending:** never call `ws-send!` on a player's connection. `send-datum`, or
 `send-message!` for a bare connection, puts the message in that connection's
@@ -106,15 +198,104 @@ into them (a table's name holds its host's). What the logs call a player or a ta
 
 ### Message Protocol
 
-All communication uses s-expressions over WebSocket text frames:
-- Requests: `(symbol arg1 arg2 ...)` — e.g., `(connect-user "email" "pic-url" "key")`
+Every message is one s-expression in a WebSocket text frame. `dispatch` checks who sent it and `answer-message`
+(`server.rkt`) answers it. The two lists below are complete; keep them so. Then come the parts that need explaining.
+
+- `<email>` in a request is the sender's own.
+- Seats are 0 to 3 in the order of the member list; 0 and 2 are partners ("evens"), and so are 1 and 3 ("odds").
+- A field that holds a list, `(members . (a b))` here, goes over the wire as `(members a b)`: that is the same thing.
+- A card is `#s(card jack 7 heart 3)`: name, strength, suit, points. Suits are `club`, `diamond`, `heart` and `spade`.
+- An answer goes to the sender alone. Every request can also be answered `(error not-your-player)` or
+  `(error user-not-connected)` when it names a player, `(error invalid-message)` when it can't be read, or
+  `(error "<text>")` when handling it failed.
+
+#### What a client sends
+
+| Message | Answer |
+|---|---|
+| `(client-hello <platform> <version>)`: `"web"` or `"android"`, first on a connection | `(protocol-ok <version>)`, or `(update-required <lowest version>)` |
+| `(set-name "<typed>")` | `(name-set "<name>")` |
+| `(connect-user <email> <pic-url> [<key>])` | `user-connected` or `user-reconnected`; errors `wrong-player-key`, `too-many-players`, `not-your-player`, `already-in-match`, `user-not-connected` |
+| `(make-room <email> <name> [<target>])`: a target from 1 to 10, else 6 | `room-created`, or `(done)` for the sender's own table (`room-created` was pushed before it); errors `already-in-match`, `user-not-connected` |
+| `(join-room <name> <email>)` | `room-joined`; errors `no-such-room`, `room-full`, `already-in-match`, `user-not-connected` |
+| `(leave-room <name> <email>)`: a host closes the table | `room-left`; errors `no-such-room`, `not-a-member` |
+| `(kick-from-room <name> <email> <member>)`: host only | `user-kicked`; errors `not-host`, `no-such-room`, `not-a-member`, `cannot-kick-host` |
+| `(add-bot-to-room <name> [<seat>])`: host only | `bot-added`, `(seat-taken)`; errors `room-full`, `not-host` |
+| `(room-status <name>)`: needs no player | `(room-status <name> <state> <seated> <target>)` |
+| `(get-active-rooms)`: needs no player | `(active-rooms (((host . <email>) (name . <name>) (members . (<email> …)) (target . n)) …))`, waiting tables only |
+| `(start-game <name>)`: host only | `(game-started)` at once, then `(start-game-failed <why> [(<away email> …)])` if it can't: `room-not-ready` or `game-already-started`; error `not-host` |
+| `(put-bid <email> <number or pass>)` | `(done)`; if the bid isn't allowed, `(error invalid-bid)` or `(error must-open-bid)` follows |
+| `(selected-trump <email> <suit>)` | `(done)` |
+| `(card-played <email> <card or expose-trump>)` | `(done)`; if it isn't allowed, `(error invalid-card)`, `(error invalid-expose)` or `(error must-play-trump)` follows, and the request is sent again |
+| `(turn-seen <email>)` | `(done)` |
+| `(next-hand <email>)`: the acting host's counts, others' are ignored | `(done)` |
+| `(replace-with-bot <email>)`, `(close-game <email>)`: votes on a lost seat | `(done)` |
+| `(leave-game <email>)` | `(leaving)`, or `not-in-a-game` |
+| `(rejoin <email>)`, after `connect-user` | `(game-snapshot <fields>)`, `(done)` when the snapshot and a vote were pushed instead, `(no-running-game)`, `(no-running-game replaced)`, or `(error match-not-ready)` and the end of the connection |
+| `(emote <email> <id>)`: `nice`, `ouch`, `wow`, `think`, `laugh` or `fire` | `emote-sent`, `emote-throttled` (under 200 ms after the last), `invalid-emote`, `not-in-a-game` |
+| `(find-match <email>)` | `searching`; errors `already-searching`, `already-in-match`, `user-not-connected` |
+| `(cancel-search <email>)` | `search-cancelled` |
+| `(play-bots-now <email>)` | `match-starting`, or `not-searching` |
+| `(get-standings <email> [week or all])`: needs no player | `(standings ((window . …) (you . <fields>) (rows . (<fields> …))))`. `you` has figures only for the connection's own player |
+| `(get-leaderboard)`: for Android 0.1 to 0.4 | `(leaderboard ((<name> <played> <won>) …))` |
+| `(diagnostics "<json>")`: needs no player | `(done)`, or `(error report-refused)` |
+| `(ops-metrics "<token>")` | `(ops-metrics-ok "<json>")`, or `(error unauthorized)` |
+| `(ping)` | `pong` |
+| anything else | `invalid-request` |
+
+#### What the server sends by itself
+
+| Message | To whom, and when |
+|---|---|
+| `(active-rooms …)` | Every connected player who isn't at a table or in a match, when a table changes. Only Android 0.1 uses it |
+| `(player-names ((<email> "<name>") …))` | A connection that sent `set-name`, before the first message with that email and when the name changes |
+| `(session-replaced)` | A player's old connection, when a newer one takes over |
+| `(table-name <name>)` | The host, before `room-created`, when the table isn't called what they asked for |
+| `(room-members <name> <emails> <target> [<seats> [<away emails>]])` | A waiting table, at each change. `seats` is four emails by seat, `""` for an empty one. At the start of a match it comes without `seats`, and the emails are in seat order |
+| `(room-closed <name>)` | The guests, when the host closes the table |
+| `(removed-from-room <name>)` | A player the host removed |
+| `(search-status ((found . n) (names . (…)) (members . (…)) (seconds-left . s)))` | Everyone in the search, at each change |
+| `search-cancelled` | A searcher who sat down at a table instead, or whose match couldn't start |
+| `(hand <email> <cards>)` | That player: four cards, twice a hand |
+| `(turn <seat>)`, `(turn-timer <seat> <seconds>)` | The match: whose turn it is, and how long they have |
+| `(request-bid <lowest>)` | The player whose turn it is |
+| `(bid-placed <seat> <number or pass>)` | The match |
+| `(choose-trump)` | The highest bidder |
+| `(trump-selected [<suit>])` | The match; only the bidder's has the suit |
+| `(bid-result (<bid> . <seat>))` | The match, when the trump is chosen |
+| `(play-card (cards-played . (<card> …)) (game-state . ((trump-suit . <suit or #f>) (first-suit . <suit or #f>))))` | The player whose turn it is. The trump is `#f` until it is shown |
+| `(played <seat> <card>)`, `(played <seat> expose-trump <suit>)` | The match |
+| `(timed-out <seat>)` | The match, before what the server did for that player |
+| `(points-won #hash((<seat> . <points>) …))` | The match, after the last trick |
+| `(hand-result ((hand . n) (bidder . <seat>) (bid . n) (made . #t) (delta . n) (evens . n) (odds . n) (target . n) (hands-won . …)))` | The match. `delta` is what the bidder's team gained or lost |
+| `(match-over ((winner . evens) (evens . n) (odds . n) (hands . n) (hands-won . …)))` | The match |
+| `(game-aborted <name>)` | The match, when it closes without a winner |
+| `(player-disconnected <email> <seconds>)`, `(player-reconnected <email>)` | The table or match. The seconds are how long the seat is kept |
+| `(seat-abandoned <seat> <email>)`, `(seat-replaced <seat> <email> <emails>)` | The match: a vote opens, and what closes it. Online there is no vote, only `seat-replaced` |
+| `(emote-played <seat> <id>)` | The match |
+| `(game-snapshot <fields>)` | A player whose trump the server chose, when their app is older than protocol 3. Otherwise it answers `rejoin` |
+
+A snapshot's fields are `room`, `members`, `your-seat`, `hand-number`, `evens`, `odds`, `target`, `hands-won`, `stage`
+(`bidding`, `choosing-trump`, `playing`, `between-hands`), `high-bid`, `bid-result`, `trump` (`#f` unless it is shown or
+the player's own), `trump-exposed`, `your-hand`, `trick-leader`, `trick`, `points`, `tricks`, `last-result`, `awaiting` (a
+seat), `turn-ends-in`, `next-hand-in`, `vote` and `request` (what this player is being asked, as it was sent). Clients
+ignore a field they don't know, so adding one is safe.
+
+#### Protocol versions
+
+`client-hello` carries the version a client speaks. The website and Android 0.8 send 3, Android 0.3 to 0.7 sent 2, and
+Android 0.1 and 0.2 and the website before 3 sent 1. The server uses it for this alone:
+- below `MIN-CLIENT-PROTOCOL` (1) the answer is `update-required`. Raise that only when a change would break the apps
+  already installed. Above 1 it also turns away tabs of the old website that are still open;
+- Android below 2 isn't timed;
+- below 3, a client is sent a snapshot to learn the trump the server chose for it.
+
+#### In more detail
+
 - Table names are unique among open tables and running matches. When `make-room` asks for one that's taken, the
   host is sent `(table-name "<name> (2)")` before `room-created`. Apps that don't know this message still work:
   `name-table` takes the name they asked for as their own table's, and a link with that name opens the table
   when no other has it.
-- Responses: symbols or lists — e.g., `'room-created`, `(room-members ...)`
-- Dispatch in `server.rkt` uses `case` on the leading symbol
-- User-scoped messages include email as first argument
 - **Who sees whose email:** only its owner. Everyone else gets a stand-in of the same shape (`public-email`:
   the name, then six characters from a secret made at each start), which is good for the avatar colour and for
   `kick-from-room`, and nothing else. `datum-for` swaps them in for every push and reply, so **a new message that
@@ -219,6 +400,6 @@ All communication uses s-expressions over WebSocket text frames:
   from `legal-plays` (`game.rkt`, which honours the must-trump rule after a call), broadcasts
   `(timed-out <seat>)` and then the usual `played`. Everyone is timed, for bids and the trump too, except
   players whose `client-hello` said `android` with a protocol before 2 (0.2 and older): that app can't show
-  what was done for it. The website says protocol 1 and is timed.
+  what was done for it.
 - `(diagnostics "<json>")` from the Android app goes to the `reports` table, kept 30 days, and is never
   logged whole. It needs no user. See `android/README.md`, "Diagnostics".
