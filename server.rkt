@@ -118,7 +118,7 @@
   (detached
    (λ ()
      (sync finished (thread-dead-evt reader))
-     (unless (bot-name? (connection-player c)) ; many, and never news
+     (unless (bot-email? (connection-player c)) ; many, and never news
        (displayln (format "connection closed: ~a" (log-name (connection-player c)))))
      ;; a peer that has stopped reading would hold the goodbye up for good
      (let ((goodbye (thread (λ () (ws-close! c)))))
@@ -281,7 +281,6 @@
            forget-if-gone!
            connection-replaced?
            users-with-connection
-           bot-name?
            public-email
            public-slug
            log-name
@@ -314,7 +313,7 @@
   (require racket/async-channel)
   (require racket/random)
   (require (only-in file/sha1 bytes->hex-string))
-  (require (only-in "./storage.rkt" email->player-id email->player-name
+  (require (only-in "./storage.rkt" email->player-id email->player-name email=? bot-email?
                     display-player-name chosen-player-name save-player-name!))
   (require "./names.rkt")
   (require (submod ".." outbox))
@@ -330,6 +329,10 @@
   ;; comm => async channel for game messages (puts never block the listener)
   (struct user ([connection #:mutable] [email #:mutable] [hand #:mutable] comm pic-url))
 
+  ;; Keyed by the email as it came, a string or a symbol, like *gone-since*,
+  ;; *leavers* and *last-emote*; most other tables take it as a string. The apps
+  ;; always send strings. Look up with the email in the user struct, as an equal
+  ;; one of the other kind (email=?) finds nothing.
   (define *connected-users* (make-hash))
   ;; email (a string) -> what their app said it runs on. This and *user-protocols*
   ;; keep their entry when the player goes, so they grow by one small entry a
@@ -381,7 +384,7 @@
            (existing
             (let ((old (user-connection existing)))
               (set-user-connection! existing connection)
-              (unless (or (eq? old connection) (bot-name? email))
+              (unless (or (eq? old connection) (bot-email? email))
                 (hash-set! *replaced-connections* old (email->player-id email))
                 (unless (ws-conn-closed? old)
                   (send-message! old '(session-replaced)))))
@@ -446,7 +449,7 @@
   (define *called* (make-hash))
 
   (define (call-player! email called)
-    (if (equal? (format "~a" email) (format "~a" called))
+    (if (email=? email called)
         (hash-remove! *called* (format "~a" email))
         (hash-set! *called* (format "~a" email) (cons email called))))
 
@@ -457,7 +460,7 @@
       ((cons email called)
        #:when (and (list? message) (not (memq (car message) '(connect-user get-standings))))
        (for/list ((part message))
-         (if (and (or (string? part) (symbol? part)) (equal? (format "~a" part) (format "~a" called)))
+         (if (and (or (string? part) (symbol? part)) (email=? part called))
              email
              part)))
       (_ message)))
@@ -467,11 +470,8 @@
     (filter (λ (u) (eq? (user-connection u) connection))
             (hash-values *connected-users*)))
 
-  (define (bot-name? email)
-    (regexp-match? #rx"^bot-[0-9]+$" (format "~a" email)))
-
   (define (bot-user? u)
-    (bot-name? (user-email u)))
+    (bot-email? (user-email u)))
 
   ;; Knowing a player's email is halfway to being them, above all in apps that
   ;; send no key, so only its owner is ever sent it. Everyone else gets a
@@ -499,7 +499,7 @@
     (if (reserved-name? slug) "player" slug))
 
   (define (public-email email)
-    (if (bot-name? email)
+    (if (bot-email? email)
         email
         (format "~a-~a@game.local"
                 (public-slug email)
@@ -510,7 +510,7 @@
   (define (log-name email)
     (cond
       ((not email) "nobody yet")
-      ((bot-name? email) (format "~a" email))
+      ((bot-email? email) (format "~a" email))
       (else (format "player ~a" (masked-id (email->player-id email))))))
 
   ;; how the logs name a table: the apps put the host's name in its own
@@ -544,7 +544,7 @@
   (define (email-for viewer email)
     (cond
       ((equal? email "") email)
-      ((and viewer (equal? (format "~a" viewer) (format "~a" email)))
+      ((and viewer (email=? viewer email))
        (cdr (hash-ref *called* (format "~a" email) (cons email email))))
       (else (public-email email))))
 
@@ -626,7 +626,7 @@
        (when so-far
          (when (> (hash-count (told-names so-far)) +told-limit+) (hash-clear! (told-names so-far)))
          (send-names! connection so-far
-                      (filter-not (λ (email) (or (equal? email "") (bot-name? email)))
+                      (filter-not (λ (email) (or (equal? email "") (bot-email? email)))
                                   (remove-duplicates (reverse emails)))))
        (send-message! connection seen))))
 
@@ -821,6 +821,7 @@
   (require (submod ".." outbox))
   (require (submod ".." user))
   (require "./names.rkt")
+  (require (only-in "./storage.rkt" email=?))
   
   (provide with-seating-lock
            hold-seat!
@@ -956,7 +957,7 @@
     (define (taken? name)
       (or (in-a-match? name)
           (let ((room (find-room-by-name name)))
-            (and room (not (same-email? host-email (user-email (game-room-host room))))))))
+            (and room (not (email=? host-email (user-email (game-room-host room))))))))
     (let try ((candidate name) (n 2))
       (cond
         ((not (taken? candidate)) candidate)
@@ -967,8 +968,6 @@
   ;; the name a host asked for, without the number it may have been given
   (define (asked-name name)
     (regexp-replace #px" \\(\\d+\\)$" (format "~a" name) ""))
-
-  (define (same-email? a b) (equal? (format "~a" a) (format "~a" b)))
 
   ;; the open table a player means by this name: apps from before tables were
   ;; numbered, and links they made, only know the name that was asked for
@@ -1163,11 +1162,10 @@
 
   ;; every room a user (by email, symbol or string) is currently seated in
   (define (rooms-with-member email)
-    (define (same? a b) (equal? (format "~a" a) (format "~a" b)))
     (filter (λ (room)
               (match room
                 ((game-room _ _ members _)
-                 (findf (λ (m) (same? (user-email m) email)) members))))
+                 (findf (λ (m) (email=? (user-email m) email)) members))))
             (hash-values *game-rooms*))))
 
 
@@ -1269,9 +1267,6 @@
 
   (define (email-key e)
     (format "~a" e))
-
-  (define (email=? a b)
-    (equal? (email-key a) (email-key b)))
 
   (struct exn:solo-suspend exn:fail (email) #:transparent)
   (struct exn:match-abort exn:fail (reason email) #:transparent)
@@ -2710,9 +2705,6 @@
 (require "./names.rkt")
 (require "./storage.rkt")
 
-(define (email=? a b)
-  (equal? (format "~a" a) (format "~a" b)))
-
 (define (find-member room email)
   (match room
     ((game-room _ _ members _)
@@ -3453,7 +3445,7 @@
   (when player (name-player! player name)))
 
 (define (connect-player! connection email pic-url key)
-  (unless (and (name? email) (bot-name? email)) (sync *open-to-players*))
+  (unless (and (name? email) (bot-email? email)) (sync *open-to-players*))
   (define already (connection-player connection))
   (define new-name? (and already (name? email)
                          (not (email=? email already))
@@ -3464,7 +3456,7 @@
           ((ws-conn-closed? connection) 'gone)
           ((and new-name? (not (same-player? connection email))) 'someone-else)
           ((and new-name? (user-in-running-game? already)) 'in-match)
-          ((bot-name? email) (if (equal? key bot-key) 'ok 'refused))
+          ((bot-email? email) (if (equal? key bot-key) 'ok 'refused))
           (else
            (claim-player-id! email key
                              #:allow-unproven?
@@ -3473,9 +3465,9 @@
                                                    (email->player-id email))))))
     ((ok)
      (when new-name? (forget-old-name! connection already))
-     (when (bot-name? email) (unlimited-rate! connection))
+     (when (bot-email? email) (unlimited-rate! connection))
      (cond
-       ((bot-name? email) (seat-connection! connection email email pic-url))
+       ((bot-email? email) (seat-connection! connection email email pic-url))
        (else
         (define result
           (with-seating-lock

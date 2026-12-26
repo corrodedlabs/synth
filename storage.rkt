@@ -22,6 +22,8 @@
          standings
          email->player-id
          email->player-name
+         email=?
+         bot-email?
          claim-player-id!
          display-player-name
          save-player-name!
@@ -70,6 +72,11 @@
     (match (regexp-match #rx"^(.*)-[a-z0-9]+@game\\.local$" s)
       ((list _ name) name)
       (_ s))))
+
+;; the same email, whether it came as a string or, as tests and bots have it, a
+;; symbol
+(define (email=? a b)
+  (equal? (format "~a" a) (format "~a" b)))
 
 (define (bot-email? email)
   (regexp-match? #rx"^bot-[0-9]+$" (format "~a" email)))

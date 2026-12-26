@@ -240,9 +240,6 @@
 (define (status-ref status key)
   (cdr (assq key (cadr status))))
 
-(define (bot-email? email)
-  (regexp-match? #rx"^bot-[0-9]+$" (format "~a" email)))
-
 (define-test-suite game-tests
   (around
    ;; start server before tests; a short reconnect grace keeps the
