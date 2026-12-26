@@ -334,6 +334,7 @@
   ;; always send strings. Look up with the email in the user struct, as an equal
   ;; one of the other kind (email=?) finds nothing.
   (define *connected-users* (make-hash))
+
   ;; email (a string) -> what their app said it runs on. This and *user-protocols*
   ;; keep their entry when the player goes, so they grow by one small entry a
   ;; player until the next restart; every connection sets them again.
