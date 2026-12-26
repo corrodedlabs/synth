@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.SystemClock
+import android.view.inputmethod.InputMethodManager
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -84,6 +85,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -154,6 +156,14 @@ fun GameScreens(controller: GameController, backLayers: BackLayers, shareInvite:
     var showingHelp by rememberSaveable { mutableStateOf(false) }
     val phase = controller.uiModel.phase
     val standings = controller.standings
+
+    // A keyboard that is up while the window changes size (a fold, a split screen) outlives the name box, and would
+    // stay over the search and the bids. Compose can't put it away: the box it was for is gone.
+    val view = LocalView.current
+    val started = phase != GamePhase.IDLE
+    LaunchedEffect(started) {
+        if (started) view.context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(view.windowToken, 0)
+    }
 
     // The seats, notes and panels are laid out around a size of type, and past this they run into each other.
     val density = LocalDensity.current
