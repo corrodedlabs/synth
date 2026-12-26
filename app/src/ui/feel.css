@@ -1650,18 +1650,6 @@ input {
 .reduce-motion .ks-brush-path {
   stroke-dashoffset: 0 !important;
 }
-#result-pts {
-  display: inline-block;
-  margin-top: 2px;
-  padding: 2px 10px;
-  border-radius: 999px;
-  font-size: 14px;
-  font-weight: 600;
-  letter-spacing: 0.3px;
-  color: #705421;
-  background: rgba(133, 104, 50, 0.14);
-  border: 1px solid rgba(133, 104, 50, 0.42);
-}
 .name-claim {
   display: flex;
   align-items: center;
@@ -1718,25 +1706,6 @@ input {
   font-size: 18px;
   font-style: italic;
   opacity: 0.65;
-}
-#result-team {
-  display: flex;
-  gap: 6px;
-}
-.team-ring {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 96px;
-  height: 96px;
-  background: url("/textures/enso.webp") center / contain no-repeat;
-  font-size: 38px;
-  line-height: 1;
-}
-.team-ring.human {
-  font-weight: 600;
-  font-size: 34px;
-  color: var(--red);
 }
 
 /* ----------------------------------------------------- the home table */
@@ -2872,11 +2841,6 @@ input {
   #result-panel .seal.big {
     font-size: 58px;
   }
-  .team-ring {
-    width: 84px;
-    height: 84px;
-    font-size: 32px;
-  }
   #result-title {
     font-size: 42px;
   }
@@ -3233,7 +3197,7 @@ input {
     font-size: 44px;
     padding: 9px 16px 11px;
   }
-  #result-panel > :not(.seal):not(#result-team):not(#kintsugi-hero):not(#kintsugi-fx) {
+  #result-panel > :not(.seal):not(#kintsugi-hero):not(#kintsugi-fx) {
     grid-column: 2;
   }
   #kintsugi-hero {
@@ -3241,14 +3205,6 @@ input {
     grid-row: 1 / span 5;
     transform: scale(0.72);
     margin: -34px -26px;
-  }
-  #result-team {
-    grid-row: 1 / span 2;
-  }
-  .team-ring {
-    width: 62px;
-    height: 62px;
-    font-size: 24px;
   }
   #result-panel.match #result-seal {
     grid-row: 3 / span 2;
@@ -3536,11 +3492,6 @@ input {
     max-height: calc(100 * var(--vh) - 60px);
     padding: 12px 14px;
     gap: 6px;
-  }
-  .team-ring {
-    width: 64px;
-    height: 64px;
-    font-size: 26px;
   }
   #result-title {
     font-size: 32px;

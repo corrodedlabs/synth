@@ -225,7 +225,6 @@ export class UiOverlay {
   private resultTitle = element("result-title");
   private resultDetail = element("result-detail");
   private resultDelta = element("result-delta");
-  private resultPts = element("result-pts");
   private resultStandings = element("result-standings");
   private resultClaim = element("result-claim") as HTMLFormElement;
   private resultClaimInput = element("result-claim-input") as HTMLInputElement;
@@ -267,7 +266,6 @@ export class UiOverlay {
   private homeFan = element("home-fan");
   private resultSeal = element("result-seal");
   private resultNote = element("result-note");
-  private resultTeam = element("result-team");
   private bidChips = element("bid-chips");
   private lobbyControls = element("lobby-controls");
   private scoreDisplay = element("score-display");
@@ -1427,7 +1425,6 @@ export class UiOverlay {
     this.uiLayer.classList.remove("match-over-up");
     this.hide(this.kintsugiHero);
     this.hide(this.kintsugiFx);
-    this.hide(this.resultTeam);
     this.hide(this.resultTitle);
     this.show(this.resultSeal);
     this.show(this.resultDetail);
@@ -1437,8 +1434,6 @@ export class UiOverlay {
     this.resultDelta.textContent = copy.points ?? "";
     this.resultDelta.classList.toggle("hidden", copy.points === null);
     this.resultNote.textContent = note;
-    this.resultPts.textContent = "";
-    this.hide(this.resultPts);
     this.hide(this.resultStandings);
     this.hide(this.resultClaim);
     this.hide(this.resultClaimSaved);
@@ -1474,8 +1469,7 @@ export class UiOverlay {
     this.resultPanel.classList.add("match");
     this.uiLayer.classList.add("match-over-up");
 
-    // Hide between-hand elements; keep DOM nodes intact for layout tests
-    this.hide(this.resultTeam);
+    // what the result between hands shows
     this.hide(this.resultSeal);
     this.resultDetail.textContent = "";
     this.hide(this.resultDetail);
@@ -1552,9 +1546,6 @@ export class UiOverlay {
 
     this.resultTitle.textContent = weWon ? "You Win" : "Match Lost";
     this.show(this.resultTitle);
-
-    this.resultPts.textContent = "";
-    this.hide(this.resultPts);
 
     this.hide(this.resultClaimSaved);
     if (unnamed) {
@@ -1780,7 +1771,6 @@ export class UiOverlay {
   updateMatchOverStandings(data: StandingsData, earnedPts: number) {
     if (!this.resultPanel.classList.contains("match")) return;
     const card = matchStandingsCard(data, earnedPts);
-    this.hide(this.resultPts);
     if (card.named) {
       this.hide(this.resultClaim);
       this.hide(this.resultClaimSaved);
