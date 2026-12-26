@@ -456,6 +456,21 @@ class GameSessionTest {
     }
 
     @Test
+    fun `cancelling a search that waited for the last match leaves no note behind`() = runTest {
+        val h = leftOffline { seatedAtTwo(it) }
+        h.session.findMatch("Asha")
+        settle()
+        h.socket.receive("user-reconnected", "(leaving)")
+        settle(CONNECT_BEAT_MS)
+        h.socket.receive("(error already-in-match)")
+        settle()
+        assertEquals("Leaving your last match…", h.statuses.last())
+        h.session.cancelSearch()
+        assertEquals(GamePhase.IDLE, h.state.phase)
+        assertEquals("", h.statuses.last())
+    }
+
+    @Test
     fun `a server-ended search returns to the start screen`() = runTest {
         val h = harness()
         h.session.findMatch("Asha")
@@ -1012,6 +1027,19 @@ class GameSessionTest {
     }
 
     @Test
+    fun `an answer that came after the match leaves its result up`() = runTest {
+        val h = harness()
+        seatedAtTwo(h)
+        // a card we asked the server about, just as the match ended
+        h.socket.receive("(match-over ((winner . evens) (evens . 6) (odds . 0) (hands . 7)))", "(no-running-game)")
+        settle()
+        assertEquals(GamePhase.FINISHED, h.state.phase)
+        assertEquals(MatchSide.US, h.state.matchWinner)
+        assertFalse("That match has ended." in h.statuses)
+        assertFalse(h.socket.closed)
+    }
+
+    @Test
     fun `a drop with no match in progress does not retry`() = runTest {
         val h = harness()
         h.session.findMatch("Asha")
@@ -1548,6 +1576,22 @@ class GameSessionTest {
         settle()
         assertEquals("Your table closed while you were away. Open a new one to play.", host.statuses.last())
         assertEquals(emptyList(), host.refusals)
+    }
+
+    @Test
+    fun `our own closed table is known by its tag, whatever we are called now`() = runTest {
+        val h = harness()
+        h.session.createTable("Asha")
+        settle(CONNECT_BEAT_MS)
+        h.socket.receive("room-created")
+        settle()
+        h.session.rename("Birju")
+        h.session.dropConnection()
+        settle(REJOIN_RETRY_MS + CONNECT_BEAT_MS)
+        h.socket.receive("(error no-such-room)")
+        settle()
+        assertEquals("Your table closed while you were away. Open a new one to play.", h.statuses.last())
+        assertEquals(emptyList(), h.refusals)
     }
 
     @Test

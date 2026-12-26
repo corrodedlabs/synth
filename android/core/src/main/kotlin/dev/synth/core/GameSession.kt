@@ -625,6 +625,7 @@ class GameSession(
     fun cancelSearch() {
         if (socket == null || !searching) return
         searching = false
+        callbacks.status("")
         send(ClientCommand.CancelSearch(email))
         callbacks.dispatch(GameAction.SearchEnded)
     }
@@ -1487,6 +1488,8 @@ class GameSession(
             is ServerEvent.Standings -> callbacks.standings(event.standings)
 
             is ServerEvent.NoRunningGame -> {
+                // asked about a card just as the match ended: its result is up, and stays
+                if (callbacks.getModel().phase == GamePhase.FINISHED) return false
                 // the match we tried to rejoin is gone — back to a fresh start
                 store.activeMatch = null
                 callbacks.status(
@@ -1674,7 +1677,7 @@ class GameSession(
         if (!inRoom && (match == "no-such-room" || match == "room-full")) {
             val refused = joinedRoomName
             store.lobby = null
-            val ownTable = pendingIntent == SessionIntent.RETURN && refused?.startsWith(roomName) == true
+            val ownTable = pendingIntent == SessionIntent.RETURN && refused?.contains("#${persistentTableTag()}") == true
             if (ownTable) callbacks.status("Your table closed while you were away. Open a new one to play.")
             goIdle()
             if (refused != null && !ownTable) callbacks.joinRefused(refused)
