@@ -4,8 +4,8 @@ import { CARD_CORNER, CARD_HEIGHT, CARD_WIDTH } from '../game/CardShape';
 /**
  * ZenCardTextures - Loads and slices the zen sprite sheet for card textures
  *
- * Sprite sheet layout (8x4 grid):
- * - Columns (ranks): J, 9, A, 10, K, Q, 8, 7
+ * Sprite sheet layout (10x4 grid):
+ * - Columns (ranks): see RANK_ORDER, and RANK_ORDER_SPADES for the last row
  * - Rows (suits): hearts, diamonds, clubs, spades
  */
 export class ZenCardTextures {
@@ -113,8 +113,7 @@ export class ZenCardTextures {
         // Skip suit symbol cells (null entries in RANK_ORDER)
         if (rank === null) continue;
 
-        // Normalize rank key (9b -> 9 for second 9 column, J* -> painted J)
-        const rankKey = rank === '9b' ? '9' : rank === 'J*' ? 'J' : rank;
+        const rankKey = rank === 'J*' ? 'J' : rank; // see RANK_ORDER_SPADES
         const key = `${suit}-${rankKey}`;
         
         // Create canvas and slice the card (excluding borders)

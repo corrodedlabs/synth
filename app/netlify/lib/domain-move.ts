@@ -13,7 +13,7 @@ export const OLD_HOSTS = ["respawnfi.com", "www.respawnfi.com"];
 
 export type Move = { redirect: string } | "pass";
 
-export function domainMove(url: URL, _userAgent = ""): Move {
+export function domainMove(url: URL): Move {
   if (!OLD_HOSTS.includes(url.hostname)) return "pass";
   if (url.pathname.startsWith("/.well-known/")) return "pass";
   return { redirect: `${NEW_ORIGIN}${url.pathname}${url.search}` };

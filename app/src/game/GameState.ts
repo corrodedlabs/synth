@@ -9,7 +9,6 @@ import { ZenCardTextures } from "../utils/ZenCardTextures";
 import { GameFeel } from "../ui/GameFeel";
 import {
   bidderDelta,
-  bustReasonNote,
   countHumanMembers,
   handResultCopy,
   isMatchDecided,
@@ -46,14 +45,14 @@ import {
 } from "./GameModel";
 import { abandonStoredMatch, checkTable, GameSession, storedActiveMatch, storedPlayerName } from "./GameSession";
 import type { SessionPlace } from "./GameSession";
-import { playingInAnotherTab, rememberLobby, storedLobby } from "./seatMemory";
+import { ARRANGEMENT_KEY, playingInAnotherTab, rememberLobby, storedLobby } from "./seatMemory";
 import type { StandingsWindow } from "../net/protocol";
 import { Hand } from "./Hand";
 import { mockGameProgram } from "./MockGameProgram";
 import { GamePacing } from "./GamePacing";
 import type { GamePacingProfile } from "./GamePacing";
 import { PlayArea } from "./PlayArea";
-import { objectScreenBounds, objectScreenHull, responsiveTableLayout, screenPointOnPlane } from "./TableLayout";
+import { isShortLandscape, objectScreenBounds, objectScreenHull, responsiveTableLayout, screenPointOnPlane } from "./TableLayout";
 import type { OpponentSeat, ResponsiveTableLayout, ScreenPoint } from "./TableLayout";
 
 // The last seconds of our turn show beside "Your turn"; before then the clock stays out of the way.
@@ -125,8 +124,6 @@ export class GameState {
   private heldTrump: HudTrump | null = null;
   // Trump has been chosen this hand, whether or not we know what it is.
   private trumpPlaced = false;
-  // How the deciding hand went, for the match-over panel.
-  private finalHandLine = "";
   private hudValues = { score: 0, theirScore: 0, tricks: 0, theirTricks: 0, matchUs: 0, matchThem: 0 };
   private scoreTween: TWEEN.Tween<typeof this.hudValues> | null = null;
   private raiseHintShown = false;
@@ -169,7 +166,6 @@ export class GameState {
 
     this.dragControls = new DragControls(
       this.sceneManager.camera,
-      this.sceneManager.scene,
       this.sceneManager.domElement,
       this.hand,
       {
@@ -225,8 +221,7 @@ export class GameState {
       onGoHome: () => window.location.reload(),
       onPlayAgain: () => {
         const name = this.ui.currentPlayerName() || this.session?.displayName || "Player";
-        this.session?.destroy();
-        this.session = null;
+        this.endSession();
         this.dispatch({ _tag: "RoomLeft" });
         this.playOnline(name);
       },
@@ -336,7 +331,7 @@ export class GameState {
     const fanTop = this.hand.fanScreenExtent(canvas, 8).top;
     const raisedTop = this.hand.raisedTop(canvas);
     const { width, height } = base.viewport;
-    const sidesEnd = height <= 550 && width > height ? raisedTop - REVEAL_BAND : Infinity;
+    const sidesEnd = isShortLandscape(width, height) ? raisedTop - REVEAL_BAND : Infinity;
     let layout = base;
     // A card's size on screen depends on where it lies, so settle it twice.
     for (let pass = 0; pass < 2; pass++) {
@@ -548,7 +543,6 @@ export class GameState {
     this.ui.keepOffCards();
   }
 
-  // "You" for ourselves, the real player name (set at deal time) otherwise.
   // Who the bid to beat belongs to, for the bid panel to name. Display only: the server sets the minimum.
   private bidHolder(): { name: string; partner: boolean } | null {
     const holder = this.model.highBidder;
@@ -556,7 +550,7 @@ export class GameState {
     return { name: this.seatName(holder), partner: holder === 2 };
   }
 
-  // for the table's sentences
+  // "You" for ourselves, the player's name (set at deal time) otherwise. For the table's sentences.
   private seatName(playerIndex: PlayerIndex): string {
     if (playerIndex === 0) return "You";
     return inSentence(this.model.seatNames?.[playerIndex] ?? SEAT_NAMES[playerIndex]);
@@ -938,12 +932,6 @@ export class GameState {
     return this.applyArrangementPreset(mode);
   }
 
-  public finishArranging(): boolean {
-    if (!this.arranging) return false;
-    this.finishCustomArrangement();
-    return true;
-  }
-
   private say(text: string) {
     // the suit's name is there too
     this.announcer.say(text.replace(/[♠♥♦♣]\uFE0E?\s*/g, "").trim());
@@ -1068,7 +1056,7 @@ export class GameState {
     if (!this.arrangementAvailable || !this.session || !this.model.roomName) return;
     try {
       localStorage.setItem(
-        "game28-card-arrangement",
+        ARRANGEMENT_KEY,
         JSON.stringify({
           email: this.session.email,
           room: this.model.roomName,
@@ -1086,7 +1074,7 @@ export class GameState {
   private restoreArrangement(): boolean {
     if (!this.session || !this.model.roomName) return false;
     try {
-      const raw = localStorage.getItem("game28-card-arrangement");
+      const raw = localStorage.getItem(ARRANGEMENT_KEY);
       if (!raw) return false;
       const stored = JSON.parse(raw) as {
         readonly email?: string;
@@ -1129,7 +1117,7 @@ export class GameState {
 
   private clearStoredArrangement() {
     try {
-      localStorage.removeItem("game28-card-arrangement");
+      localStorage.removeItem(ARRANGEMENT_KEY);
     } catch {
       // Nothing else depends on this optional local preference.
     }
@@ -1140,9 +1128,19 @@ export class GameState {
   // word that it's gone, which clears what is stored.
   private scheduleReturn() {
     this.ui.status("Connection lost — trying to rejoin…");
-    if (this.returnTimer !== null) window.clearTimeout(this.returnTimer);
+    this.clearReturnTimer();
     const wait = this.returnTries++ === 0 ? FIRST_RETURN_MS : RETURN_MS;
     this.returnTimer = window.setTimeout(() => this.comeBack(), wait);
+  }
+
+  private clearReturnTimer() {
+    if (this.returnTimer !== null) window.clearTimeout(this.returnTimer);
+    this.returnTimer = null;
+  }
+
+  private endSession() {
+    this.session?.destroy();
+    this.session = null;
   }
 
   private comeBack() {
@@ -1162,7 +1160,7 @@ export class GameState {
   public wake() {
     if (this.session) this.session.nudge();
     else if (this.returnTimer !== null) {
-      window.clearTimeout(this.returnTimer);
+      this.clearReturnTimer();
       this.comeBack();
     }
   }
@@ -1170,8 +1168,7 @@ export class GameState {
   // Another tab is playing: everything here stops until the player asks for the seat back. Doing that by
   // ourselves would have the two tabs taking it from each other for ever.
   private playingElsewhere(place: SessionPlace) {
-    this.session?.destroy();
-    this.session = null;
+    this.endSession();
     if (place === "none") return; // nothing here to stop: a start screen, or a match that is over
     this.model = initialGameModel;
     this.clearTableScene(false);
@@ -1211,10 +1208,8 @@ export class GameState {
         // even clearing the table fails: only a fresh page will do
       }
     }
-    this.session?.destroy();
-    this.session = null;
-    if (this.returnTimer !== null) window.clearTimeout(this.returnTimer);
-    this.returnTimer = null;
+    this.endSession();
+    this.clearReturnTimer();
     const inMatch = storedActiveMatch() !== null;
     this.ui.showNotice({
       title: "Something went wrong",
@@ -1233,8 +1228,7 @@ export class GameState {
   public leaveMatch() {
     if (!this.session) return;
     this.session.leaveGame();
-    this.session.destroy();
-    this.session = null;
+    this.endSession();
     this.dispatch({ _tag: "RoomLeft" });
     this.ui.status("You left the match.");
   }
@@ -1243,8 +1237,7 @@ export class GameState {
   // table we had asked for. A retry may be mid-flight, or its connection live again: leaving a match is said on
   // it if so, and on the next one if not (see leaveGame).
   private stopWaiting() {
-    if (this.returnTimer !== null) window.clearTimeout(this.returnTimer);
-    this.returnTimer = null;
+    this.clearReturnTimer();
     const said = storedActiveMatch() ? "You left the match." : storedLobby() ? "You left the table." : "";
     if (storedActiveMatch() && this.session) this.session.leaveGame();
     else this.session?.destroy();
@@ -1414,10 +1407,6 @@ export class GameState {
       .filter((rect) => rect.width > 0 && rect.height > 0);
   }
 
-  public dealerDeckScreenBounds() {
-    return this.dealerDeck.screenBounds(this.sceneManager.domElement);
-  }
-
   public handCardScreenBounds() {
     return this.hand.cardScreenBounds(this.sceneManager.domElement);
   }
@@ -1457,8 +1446,7 @@ export class GameState {
       Effect.runFork(Fiber.interrupt(this.mockFiber));
       this.mockFiber = null;
     }
-    this.session?.destroy();
-    this.session = null;
+    this.endSession();
   }
 
   public getLighting(): Lighting {
@@ -1480,7 +1468,7 @@ export class GameState {
     }).pipe(Effect.catchAll(() => Effect.void));
   }
 
-  // Called by DragControls when a card is dropped on the play area.
+  // Every way a player plays a card ends here: a drop on the table, a click or tap, and the keyboard.
   private tryPlayCard(card: Card): boolean {
     if (this.mockMode) {
       this.hand.removeCard(card);
@@ -1517,13 +1505,9 @@ export class GameState {
         if (action.phase === "connecting") this.ui.status("Connecting…");
         if (action.phase === "idle") {
           // only dead sessions dispatch idle (connect failure, server gone):
-          // drop ours so the next screen's buttons build a fresh one, and
-          // clear the now-unrefreshable table list. The reducer has already
-          // wiped the model, so clear the scene to match.
-          if (this.session) {
-            this.session.destroy();
-            this.session = null;
-          }
+          // drop ours so the next screen's buttons build a fresh one. The
+          // reducer has already wiped the model, so clear the scene to match.
+          this.endSession();
           const back = storedActiveMatch() ? "match" : storedLobby() ? "lobby" : null;
           if (back) this.scheduleReturn();
           this.clearTableScene(back !== "match");
@@ -1744,11 +1728,6 @@ export class GameState {
         this.renderLegality();
         break;
 
-      case "TrickCleared":
-        this.playArea.clearTable();
-        this.ui.hideTrickOutcome();
-        break;
-
       case "TrickEnded": {
         // The prior turn prompt can otherwise say "Your turn" while another
         // player is visibly taking the trick, which undermines the outcome.
@@ -1824,13 +1803,13 @@ export class GameState {
         const showBetweenHands = () => {
           const humans = countHumanMembers(this.model.members);
           const winBonus = matchWinBonus(this.model.matchTarget, humans);
-          const goalInfo = matchGoalNote(
+          const goal = matchGoalNote(
             this.model.matchUs,
             this.model.matchThem,
             this.model.matchTarget,
             winBonus
           );
-          const note = `You ${scoreText(this.model.matchUs)} · Them ${scoreText(this.model.matchThem)} · ${goalInfo.text}`;
+          const note = `You ${scoreText(this.model.matchUs)} · Them ${scoreText(this.model.matchThem)} · ${goal}`;
           this.ui.setLeaveArmPrompt(
             this.model.matchTarget - this.model.matchUs === 1
               ? "1 from win — abandon?"
@@ -1858,13 +1837,6 @@ export class GameState {
         };
         this.clearDecidedFallback();
         if (decided) {
-          const bust = bustReasonNote(
-            this.model.matchUs,
-            this.model.matchThem,
-            this.model.matchTarget
-          );
-          const handSummary = `${copy.seal === "MADE" ? "Made" : "Set"}: ${copy.detail}`;
-          this.finalHandLine = bust ? `${bust} · ${handSummary}` : handSummary;
           // If an older server keeps the match running (e.g. without -target bust), fall back cleanly after 700ms.
           this.decidedFallbackTimer = window.setTimeout(() => {
             this.decidedFallbackTimer = null;
@@ -1915,12 +1887,6 @@ export class GameState {
         this.ui.status("");
         // the match is decided — the panel's Back to home takes it from here
         this.ui.setLeaveMatchVisible(false);
-        const members = this.model.seatMembers;
-        const team = members
-          ? [members[0], members[2]]
-              .filter((member) => member)
-              .map((member) => playerProfile(member, members))
-          : [];
         const rawName = (this.session?.displayName ?? "").trim().toLowerCase();
         const unnamed = rawName === "" || rawName === "player" || rawName === "guest";
         const humans = countHumanMembers(this.model.members);
@@ -1931,19 +1897,13 @@ export class GameState {
             : matchPointsEarned(action.winner === "us", handsWon, this.model.matchTarget, humans);
         this.lastMatchEarnedPts = pts;
         const pointsLine = pts > 0 ? `+${pts} standings pts` : "";
-        const bustLine = bustReasonNote(action.us, action.them, this.model.matchTarget);
-        const finalNote = this.finalHandLine || bustLine;
         this.ui.setLeaveArmPrompt("abandon the match?");
         const won = action.winner === "us";
         this.ui.showMatchOver(
           action.us,
           action.them,
           won,
-          action.hands,
           this.model.matchTarget,
-          this.model.handResults,
-          team,
-          finalNote,
           unnamed,
           pointsLine
         );

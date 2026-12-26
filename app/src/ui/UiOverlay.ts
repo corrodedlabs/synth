@@ -225,7 +225,6 @@ export class UiOverlay {
   private resultTitle = element("result-title");
   private resultDetail = element("result-detail");
   private resultDelta = element("result-delta");
-  private resultPts = element("result-pts");
   private resultStandings = element("result-standings");
   private resultClaim = element("result-claim") as HTMLFormElement;
   private resultClaimInput = element("result-claim-input") as HTMLInputElement;
@@ -267,7 +266,6 @@ export class UiOverlay {
   private homeFan = element("home-fan");
   private resultSeal = element("result-seal");
   private resultNote = element("result-note");
-  private resultTeam = element("result-team");
   private bidChips = element("bid-chips");
   private lobbyControls = element("lobby-controls");
   private scoreDisplay = element("score-display");
@@ -456,7 +454,7 @@ export class UiOverlay {
 
     // an invite link's one-tap entry into the named table; the offer is
     // one-shot so a failed join (or a later return to the start screen)
-    // falls back to the ordinary create/browse actions
+    // falls back to the ordinary actions
     this.joinLinkButton.addEventListener("click", () => {
       const target = this.joinTarget;
       if (target === null) return;
@@ -1051,7 +1049,7 @@ export class UiOverlay {
     this.status(YOUR_TURN);
   }
 
-  // Seconds left on our card, shown after "Your turn"; null takes it away.
+  // Seconds left for our card, bid or trump, shown after the line that asks for it; null takes it away.
   setTurnClock(seconds: number | null) {
     if (seconds === null) delete this.statusLine.dataset.clock;
     else this.statusLine.dataset.clock = String(seconds);
@@ -1427,7 +1425,6 @@ export class UiOverlay {
     this.uiLayer.classList.remove("match-over-up");
     this.hide(this.kintsugiHero);
     this.hide(this.kintsugiFx);
-    this.hide(this.resultTeam);
     this.hide(this.resultTitle);
     this.show(this.resultSeal);
     this.show(this.resultDetail);
@@ -1437,8 +1434,6 @@ export class UiOverlay {
     this.resultDelta.textContent = copy.points ?? "";
     this.resultDelta.classList.toggle("hidden", copy.points === null);
     this.resultNote.textContent = note;
-    this.resultPts.textContent = "";
-    this.hide(this.resultPts);
     this.hide(this.resultStandings);
     this.hide(this.resultClaim);
     this.hide(this.resultClaimSaved);
@@ -1465,21 +1460,16 @@ export class UiOverlay {
     ourGamePoints: number,
     theirGamePoints: number,
     weWon: boolean,
-    _hands: number,
     target: number,
-    _handResults: readonly number[],
-    _team: readonly PlayerProfile[],
-    _finalHand = "",
-    unnamed = false,
-    pointsLine = ""
+    unnamed: boolean,
+    pointsLine: string
   ) {
     this.cancelAutoDeal();
     this.stopKintsugiAnim();
     this.resultPanel.classList.add("match");
     this.uiLayer.classList.add("match-over-up");
 
-    // Hide between-hand elements; keep DOM nodes intact for layout tests
-    this.hide(this.resultTeam);
+    // what the result between hands shows
     this.hide(this.resultSeal);
     this.resultDetail.textContent = "";
     this.hide(this.resultDetail);
@@ -1557,9 +1547,6 @@ export class UiOverlay {
     this.resultTitle.textContent = weWon ? "You Win" : "Match Lost";
     this.show(this.resultTitle);
 
-    this.resultPts.textContent = "";
-    this.hide(this.resultPts);
-
     this.hide(this.resultClaimSaved);
     if (unnamed) {
       this.resultClaimInput.value = "";
@@ -1579,7 +1566,6 @@ export class UiOverlay {
     this.show(this.goHomeButton);
     this.showResultPanel();
     this.startKintsugiAnim(weWon, enso, medallion);
-    return { team: this.resultTeam, title: this.resultTitle, seal: this.resultSeal };
   }
 
   // The player's choice or the device's: GameState puts the class on for either.
@@ -1785,7 +1771,6 @@ export class UiOverlay {
   updateMatchOverStandings(data: StandingsData, earnedPts: number) {
     if (!this.resultPanel.classList.contains("match")) return;
     const card = matchStandingsCard(data, earnedPts);
-    this.hide(this.resultPts);
     if (card.named) {
       this.hide(this.resultClaim);
       this.hide(this.resultClaimSaved);

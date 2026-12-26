@@ -1,7 +1,7 @@
 // The secret that proves a player ID is ours, so knowing or guessing the ID isn't enough to take our seat.
 // It's made on this device, goes only to the game server (which keeps
 // a hash of it) and is never shown or logged.
-const PLAYER_KEY_KEY = "game28-player-key";
+export const PLAYER_KEY_KEY = "game28-player-key";
 
 function freshKey(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(16));

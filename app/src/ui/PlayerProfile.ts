@@ -55,6 +55,10 @@ function botNumber(member: string): number | null {
   return match ? Number(match[1]) : null;
 }
 
+export function isBot(member: string): boolean {
+  return botNumber(member) !== null;
+}
+
 function humanName(member: string): string {
   return (names.get(member) ?? member.split("@")[0].replace(/-[a-z0-9]{6}$/, "")) || "Player";
 }

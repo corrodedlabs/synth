@@ -1,3 +1,5 @@
+import { isBot } from "../ui/PlayerProfile";
+
 export const SUITS = ["hearts", "diamonds", "clubs", "spades"] as const;
 export const RANKS = ["J", "9", "A", "10", "K", "Q", "8", "7"] as const;
 
@@ -88,7 +90,7 @@ export interface GameModel {
   readonly matchThem: number;
   readonly matchTarget: number;
   // per-hand swing from our side: +N when our score moved up, −N when
-  // theirs did — the match-over panel renders these as chips
+  // theirs did — where an older server leaves out a hand's points, the last one gives them
   readonly handResults: readonly number[];
   readonly handNumber: number;
   readonly handsWon: number | null; // by our side in this match, as the server counts; null when it can't say
@@ -142,7 +144,6 @@ export type GameAction =
   | { readonly _tag: "TrumpRevealed"; readonly suit: Suit; readonly playerIndex: PlayerIndex }
   | { readonly _tag: "RequestReceived"; readonly request: PendingRequest }
   | { readonly _tag: "RequestCleared" }
-  | { readonly _tag: "TrickCleared" }
   | {
       readonly _tag: "TrickEnded";
       readonly winner: PlayerIndex | null;
@@ -347,9 +348,6 @@ export function gameReducer(state: GameModel, action: GameAction): GameModel {
     case "RequestCleared":
       return { ...state, pendingRequest: null };
 
-    case "TrickCleared":
-      return { ...state, playedCards: [] };
-
     case "TrickEnded": {
       const ours = action.winner === 0 || action.winner === 2;
       return {
@@ -482,7 +480,7 @@ export function unplayableReason(model: GameModel): string | null {
 // still human; a botted host seat passes the duty to the first human.
 // Mirrors the server's acting-host.
 export function actingHostEmail(members: readonly string[]): string | null {
-  const isHuman = (member: string) => !/^bot-\d+$/.test(member);
+  const isHuman = (member: string) => !isBot(member);
   const last = members[members.length - 1];
   if (last !== undefined && isHuman(last)) return last;
   return members.find(isHuman) ?? null;

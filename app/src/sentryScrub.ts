@@ -1,19 +1,38 @@
 // Takes players out of error reports. The privacy policy (public/privacy/index.html) promises that no
 // player ID, key, name or table name reaches Sentry, so everything sent goes through here.
 
+import {
+  ACTIVE_MATCH_KEY,
+  ARRANGEMENT_KEY,
+  LEFT_KEY,
+  LOBBY_KEY,
+  PLAYER_ID_KEY,
+  PLAYER_NAME_KEY,
+} from "./game/seatMemory";
+import { PLAYER_KEY_KEY } from "./net/playerKey";
 import { knownNames } from "./ui/PlayerProfile";
 
 const REMOVED = "[removed]";
-const SAVED_KEYS = ["game28-player-id", "game28-player-key", "game28-player-name", "game28-active-match"];
+// What this browser has saved that can say who is playing: as it is, or inside a record with an email and a table.
+// A new key that can must be added here.
+const SAVED_WORDS = [PLAYER_ID_KEY, PLAYER_KEY_KEY, PLAYER_NAME_KEY, ACTIVE_MATCH_KEY];
+const SAVED_RECORDS = [LOBBY_KEY, LEFT_KEY, ARRANGEMENT_KEY];
 
 // IDs, keys and names this page knows, its own and the other seats'. Patterns alone can't find a name.
 export function privateWords(): string[] {
   const words: Array<string | null | undefined> = [];
   try {
-    words.push(...SAVED_KEYS.map((key) => localStorage.getItem(key)));
-    words.push((JSON.parse(localStorage.getItem("game28-lobby") ?? "{}") as { room?: string }).room);
+    words.push(...SAVED_WORDS.map((key) => localStorage.getItem(key)));
   } catch {
     // storage unavailable (private mode)
+  }
+  for (const key of SAVED_RECORDS) {
+    try {
+      const saved = JSON.parse(localStorage.getItem(key) ?? "{}") as { email?: string; room?: string } | null;
+      words.push(saved?.email, saved?.room);
+    } catch {
+      // storage unavailable, or a record that can't be read: the others still count
+    }
   }
   try {
     words.push((document.getElementById("player-name") as HTMLInputElement | null)?.value);

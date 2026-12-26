@@ -20,8 +20,6 @@ export class Card {
   public mesh: THREE.Group;
   public suit: string;
   public rank: string;
-  public isSelected: boolean = false;
-  public isDraggable: boolean = true;
 
   private frontMaterial: THREE.MeshBasicMaterial;
   private backMaterial: THREE.MeshBasicMaterial;
@@ -161,14 +159,6 @@ export class Card {
     }
   }
 
-  public highlight(active: boolean) {
-    if (active) {
-      this.mesh.position.y += 0.15; // Subtle lift
-    } else {
-      this.mesh.position.y -= 0.15;
-    }
-  }
-
   // Unplayable cards fade into the felt while the table waits on us.
   public setDimmed(dimmed: boolean) {
     if (this.dimmed === dimmed) return;
@@ -264,12 +254,5 @@ export class Card {
     this.rotationTween = null;
     this.winnerTween = null;
     this.setTrickWinner(false, 0);
-  }
-
-  public flip() {
-    new TWEEN.Tween(this.mesh.rotation)
-      .to({ y: this.mesh.rotation.y + Math.PI }, 600)
-      .easing(TWEEN.Easing.Back.Out)
-      .start();
   }
 }

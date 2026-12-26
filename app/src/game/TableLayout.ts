@@ -27,14 +27,23 @@ export interface ResponsiveTableLayout {
 const clamp = (value: number, minimum: number, maximum: number) =>
   Math.min(maximum, Math.max(minimum, value));
 
+const SHORT_HEIGHT = 550;
+
+// A phone on its side. The same line is drawn in three other places, and they only fit together while it is the
+// same in all of them: the (max-height: 550.49px) and (orientation: landscape) media queries in ui/feel.css and
+// index.html, SHORT_LANDSCAPE in Android's PlayOverlay.kt, and short_landscape in native/src/table.c.
+export function isShortLandscape(width: number, height: number): boolean {
+  return height <= SHORT_HEIGHT && width > height;
+}
+
 // A single screen-space composition for the whole table. DOM identities and
 // Three.js cards consume these same anchors, so resizing cannot make a seat
 // drift away from the card lane that belongs to it. `cutout` is what a phone's
 // notch or camera takes from the wider side: both side seats move in by it, so
 // the table is the same on the left and the right.
 export function responsiveTableLayout(width: number, height: number, cutout = 0): ResponsiveTableLayout {
-  const shortLandscape = height <= 550 && width > height;
-  const shadowY = height <= 550 ? -0.25 : -0.4;
+  const shortLandscape = isShortLandscape(width, height);
+  const shadowY = height <= SHORT_HEIGHT ? -0.25 : -0.4;
   const compact = width <= 700;
 
   if (shortLandscape) {

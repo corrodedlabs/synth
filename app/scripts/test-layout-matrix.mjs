@@ -1181,7 +1181,9 @@ async function walkOver() {
   await sweep(page, "match-over");
   // Someone without a name is asked for one here: the tallest result there is.
   await page.evaluate(() => document.getElementById("result-claim").classList.remove("hidden"));
-  await sweep(page, "match-over-claim");
+  // Windows a little higher than a phone on its side have the big layout and the least room for it.
+  const low = process.env.SIZES ? [] : [[1024, 560], [700, 560], [620, 560]].map(([width, height]) => ({ width, height }));
+  await sweep(page, "match-over-claim", { sizes: [...SIZES, ...low] });
   await context.close();
   table.all.forEach((player) => player.close());
 }

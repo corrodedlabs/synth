@@ -13,7 +13,6 @@
   --paper-dark: #efe5d8;
   --line: rgba(59, 47, 42, 0.22);
   --veil: rgba(247, 241, 231, 0.88); /* over the screen behind a dialog */
-  --ring: 66px;
   --vh: 1vh;
   --cutout-left: env(safe-area-inset-left, 0px); /* for GameState.ts, which lays the seats out */
   --cutout-right: env(safe-area-inset-right, 0px);
@@ -409,7 +408,7 @@ input {
   box-sizing: border-box;
   color: var(--ink);
   background: var(--paper);
-  border: 1px solid rgba(59, 47, 42, 0.22);
+  border: 1px solid var(--line);
   border-radius: 10px;
   box-shadow: 0 10px 26px rgba(59, 47, 42, 0.18);
   pointer-events: auto;
@@ -466,9 +465,6 @@ input {
 .menu-row:disabled {
   opacity: 0.55;
   cursor: default;
-}
-.menu-row.hidden {
-  display: none;
 }
 #sound-button .sound-icon {
   display: block;
@@ -573,9 +569,6 @@ input {
   padding: 3px;
   border-radius: 30px;
 }
-#emote-strip.hidden {
-  display: none;
-}
 #emote-strip button {
   width: 40px;
   height: 40px;
@@ -601,14 +594,11 @@ input {
   padding: 12px;
   pointer-events: auto;
   background: var(--paper);
-  border: 1px solid rgba(59, 47, 42, 0.22);
+  border: 1px solid var(--line);
   border-radius: 10px;
   box-shadow: 0 10px 26px rgba(59, 47, 42, 0.18);
   /* off the hand it arranges, where it would lie on it (UiOverlay's keepOffCards) */
   translate: 0 calc(-1 * var(--arrange-rise, 0px));
-}
-#arrange-panel::after {
-  display: none;
 }
 #arrange-panel button.selected {
   background: rgba(163, 60, 46, 0.09);
@@ -1025,7 +1015,6 @@ input {
   box-sizing: border-box;
   width: min(460px, calc(100vw - 28px));
   max-height: calc(100 * var(--vh) - 16px);
-  overflow-y: auto;
   padding: 26px 22px;
   transform: translate(-50%, -50%);
   background: radial-gradient(closest-side, rgba(253, 250, 243, 0.97) 62%, rgba(253, 250, 243, 0));
@@ -1037,9 +1026,6 @@ input {
   gap: 10px;
   touch-action: pan-y;
 }
-#result-panel.hidden {
-  display: none;
-}
 #result-title {
   font-size: 48px;
   font-weight: 500;
@@ -1049,18 +1035,10 @@ input {
 #result-seal:empty {
   display: none;
 }
-#result-panel.match #result-seal {
-  font-size: 40px;
-  padding: 10px 20px 12px;
-}
 #result-detail {
   font-size: 24px;
   line-height: 1.2;
   white-space: pre-line;
-}
-#result-panel.match #result-detail {
-  font-size: 19px;
-  color: var(--ink-soft);
 }
 #result-delta {
   font-size: 44px;
@@ -1086,9 +1064,6 @@ input {
 }
 #result-note:empty {
   display: none;
-}
-#result-panel.match #result-note {
-  font-size: 19px;
 }
 #result-panel #next-hand {
   min-height: 46px;
@@ -1139,10 +1114,6 @@ input {
   pointer-events: none;
   z-index: 4;
 }
-#kintsugi-fx.hidden,
-#kintsugi-hero.hidden {
-  display: none;
-}
 #kintsugi-hero {
   position: relative;
   width: 248px;
@@ -1151,6 +1122,14 @@ input {
   place-items: center;
   cursor: pointer;
   z-index: 2;
+}
+/* A window just too low for all of it: a smaller hero keeps Home on the panel under the box for a name. Lower
+   still, on their side, phones have a layout of their own. */
+@media (max-height: 599.49px) {
+  #kintsugi-hero {
+    margin: -34px -26px;
+    transform: scale(0.72);
+  }
 }
 .ks-rays {
   position: absolute;
@@ -1172,9 +1151,6 @@ input {
     ksRaysIn 600ms ease 180ms forwards,
     ksRaysSpin 32s linear infinite;
   pointer-events: none;
-}
-.ks-rays.hidden {
-  display: none;
 }
 .ks-fan-cards {
   position: absolute;
@@ -1312,9 +1288,6 @@ input {
   overflow: hidden;
   pointer-events: none;
 }
-.ks-medallion-sheen.hidden {
-  display: none;
-}
 .ks-medallion-sheen::after {
   content: "";
   position: absolute;
@@ -1388,9 +1361,6 @@ input {
   min-height: 62px;
   display: grid;
   place-items: center;
-}
-#result-standings.hidden {
-  display: none;
 }
 .ks-rank-placeholder {
   font-size: 15px;
@@ -1517,9 +1487,6 @@ input {
   margin-top: 10px;
   opacity: 0;
   animation: ksFadeUp 400ms cubic-bezier(0.22, 1, 0.36, 1) 680ms forwards;
-}
-#match-actions.hidden {
-  display: none;
 }
 #result-panel #play-again {
   min-width: 180px;
@@ -1650,18 +1617,6 @@ input {
 .reduce-motion .ks-brush-path {
   stroke-dashoffset: 0 !important;
 }
-#result-pts {
-  display: inline-block;
-  margin-top: 2px;
-  padding: 2px 10px;
-  border-radius: 999px;
-  font-size: 14px;
-  font-weight: 600;
-  letter-spacing: 0.3px;
-  color: #705421;
-  background: rgba(133, 104, 50, 0.14);
-  border: 1px solid rgba(133, 104, 50, 0.42);
-}
 .name-claim {
   display: flex;
   align-items: center;
@@ -1703,12 +1658,6 @@ input {
   font-style: italic;
   color: var(--green);
 }
-.standings-you-wrap {
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
 .standings-you-row {
   display: flex;
   align-items: center;
@@ -1718,25 +1667,6 @@ input {
   font-size: 18px;
   font-style: italic;
   opacity: 0.65;
-}
-#result-team {
-  display: flex;
-  gap: 6px;
-}
-.team-ring {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 96px;
-  height: 96px;
-  background: url("/textures/enso.webp") center / contain no-repeat;
-  font-size: 38px;
-  line-height: 1;
-}
-.team-ring.human {
-  font-weight: 600;
-  font-size: 34px;
-  color: var(--red);
 }
 
 /* ----------------------------------------------------- the home table */
@@ -2089,10 +2019,6 @@ input {
   gap: 10px;
   width: 100%;
 }
-#home-choices.hidden,
-#friends-setup.hidden {
-  display: none;
-}
 #friends-title {
   font-size: 22px;
   font-weight: 600;
@@ -2226,9 +2152,6 @@ input {
   background:
     radial-gradient(120% 75% at 50% 30%, var(--paper) 0, var(--paper-mid) 60%, var(--paper-dark) 100%);
   touch-action: pan-y;
-}
-#lobby-panel.hidden {
-  display: none;
 }
 #lobby-head {
   flex: none;
@@ -2528,9 +2451,6 @@ input {
     radial-gradient(120% 75% at 50% 30%, var(--paper) 0, var(--paper-mid) 60%, var(--paper-dark) 100%);
   pointer-events: auto;
   touch-action: pan-y;
-}
-#search-panel.hidden {
-  display: none;
 }
 #search-head {
   flex: none;
@@ -2882,14 +2802,6 @@ input {
   }
   #result-panel .seal.big {
     font-size: 58px;
-  }
-  .team-ring {
-    width: 84px;
-    height: 84px;
-    font-size: 32px;
-  }
-  #result-title {
-    font-size: 42px;
   }
 }
 
@@ -3249,7 +3161,7 @@ input {
     font-size: 44px;
     padding: 9px 16px 11px;
   }
-  #result-panel > :not(.seal):not(#result-team):not(#kintsugi-hero):not(#kintsugi-fx) {
+  #result-panel > :not(.seal):not(#kintsugi-hero):not(#kintsugi-fx) {
     grid-column: 2;
   }
   #kintsugi-hero {
@@ -3257,19 +3169,6 @@ input {
     grid-row: 1 / span 5;
     transform: scale(0.72);
     margin: -34px -26px;
-  }
-  #result-team {
-    grid-row: 1 / span 2;
-  }
-  .team-ring {
-    width: 62px;
-    height: 62px;
-    font-size: 24px;
-  }
-  #result-panel.match #result-seal {
-    grid-row: 3 / span 2;
-    font-size: 30px;
-    padding: 7px 14px 9px;
   }
   #result-title,
   #result-panel.match #result-title {
@@ -3567,21 +3466,9 @@ input {
     padding: 12px 14px;
     gap: 6px;
   }
-  .team-ring {
-    width: 64px;
-    height: 64px;
-    font-size: 26px;
-  }
-  #result-title {
-    font-size: 32px;
-  }
   #result-panel .seal.big {
     font-size: 44px;
     padding: 9px 18px 11px;
-  }
-  #result-panel.match #result-seal {
-    font-size: 32px;
-    padding: 7px 14px 9px;
   }
   /* room for the box that asks for a name, with both buttons still on the screen under it */
   #result-panel.match {
@@ -4217,9 +4104,6 @@ html.reduce-motion #trick-outcome {
   line-height: 20px;
   letter-spacing: 0;
   color: var(--red);
-}
-#result-panel {
-  overflow: visible;
 }
 /* One decision at a time: the result comes back once it's made. */
 #ui-layer:has(#abandon-panel:not(.hidden)) #result-panel {

@@ -153,11 +153,11 @@
         margin: 0;
         overflow: hidden;
         overflow: clip;
-        background-color: #f7f1e7;
+        background-color: var(--paper-mid);
         background-image:
-          radial-gradient(1200px 800px at 50% 30%, #fdfaf3 0%, #f7f1e7 60%, #efe5d8 100%),
+          radial-gradient(1200px 800px at 50% 30%, var(--paper) 0%, var(--paper-mid) 60%, var(--paper-dark) 100%),
           radial-gradient(1400px 1000px at 50% 45%, rgba(0, 0, 0, 0) 60%, rgba(0, 0, 0, 0.06) 100%);
-        color: #3b2f2a;
+        color: var(--ink);
         font-family: "Cormorant Garamond", "Times New Roman", serif;
         touch-action: none; /* Prevent default touch actions like pull-to-refresh */
       }
@@ -194,7 +194,7 @@
       .panel button {
         font-family: inherit;
         font-size: 20px;
-        color: #3b2f2a;
+        color: var(--ink);
         background: transparent;
         border: 1px solid rgba(59, 47, 42, 0.45);
         border-radius: 4px;
@@ -208,7 +208,7 @@
         background: rgba(59, 47, 42, 0.07);
       }
       .player-identity {
-        --avatar-accent: #6f625b;
+        --avatar-accent: var(--ink-soft);
         display: inline-flex;
         align-items: center;
         gap: 10px;
@@ -224,10 +224,10 @@
         flex: 0 0 40px;
         box-sizing: border-box;
         border-radius: 50%;
-        border: 2px solid color-mix(in srgb, var(--avatar-accent) 70%, #fdfaf3);
+        border: 2px solid color-mix(in srgb, var(--avatar-accent) 70%, var(--paper));
         background:
           radial-gradient(circle at 36% 30%, rgba(255, 255, 255, 0.92), transparent 42%),
-          color-mix(in srgb, var(--avatar-accent) 20%, #fdfaf3);
+          color-mix(in srgb, var(--avatar-accent) 20%, var(--paper));
         box-shadow:
           0 4px 12px color-mix(in srgb, var(--avatar-accent) 25%, transparent),
           inset 0 0 0 2px rgba(253, 250, 243, 0.75);
@@ -276,7 +276,7 @@
         transform: translate(-50%, -50%);
         font-size: 18px;
         letter-spacing: 0.6px;
-        color: #3b2f2a;
+        color: var(--ink);
         opacity: 0;
         transition: opacity 400ms ease;
         pointer-events: none;
@@ -349,35 +349,14 @@
         letter-spacing: 1px;
         text-shadow: 0 1px 7px rgba(253, 250, 243, 0.95);
       }
-      .seat-name-label.active .seat-marker {
-        opacity: 0.96;
-        animation: seat-marker-turn 900ms ease-in-out infinite alternate;
-      }
       .seat-name-label.speaking .player-avatar {
         animation: seat-avatar-speak 520ms cubic-bezier(0.18, 0.78, 0.26, 1.1) both;
       }
-      #arrange-panel {
-        position: absolute;
-        left: 16px;
-        bottom: 212px;
-        z-index: 34;
-        width: min(304px, calc(100vw - 20px));
-        padding: 14px;
-        pointer-events: auto;
-        background: linear-gradient(rgba(255, 252, 243, 0.97), rgba(246, 235, 218, 0.98));
-        border: 1px solid rgba(89, 56, 40, 0.42);
-        border-radius: 19px;
-        box-shadow:
-          inset 0 0 0 3px rgba(255, 255, 255, 0.52),
-          0 16px 38px rgba(59, 47, 42, 0.24);
-      }
-      #arrange-panel::after {
-        position: absolute;
-        inset: 5px;
-        border: 1px solid rgba(143, 99, 65, 0.16);
-        border-radius: 14px;
-        content: "";
-        pointer-events: none;
+      /* The face leans in with its call. Android's SeatFace (PlayOverlay.kt) does the same. */
+      @keyframes seat-avatar-speak {
+        0% { transform: scale(0.9); }
+        55% { transform: scale(1.09); }
+        100% { transform: scale(1); }
       }
       .arrange-panel-heading {
         display: flex;
@@ -433,7 +412,7 @@
         align-content: start; /* the titles in a row line up, however many lines are under them */
         justify-items: start;
         gap: 3px;
-        color: #3b2f2a;
+        color: var(--ink);
         background: rgba(255, 253, 247, 0.64);
         border: 1px solid rgba(91, 57, 42, 0.16);
         border-radius: 11px;
@@ -449,14 +428,6 @@
         background: rgba(255, 251, 239, 0.96);
         border-color: rgba(125, 73, 55, 0.38);
         transform: translateY(-1px);
-      }
-      #arrange-panel button.selected {
-        color: #623b2d;
-        background: linear-gradient(145deg, rgba(231, 206, 169, 0.72), rgba(250, 240, 220, 0.94));
-        border-color: rgba(125, 73, 55, 0.52);
-        box-shadow:
-          inset 0 0 0 1px rgba(255, 253, 245, 0.68),
-          0 3px 8px rgba(91, 57, 42, 0.11);
       }
       #arrange-panel button[data-arrangement-mode="custom"] {
         grid-column: 1 / -1;
@@ -487,7 +458,7 @@
         font-size: 16px;
       }
       .arrange-suits .red {
-        color: #a33c2e;
+        color: var(--red);
       }
       .arrange-ranks {
         gap: 3px;
@@ -583,7 +554,7 @@
         opacity: 0.85;
       }
       #abandon-panel #end-match {
-        color: #a33c2e;
+        color: var(--red);
         border-color: rgba(163, 60, 46, 0.45);
       }
       #reconnect-panel {
@@ -612,7 +583,7 @@
         from { opacity: 0; }
       }
       #reconnect-panel.leaves #reconnect-abandon {
-        color: #a33c2e;
+        color: var(--red);
         border-color: rgba(163, 60, 46, 0.45);
       }
       /* Over everything: nothing else on the page matters until it's answered. */
@@ -702,7 +673,7 @@
         display: block;
         margin: 0 auto 12px;
         font-size: 18px;
-        color: var(--ink, #3b2f2a);
+        color: var(--ink);
         text-underline-offset: 4px;
       }
       #help-panel #help-close {
@@ -713,16 +684,12 @@
       }
       #trick-outcome {
         position: absolute;
-        /* Keep the outcome above the trick cross: the winner card remains
-           visible underneath instead of competing with its explanation. */
-        top: 14.5%;
         left: 50%;
-        z-index: 30;
         max-width: min(86vw, 440px);
         padding: 10px 17px;
         border: 1px solid rgba(59, 47, 42, 0.46);
         border-radius: 999px;
-        color: #3b2f2a;
+        color: var(--ink);
         background: rgba(253, 250, 243, 0.98);
         box-shadow: 0 8px 24px rgba(59, 47, 42, 0.19);
         font-size: 21px;
@@ -738,14 +705,14 @@
         transform: translate(-50%, -50%) scale(1);
       }
       #trick-outcome.ours {
-        color: #2f6035;
+        color: var(--green);
         border-color: rgba(47, 96, 53, 0.55);
       }
       .red-suit {
-        color: #a33c2e;
+        color: var(--red);
       }
       .black-suit {
-        color: #3b2f2a;
+        color: var(--ink);
       }
       /* --- phone layout: the rest lives in src/ui/feel.css --- */
       @media (max-width: 700.49px) {
@@ -797,9 +764,6 @@
           width: 132px;
           height: 144px;
           font-size: 15px;
-        }
-        .seat-name-label .player-identity {
-          inset: 0;
         }
         .seat-name-label .seat-marker {
           width: 66px;
@@ -1086,13 +1050,11 @@
       <div id="result-panel" class="panel hidden" role="group" aria-label="Result">
         <canvas id="kintsugi-fx" class="hidden" aria-hidden="true"></canvas>
         <div id="kintsugi-hero" class="hidden"></div>
-        <div id="result-team" class="hidden"></div>
         <div id="result-title" class="hidden" role="heading" aria-level="2"></div>
         <div id="result-seal" class="seal big" role="heading" aria-level="2" tabindex="-1"></div>
         <div id="result-detail"></div>
         <div id="result-delta" class="hidden"></div>
         <div id="result-note"></div>
-        <div id="result-pts" class="hidden"></div>
         <div id="result-standings" class="hidden"></div>
         <form id="result-claim" class="name-claim hidden">
           <input id="result-claim-input" type="text" placeholder="Your name for Standings" aria-label="Your name for Standings" autocomplete="off" />

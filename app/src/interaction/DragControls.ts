@@ -18,20 +18,14 @@ export interface DragGate {
 
 export class DragControls {
   private camera: THREE.Camera;
-  // @ts-ignore
-  private scene: THREE.Scene;
   private canvas: HTMLCanvasElement;
   private hand: Hand;
   private gate: DragGate;
 
   private raycaster = new THREE.Raycaster();
   private mouse = new THREE.Vector2();
-  // @ts-ignore
-  private selectedObject: THREE.Object3D | null = null;
   private selectedCard: Card | null = null;
   private isDragging = false;
-  // @ts-ignore
-  private plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0); // Ground plane for dragging intersection
 
   private hoveredCard: Card | null = null;
   private downPoint = new THREE.Vector2();
@@ -47,13 +41,11 @@ export class DragControls {
 
   constructor(
     camera: THREE.Camera,
-    scene: THREE.Scene,
     canvas: HTMLCanvasElement,
     hand: Hand,
     gate: DragGate
   ) {
     this.camera = camera;
-    this.scene = scene;
     this.canvas = canvas;
     this.hand = hand;
     this.gate = gate;
@@ -146,7 +138,6 @@ export class DragControls {
     if (intersects.length > 0) {
       const card = this.topmostCard(intersects);
       if (card) {
-        this.selectedObject = card.mesh;
         this.selectedCard = card;
         this.isDragging = true;
         this.selectedMode = mode;
@@ -267,7 +258,6 @@ export class DragControls {
     if (this.selectedMode === "arrange") this.hand.arrangeCards();
     this.isDragging = false;
     this.selectedCard = null;
-    this.selectedObject = null;
     this.selectedMode = null;
     this.disarm();
     this.clearHover();
@@ -290,7 +280,6 @@ export class DragControls {
     const card = this.selectedCard;
     const mode = this.selectedMode;
     this.selectedCard = null;
-    this.selectedObject = null;
     this.selectedMode = null;
 
     if (mode === "arrange") {
