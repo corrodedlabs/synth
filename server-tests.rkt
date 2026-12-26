@@ -475,7 +475,7 @@
      (save-row! 'mute-room '((mute-host . #f) (b . #t) (b . #t) (b . #t)))
      (putenv "GAME-PORT" (number->string mute-port))
      (define starting (thread-result (λ () (start-and-restore! test-port #:hold-seconds 1))))
-     (sleep 0.5)
+     (sync/timeout 10 mute) ; a bot has called there
      (putenv "GAME-PORT" (number->string test-port))
      (define start (current-inexact-milliseconds))
      (define connection (join 'mute-host))
