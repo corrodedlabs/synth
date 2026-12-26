@@ -285,7 +285,7 @@ input {
   grid-template-columns: auto minmax(64px, 1fr) auto;
   align-items: center;
   gap: 6px;
-  width: clamp(124px, calc(100vw - 184px), 206px); /* what the bar's sides leave it */
+  width: clamp(116px, calc(100vw - 184px), 206px); /* what the bar's sides leave it */
   color: var(--ink);
 }
 #hand-progress svg {
@@ -2973,7 +2973,6 @@ input {
 @media (max-height: 550.49px) and (orientation: landscape) {
   #top-bar {
     top: calc(4px + env(safe-area-inset-top));
-    grid-template-columns: minmax(44px, 1fr) auto minmax(max-content, 1fr);
   }
   /* The cross has no room for it here: it goes between the partner and their card, so it is a phone's size. */
   #trick-outcome {
@@ -3014,19 +3013,25 @@ input {
   .hp-goal {
     font-size: 10px;
   }
-  #contract {
-    grid-template-columns: auto auto;
-    justify-content: end;
-    align-items: center;
-    column-gap: 6px;
-  }
-  #contract-whose {
-    grid-column: 1;
-    grid-row: 1;
-    max-width: 96px;
-  }
-  #contract-marks {
-    grid-column: 2;
+  /* Whose bid it is goes beside the bid where both sides of the bar have room for that, and under it where not. */
+  @media (min-width: 700.5px) {
+    #top-bar {
+      grid-template-columns: minmax(44px, 1fr) auto minmax(max-content, 1fr);
+    }
+    #contract {
+      grid-template-columns: auto auto;
+      justify-content: end;
+      align-items: center;
+      column-gap: 6px;
+    }
+    #contract-whose {
+      grid-column: 1;
+      grid-row: 1;
+      max-width: 96px;
+    }
+    #contract-marks {
+      grid-column: 2;
+    }
   }
   .mini-card {
     width: 26px;
@@ -3641,6 +3646,22 @@ input {
   }
 }
 @media (max-width: 300px) {
+  #top-bar {
+    grid-template-columns: minmax(44px, 1fr) auto minmax(64px, 1fr);
+    column-gap: 6px;
+  }
+  #contract-marks {
+    gap: 4px;
+  }
+  .mini-card {
+    width: 26px;
+    height: 38px;
+    font-size: 18px;
+  }
+  .pip {
+    width: 8px;
+    height: 8px;
+  }
   #bid-panel {
     --chip-gap: 2px;
     --frame: 10px;
