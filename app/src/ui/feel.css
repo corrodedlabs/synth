@@ -408,7 +408,7 @@ input {
   box-sizing: border-box;
   color: var(--ink);
   background: var(--paper);
-  border: 1px solid rgba(59, 47, 42, 0.22);
+  border: 1px solid var(--line);
   border-radius: 10px;
   box-shadow: 0 10px 26px rgba(59, 47, 42, 0.18);
   pointer-events: auto;
@@ -594,7 +594,7 @@ input {
   padding: 12px;
   pointer-events: auto;
   background: var(--paper);
-  border: 1px solid rgba(59, 47, 42, 0.22);
+  border: 1px solid var(--line);
   border-radius: 10px;
   box-shadow: 0 10px 26px rgba(59, 47, 42, 0.18);
   /* off the hand it arranges, where it would lie on it (UiOverlay's keepOffCards) */
