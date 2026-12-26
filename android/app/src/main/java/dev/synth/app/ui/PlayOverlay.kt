@@ -422,7 +422,7 @@ internal fun PlayOverlay(controller: GameController, helpOpen: Boolean = false, 
                         if (sort) ARRANGE_TILE else EMOTE_TILE,
                         if (sort) ARRANGE_GAP else 0.dp,
                         atRight = !sort,
-                        must = cards + clear,
+                        must = cards.map(::cardInView) + clear,
                         rather = players + score,
                     )
                 }

@@ -18,6 +18,12 @@ private const val RATHER = 1f      // and one of a player's name,
 private const val AWAY = 4f        // against each dp further from the button that opened it
 private const val ROW = 200f       // and each row more than one
 
+/** The part of a card, from the highest it reaches, that keeps clear of a popover: its number and suit. */
+private const val CARD_IN_VIEW = 0.55f
+
+/** What of a card a popover may not cover. The rest, its lower edge, may be: right over the button is where players look. */
+internal fun cardInView(card: DpRect): DpRect = card.copy(bottom = card.top + card.height * CARD_IN_VIEW)
+
 /** How many buttons a popover has on each row, and where its top left corner goes. */
 internal data class PopoverSpot(val columns: Int, val x: Dp, val y: Dp)
 
@@ -35,8 +41,9 @@ internal fun popoverSize(buttons: Int, columns: Int, button: DpSize, gap: Dp): D
 
 /**
  * The place nearest its button (the bottom left corner of [room], or the right one with [atRight]) where a popover
- * keeps off [must], the hand and any prompt, and if it can off [rather], the players. Its buttons share fewer rows where
- * that fits, and more beside the hand on a phone on its side. Where nothing is free, it covers as little as possible.
+ * keeps off [must], the cards ([cardInView]) and any prompt, and if it can off [rather], the players. On an upright phone
+ * that is right over its button. Its buttons share fewer rows where that fits, and more beside the hand on a phone on its
+ * side. Where nothing is free, it covers as little as possible.
  */
 internal fun popoverSpot(
     room: DpRect,

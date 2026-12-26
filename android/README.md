@@ -48,8 +48,9 @@ little room, the side seats move up during the auction, and beside the partner i
 may set a size or a place for them. `PromptRoomTest` checks every size, with seats copied from the native table: update
 them when `table_layout` changes.
 
-The arrange panel and the reactions open nearest their buttons where they cover no card, no prompt and, if possible, no
-player (`popoverSpot`, `ui/PopoverSpot.kt`). A new prompt that may wait while one is open says where it is with
+The arrange panel and the reactions open right over their buttons. They move only where they would cover a card's number
+and suit, a prompt or, if possible, a player (`popoverSpot`, `ui/PopoverSpot.kt`): on a phone on its side and in the
+smallest split screens. A new prompt that may wait while one is open says where it is with
 `keptClear`. `PopoverSpotTest` checks it, with its numbers from the native table too.
 
 ## The table on a phone on its side

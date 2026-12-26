@@ -8,7 +8,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** The arrange panel and the reactions open where every card of the hand, and a prompt that waits, stays in view. */
+/** The arrange panel and the reactions open right over their buttons, or where the cards and a prompt that waits stay in view. */
 class PopoverSpotTest {
     /** A window and what the native table answers for it: the seats, the highest a raised card reaches, and how wide and low a full hand and the auction's four cards are. */
     private class Window(
@@ -17,12 +17,17 @@ class PopoverSpotTest {
     ) {
         val full = DpRect(full.first.dp, raised.dp, full.second.dp, low.dp)
         val four = DpRect(four.first.dp, raised.dp, four.second.dp, low.dp)
+
+        val upright get() = height >= width && height >= 640
     }
 
     private val windows = listOf(
         Window(412, 915, 52f, 349.6f, 146.4f, 641.7f, full = 29 to 384, four = 109 to 304, low = 779),
         Window(360, 640, 52f, 262.8f, 118f, 445.5f, full = 59 to 302, four = 112 to 249, low = 547),
         Window(360, 800, 52f, 308.4f, 128f, 562.6f, full = 42 to 319, four = 103 to 259, low = 679),
+        Window(384, 832, 52f, 325.6f, 142.0f, 583.2f, full = 39 to 346, four = 107 to 277, low = 708, top = 38),
+        Window(393, 852, 52f, 328.1f, 136.3f, 597.2f, full = 37 to 357, four = 108 to 285, low = 725),
+        Window(360, 780, 52f, 302.3f, 124.8f, 548.3f, full = 45 to 317, four = 104 to 256, low = 662),
         Window(430, 932, 52f, 355.5f, 149.1f, 653.3f, full = 31 to 400, four = 114 to 317, low = 794),
         Window(411, 914, 52f, 353.3f, 154f, 641f, full = 29 to 384, four = 109 to 303, low = 778, top = 50),
         Window(360, 640, 52f, 281.8f, 154f, 445.5f, full = 59 to 302, four = 112 to 249, low = 547, top = 50),
@@ -57,7 +62,8 @@ class PopoverSpotTest {
 
     private fun Window.open(kind: Kind, must: List<DpRect>): DpRect {
         val room = popoverRoom(width.dp, height.dp, top.dp, left.dp, 0.dp)
-        val spot = popoverSpot(room, kind.buttons, kind.button, kind.gap, kind.atRight, must, rather())
+        val cards = must.map { if (it == full || it == four) cardInView(it) else it }
+        val spot = popoverSpot(room, kind.buttons, kind.button, kind.gap, kind.atRight, cards, rather())
         val size = popoverSize(kind.buttons, spot.columns, kind.button, kind.gap)
         val panel = DpRect(spot.x, spot.y, spot.x + size.width, spot.y + size.height)
         val where = "${kind.name} at ${width}x$height"
@@ -67,11 +73,21 @@ class PopoverSpotTest {
     }
 
     @Test
-    fun `nothing opens over the hand`() {
+    fun `on an upright phone both open right over their buttons`() {
+        for (window in windows.filter { it.upright }) for (kind in kinds) {
+            val panel = window.open(kind, listOf(window.full))
+            val where = "${kind.name} at ${window.width}x${window.height}"
+            assertEquals(window.height.dp - 66.dp, panel.bottom, where)
+            assertEquals(if (kind.atRight) window.width.dp - 12.dp else window.left.dp + 12.dp, if (kind.atRight) panel.right else panel.left, where)
+        }
+    }
+
+    @Test
+    fun `nothing opens over the cards' numbers and suits`() {
         for (window in windows) for (kind in kinds) {
             val panel = window.open(kind, listOf(window.full))
             val where = "${kind.name} at ${window.width}x${window.height}"
-            assertTrue(!panel.over(window.full), "$where covers the hand: $panel")
+            assertTrue(!panel.over(cardInView(window.full)), "$where covers the hand: $panel")
             // Two rows of players and the hand leave no such room in the smallest split screen.
             if (window.height > 440) for (player in window.players()) assertTrue(!panel.over(player), "$where covers a player: $panel, $player")
         }
@@ -88,7 +104,7 @@ class PopoverSpotTest {
             val top = if (room.betweenSeats) (room.top + room.bottom - tall) / 2 else room.bottom - tall
             val bids = DpRect(room.centre - wide / 2, top, room.centre + wide / 2, top + tall)
             val panel = window.open(kind, listOf(window.four, bids))
-            assertTrue(!panel.over(window.four) && !panel.over(bids), "${kind.name} at ${window.width}x${window.height} covers the hand or the bids: $panel, $bids")
+            assertTrue(!panel.over(cardInView(window.four)) && !panel.over(bids), "${kind.name} at ${window.width}x${window.height} covers the hand or the bids: $panel, $bids")
         }
     }
 
@@ -97,7 +113,7 @@ class PopoverSpotTest {
         for (window in windows) for (kind in kinds) {
             val reveal = DpRect((window.width / 2f - 78).dp, window.raised.dp - 52.dp, (window.width / 2f + 78).dp, window.raised.dp - 8.dp)
             val panel = window.open(kind, listOf(window.full, reveal))
-            assertTrue(!panel.over(window.full) && !panel.over(reveal), "${kind.name} at ${window.width}x${window.height} covers the hand or the button: $panel, $reveal")
+            assertTrue(!panel.over(cardInView(window.full)) && !panel.over(reveal), "${kind.name} at ${window.width}x${window.height} covers the hand or the button: $panel, $reveal")
         }
     }
 
