@@ -52,7 +52,7 @@ import { mockGameProgram } from "./MockGameProgram";
 import { GamePacing } from "./GamePacing";
 import type { GamePacingProfile } from "./GamePacing";
 import { PlayArea } from "./PlayArea";
-import { objectScreenBounds, objectScreenHull, responsiveTableLayout, screenPointOnPlane } from "./TableLayout";
+import { isShortLandscape, objectScreenBounds, objectScreenHull, responsiveTableLayout, screenPointOnPlane } from "./TableLayout";
 import type { OpponentSeat, ResponsiveTableLayout, ScreenPoint } from "./TableLayout";
 
 // The last seconds of our turn show beside "Your turn"; before then the clock stays out of the way.
@@ -331,7 +331,7 @@ export class GameState {
     const fanTop = this.hand.fanScreenExtent(canvas, 8).top;
     const raisedTop = this.hand.raisedTop(canvas);
     const { width, height } = base.viewport;
-    const sidesEnd = height <= 550 && width > height ? raisedTop - REVEAL_BAND : Infinity;
+    const sidesEnd = isShortLandscape(width, height) ? raisedTop - REVEAL_BAND : Infinity;
     let layout = base;
     // A card's size on screen depends on where it lies, so settle it twice.
     for (let pass = 0; pass < 2; pass++) {
