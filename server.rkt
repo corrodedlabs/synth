@@ -299,6 +299,9 @@
   (struct user ([connection #:mutable] [email #:mutable] [hand #:mutable] comm pic-url))
 
   (define *connected-users* (make-hash))
+  ;; email (a string) -> what their app said it runs on. This and *user-protocols*
+  ;; keep their entry when the player goes, so they grow by one small entry a
+  ;; player until the next restart; every connection sets them again.
   (define *user-platforms* (make-hash))
 
   (define (set-user-platform! email platform)
@@ -857,8 +860,17 @@
 
   ;; Every message is answered on its own thread. Whatever decides where a player
   ;; sits (a table, the search, a match) runs under this one lock, so that nobody
-  ;; can end up in two places. Take it before the search lock, never inside it,
-  ;; and don't wait for anything while holding it.
+  ;; can end up in two places. Don't wait for anything while holding it.
+  ;;
+  ;; The locks, by which may be taken while holding which. Never go against the
+  ;; arrows, and never take a lock twice: they are semaphores, and would wait for
+  ;; ever.
+  ;;   seating -> search, join, users, paused, told
+  ;;   search -> paused, told      (starting a match, telling searchers)
+  ;;   join -> paused              (is a paused match using this table's name?)
+  ;;   vote -> told                (a returning voter gets the snapshot)
+  ;;   unsaved-keys -> unproven    (storage.rkt, while the database is off)
+  ;; The rest, users, paused, told, unproven and probe, have none inside them.
   (define *seating-lock* (make-semaphore 1))
   (define (with-seating-lock thunk) (call-with-semaphore *seating-lock* thunk))
 
@@ -2849,19 +2861,17 @@
   (with-seating-lock
    (λ ()
      (for ((u users) #:when (eq? (user-connection u) connection))
-       (let ((email (user-email u)))
+       (let* ((email (user-email u))
+              (rooms (rooms-with-member email)))
          (drop-searcher! email 'disconnected)
          (cond
            ((user-in-running-game? email)
             (displayln (format "~a dropped mid-match — holding their seat"
                                (log-name email))))
-           ((rooms-with-member email)
-            => (λ (rooms)
-                 (if (null? rooms)
-                     (begin
-                       (displayln (format "cleaning up after ~a" (log-name email)))
-                       (forget-if-gone! u))
-                     (keep-lobby-seat! u (car rooms))))))))))
+           ((pair? rooms) (keep-lobby-seat! u (car rooms)))
+           (else
+            (displayln (format "cleaning up after ~a" (log-name email)))
+            (forget-if-gone! u)))))))
   ;; a connection with no user (a diagnostics report) changed no table
   (unless (null? users)
     (broadcast-room-list!)))
@@ -2886,7 +2896,9 @@
              (tell-who-is-away! u (game-room-members room))
              'room-joined)
             ((>= (length (game-room-members room)) 4) '(error room-full))
-            ;; the search may have started its match just now
+            ;; The search may have started its match just now. If so they are in it
+            ;; already: launch-group! puts them there before it lets go of the
+            ;; search lock, which stop-searching! has to wait for.
             ((begin (stop-searching! u) (in-a-match? email)) '(error already-in-match))
             (else
              (let ((members (add-user-to-game-room room u)))
@@ -2928,6 +2940,7 @@
           (cond
             ((in-a-match? email) '(error already-in-match))
             ((not u) '(error user-not-connected))
+            ;; as in join-room: the search may just have become a match
             ((begin (stop-searching! u) (in-a-match? email)) '(error already-in-match))
             ((and mine (find-room-asked-for name (list mine)))
              (unless (equal? (game-room-name mine) asked)
@@ -2963,6 +2976,9 @@
       ((one-of ended-room) => (λ (why) (reply why 0 0)))
       (else (reply 'gone 0 0)))))
 
+;; Not under the seating lock, unlike its neighbours: it waits for the bot to
+;; connect. What a table must not lose meanwhile is checked again under the join
+;; lock as the bot sits down.
 (define (add-bot-to-room room-name (seat #f))
   (let ((members (add-bot-to-game-room room-name seat)))
     (cond
@@ -3053,6 +3069,9 @@
 ;; ends the group and starts its match. Called under the lock; the match
 ;; runs on its own thread under *game-custodian*, so neither the timer nor
 ;; the websocket of whoever pressed "bots now" holds it up or can kill it.
+;; Its players are in the match (reserve-online-match!) before the lock is let
+;; go: whoever takes them out of the search next, to seat them somewhere else,
+;; looks for a match again after that and finds this one.
 ;; presser: the email that pressed "bots now", or #f.
 (define (launch-group! g presser)
   (set! *group* #f)
