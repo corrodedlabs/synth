@@ -267,6 +267,25 @@
      (sleep 0.5)
      (stop))
 
+   ;; --- seats at a waiting table ---
+
+   (test-case "taps on one free seat, all at once, bring one bot"
+     (define stop (start-service test-port))
+     (define host (join 'tap-host))
+     (check-equal? (ask host '(make-room tap-host tap-room)) 'room-created)
+     (define before (length (get-connected-users-email)))
+     (for ((_ 3)) (send host '(add-bot-to-room tap-room 2)))
+     (define (bot-answer? m) (or (answer? m) ((tagged 'seat-taken) m)))
+     (define answers (for/list ((_ 3)) (until host bot-answer?)))
+     (check-equal? (count (λ (m) (eq? m 'bot-added)) answers) 1)
+     (check-equal? (count (tagged 'seat-taken) answers) 2)
+     (check-equal? (ask host '(room-status tap-room) (tagged 'room-status))
+                   '(room-status tap-room open 2 6))
+     (check-equal? (length (get-connected-users-email)) (add1 before) "the spare bots are gone")
+     (ws-close! host)
+     (sleep 0.5)
+     (stop))
+
    ;; --- health ---
 
    (test-case "the health check makes a table, and nobody notices"

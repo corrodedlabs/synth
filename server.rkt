@@ -1013,9 +1013,10 @@
   ;; adds user to room's member list; returns the updated members, or #f
   ;; when the table is already full (or vanished) — invite links bypass the
   ;; room browser's client-side capacity filter, so the seat count is
-  ;; enforced here, inside the lock
+  ;; enforced here, inside the lock. seat: the one they are to have, or #f;
+  ;; 'seat-taken when somebody has it by now.
   (define add-user-to-game-room
-    (λ (room user)
+    (λ (room user (seat #f))
       (match room
         [(game-room host _ _ _)
          (call-with-semaphore
@@ -1024,9 +1025,14 @@
             (let ((current (hash-ref *game-rooms* (user-email host) #f)))
               (cond
                 ((or (not current)
-                     (>= (length (game-room-members current)) +table-seats+))
+                     ;; the host's next table, opened while a bot was on its way here
+                     (not (equal? (game-room-name current) (game-room-name room))))
                  #f)
+                ((and seat (not (seat-free? current seat))) 'seat-taken)
+                ((>= (length (game-room-members current)) +table-seats+) #f)
                 (else
+                 (when seat
+                   (hash-set! (plan-for (game-room-name current)) (seat-key user) seat))
                  (let ((members (cons user (game-room-members current))))
                    (hash-set! *game-rooms* (user-email host)
                               (game-room host (game-room-name current) members
@@ -1080,26 +1086,26 @@
 
   (define (forget-seats! name) (hash-remove! *seat-plans* name))
 
+  (define (seat-free? room seat)
+    (and (exact-nonnegative-integer? seat)
+         (< seat +table-seats+)
+         (not (vector-ref (room-seats (game-room-name room) (game-room-members room)) seat))))
+
   ;; #f when the table is full: the bot is released, not left dangling.
   ;; 'seat-taken when the seat asked for has someone in it, so a second tap on
-  ;; a seat that has just filled doesn't seat another bot somewhere else.
+  ;; a seat that has just filled doesn't seat another bot somewhere else. That is
+  ;; checked again as the bot sits down: it takes a moment to come, and
+  ;; everyone who tapped meanwhile has one on the way too.
   (define (add-bot-to-game-room room-name (seat #f))
     (let ((room (find-room-by-name room-name)))
       (cond
         ((not room) #f)
-        ((and seat
-              (or (not (exact-nonnegative-integer? seat))
-                  (>= seat +table-seats+)
-                  (vector-ref (room-seats room-name (game-room-members room)) seat)))
-         'seat-taken)
+        ((and seat (not (seat-free? room seat))) 'seat-taken)
         (else
          (let* ((bot (create-bot-user))
-                (members (add-user-to-game-room room bot)))
-           (cond
-             ((not members) (release-user bot) #f)
-             (else
-              (when seat (hash-set! (plan-for room-name) (seat-key bot) seat))
-              members)))))))
+                (result (add-user-to-game-room room bot seat)))
+           (unless (pair? result) (release-user bot))
+           result)))))
 
   ;; takes a member off the table as it is now (someone else may just have
   ;; joined); returns the members left
