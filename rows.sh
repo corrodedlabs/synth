@@ -25,4 +25,5 @@ case "$1" in
          FROM match_abandonments WHERE at >= strftime('%s', 'now') - $2 * 86400" ;;
   *) usage ;;
 esac
-exec sqlite3 -batch -readonly -separator ' ' "${3:-/data/game.db}" "$sql"
+# waits up to 2 s for a database that is busy, instead of printing nothing
+exec sqlite3 -batch -readonly -cmd '.timeout 2000' -separator ' ' "${3:-/data/game.db}" "$sql"

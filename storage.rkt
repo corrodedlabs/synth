@@ -50,6 +50,8 @@
 
 ;; the worker's job channel, or #f when storage is off
 (define *jobs* (box #f))
+;; the thread that runs them, and closes the file when it's told to stop
+(define *worker* (box #f))
 
 (define (storage-running?)
   (and (unbox *jobs*) #t))
@@ -160,13 +162,14 @@
         (add-standings-totals! connection)
         (backfill-standings-events! connection)
         (set-box! *jobs* jobs)
-        (thread (λ ()
-                  (let loop ()
-                    (let ((job (async-channel-get jobs)))
-                      (cond
-                        ((eq? job 'stop) (disconnect connection))
-                        (else (run-job connection job)
-                              (loop)))))))
+        (set-box! *worker*
+                  (thread (λ ()
+                            (let loop ()
+                              (let ((job (async-channel-get jobs)))
+                                (cond
+                                  ((eq? job 'stop) (disconnect connection))
+                                  (else (run-job connection job)
+                                        (loop))))))))
         (displayln (format "storage ready at ~a" db-path))))))
 
 ;; does the database answer? #f when storage is off
@@ -180,7 +183,9 @@
       ;; drain marker: everything queued before this ran first
       (ask #f (λ (_) 'drained))
       (async-channel-put jobs 'stop)
-      (set-box! *jobs* #f))))
+      (set-box! *jobs* #f)
+      ;; until it's closed the file is locked for whoever reads it next
+      (thread-wait (unbox *worker*)))))
 
 (define +schema+
   (list

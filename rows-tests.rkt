@@ -4,6 +4,7 @@
 
 (module+ test
   (require rackunit
+           (only-in db sqlite3-connect query-exec disconnect)
            racket/file
            racket/port
            racket/string
@@ -32,4 +33,14 @@
   (for ((wrong '(("reports") ("reports" "1;") ("reports" "x") ("players" "1") ())))
     (check-equal? (apply rows wrong) '(#f ())))
   (storage-stop!)
+  ;; closing the last connection takes SQLite's -wal file away
+  (check-false (file-exists? (string-append (path->string db) "-wal")) "stopped means the file is closed")
+
+  ;; a database that is busy for a moment is waited for
+  (define busy (sqlite3-connect #:database db))
+  (query-exec busy "PRAGMA journal_mode=DELETE")
+  (query-exec busy "BEGIN EXCLUSIVE")
+  (define done (thread (λ () (sleep 0.5) (query-exec busy "COMMIT") (disconnect busy))))
+  (check-equal? (length (cadr (rows "reports" "20" (path->string db)))) 2 "a busy database")
+  (thread-wait done)
   (delete-file db))
