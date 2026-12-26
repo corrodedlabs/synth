@@ -15,9 +15,11 @@
          (only-in (submod "./server.rkt" user) public-email get-connected-users-email)
          "./client.rkt"
          "./listener.rkt"
-         "./storage.rkt")
+         "./storage.rkt"
+         racket/runtime-path)
 
 (define test-port (or (string->number (or (getenv "TEST-PORT") "")) 18081))
+(define-runtime-path server-path "server.rkt")
 (define test-db (make-temporary-file "game28-stest-~a.db"))
 
 ;; everything the server prints goes here too, for the test on logs
@@ -573,6 +575,30 @@
        (send second-page '(leave-game reload-host))
        (until second-page (tagged 'game-aborted))
        (ws-close! second-page))
+
+     ;; --- Play online, when messages meet at a bad moment ---
+
+     (test-case "a search that is asked for again as the match starts finds the match"
+       (putenv "SEARCH-WAIT-ALONE" "30")
+       (putenv "SEARCH-WAIT-RECENT" "30")
+       (define connection (join 'again-player))
+       (check-equal? (ask connection '(find-match again-player)) 'searching)
+       ;; the clock runs out, but its thread has only just got the search lock
+       ;; when the second message comes
+       (define (inside name) (eval name (module->namespace server-path)))
+       (call-with-semaphore
+        (inside '*search-lock*)
+        (λ ()
+          (send connection '(find-match again-player))
+          (sleep 0.5)
+          ((inside 'launch-group!) (inside '*group*) #f)))
+       (check-equal? (until connection answer?) '(error already-in-match))
+       (check-false (inside '*group*) "nobody searches while they play")
+       (send connection '(leave-game again-player))
+       (until connection (tagged 'game-aborted))
+       (ws-close! connection)
+       (putenv "SEARCH-WAIT-ALONE" "")
+       (putenv "SEARCH-WAIT-RECENT" ""))
 
      ;; --- names ---
 

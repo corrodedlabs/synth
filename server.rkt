@@ -3128,12 +3128,16 @@
   (let ((u (get-user-by-email email)))
     (cond
       ((not u) '(error user-not-connected))
-      ((in-a-match? email) '(error already-in-match))
       (else
        (with-search-lock
         (λ ()
           (cond
-            ((find-searcher email) '(error already-searching))
+            ;; asked under this lock: the group's clock starts its match under it
+            ((in-a-match? email) '(error already-in-match))
+            ((find-searcher email)
+             ;; their app may have only just connected again, and know nothing
+             (send-datum u (search-status-for *group*))
+             '(error already-searching))
             (else
              (let* ((now (now-ms))
                     (recent? (and *last-search-ms*
