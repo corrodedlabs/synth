@@ -9,8 +9,6 @@
 static const char *const SUITS[4] = {"hearts", "diamonds", "clubs", "spades"};
 static const char *const RANKS[8] = {"J", "9", "A", "10", "K", "Q", "8", "7"};
 
-#define CARD_W 0.6f
-#define CARD_H 0.9f
 #define PLANE_Y 0.2f       /* the trick's height */
 #define HAND_Y 0.3f
 #define LEGAL_LIFT 0.07f   /* the cards you can play stand a little proud of the fan */
@@ -1259,13 +1257,9 @@ static void hand_bounds(const Table *t, float out[4])
     memcpy(out, b, sizeof b);
 }
 
-void table_tap(Table *t, float x, float y, bool touch)
+/* The card of the hand at this point, or -1. Later cards in the fan lie on top, so they come first. */
+static int hit_hand_card(const Table *t, float x, float y)
 {
-    TableTap *tap = &t->last_tap;
-    *tap = (TableTap){.at = t->now, .x = x, .y = y, .result = TABLE_TAP_FELT, .card = -1};
-    hand_bounds(t, tap->fan);
-    t->taps++;
-    /* Later cards in the fan lie on top, so they take the tap first. */
     for (int i = t->hand_count - 1; i >= 0; i--) {
         int card = t->hand[i];
         TablePose pose;
@@ -1273,8 +1267,20 @@ void table_tap(Table *t, float x, float y, bool touch)
             continue;
         TablePoint q[4];
         table_card_corners(t, &pose, q);
-        if (!inside(q, x, y))
-            continue;
+        if (inside(q, x, y))
+            return card;
+    }
+    return -1;
+}
+
+void table_tap(Table *t, float x, float y, bool touch)
+{
+    TableTap *tap = &t->last_tap;
+    *tap = (TableTap){.at = t->now, .x = x, .y = y, .result = TABLE_TAP_FELT, .card = -1};
+    hand_bounds(t, tap->fan);
+    t->taps++;
+    int card = hit_hand_card(t, x, y);
+    if (card >= 0) {
         TableCard *c = &t->cards[card];
         tap->card = card;
         if (!t->legal[card]) {
@@ -1322,21 +1328,6 @@ void table_tap(Table *t, float x, float y, bool touch)
 
 /* Minimum upward drag distance (in CSS pixels) to commit a card play. */
 #define DRAG_PLAY_LIFT_CSS 56.0f
-
-static int hit_hand_card(const Table *t, float x, float y)
-{
-    for (int i = t->hand_count - 1; i >= 0; i--) {
-        int card = t->hand[i];
-        TablePose pose;
-        if (!table_pose(t, card, &pose))
-            continue;
-        TablePoint q[4];
-        table_card_corners(t, &pose, q);
-        if (inside(q, x, y))
-            return card;
-    }
-    return -1;
-}
 
 void table_pointer_down(Table *t, int id, float x, float y)
 {

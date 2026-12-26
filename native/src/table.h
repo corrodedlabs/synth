@@ -39,6 +39,9 @@
 #define TABLE_MAX_HAND 8
 #define TABLE_MAX_TRICK 4
 #define TABLE_NAME 32
+/* A card at scale 1, in the table's units. */
+#define CARD_W 0.6f
+#define CARD_H 0.9f
 
 typedef enum { CARD_NONE, CARD_DEALING, CARD_HAND, CARD_TRICK, CARD_COLLECT } TableCardState;
 

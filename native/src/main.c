@@ -40,8 +40,6 @@ const GpuDesc synth_gpu_desc = {
     .textures = SIMPLE_TEXTURES,
 };
 
-#define CARD_W 0.6f
-#define CARD_H 0.9f
 #define IDLE_NAP_MS 8        /* about one frame, so a touch on a still table feels no later */
 #define IDLE_REDRAW_MS 1000
 #define DIAGNOSTIC_TAPS 12
