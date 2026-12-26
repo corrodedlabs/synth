@@ -454,7 +454,7 @@ export class UiOverlay {
 
     // an invite link's one-tap entry into the named table; the offer is
     // one-shot so a failed join (or a later return to the start screen)
-    // falls back to the ordinary create/browse actions
+    // falls back to the ordinary actions
     this.joinLinkButton.addEventListener("click", () => {
       const target = this.joinTarget;
       if (target === null) return;
@@ -1049,7 +1049,7 @@ export class UiOverlay {
     this.status(YOUR_TURN);
   }
 
-  // Seconds left on our card, shown after "Your turn"; null takes it away.
+  // Seconds left for our card, bid or trump, shown after "Your turn"; null takes it away.
   setTurnClock(seconds: number | null) {
     if (seconds === null) delete this.statusLine.dataset.clock;
     else this.statusLine.dataset.clock = String(seconds);

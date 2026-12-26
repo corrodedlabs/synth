@@ -4,8 +4,8 @@ import { CARD_CORNER, CARD_HEIGHT, CARD_WIDTH } from '../game/CardShape';
 /**
  * ZenCardTextures - Loads and slices the zen sprite sheet for card textures
  *
- * Sprite sheet layout (8x4 grid):
- * - Columns (ranks): J, 9, A, 10, K, Q, 8, 7
+ * Sprite sheet layout (10x4 grid):
+ * - Columns (ranks): see RANK_ORDER, and RANK_ORDER_SPADES for the last row
  * - Rows (suits): hearts, diamonds, clubs, spades
  */
 export class ZenCardTextures {

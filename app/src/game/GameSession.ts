@@ -1300,7 +1300,7 @@ export class GameSession {
           }
           return false;
 
-        // Never queued: see connectSocket in program.
+        // Never queued: see arrived().
         case "EmotePlayed":
         case "TurnTimer":
           return false;

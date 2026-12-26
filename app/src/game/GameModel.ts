@@ -88,7 +88,7 @@ export interface GameModel {
   readonly matchThem: number;
   readonly matchTarget: number;
   // per-hand swing from our side: +N when our score moved up, −N when
-  // theirs did — the match-over panel renders these as chips
+  // theirs did — where an older server leaves out a hand's points, the last one gives them
   readonly handResults: readonly number[];
   readonly handNumber: number;
   readonly handsWon: number | null; // by our side in this match, as the server counts; null when it can't say

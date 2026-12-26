@@ -544,7 +544,6 @@ export class GameState {
     this.ui.keepOffCards();
   }
 
-  // "You" for ourselves, the real player name (set at deal time) otherwise.
   // Who the bid to beat belongs to, for the bid panel to name. Display only: the server sets the minimum.
   private bidHolder(): { name: string; partner: boolean } | null {
     const holder = this.model.highBidder;
@@ -552,7 +551,7 @@ export class GameState {
     return { name: this.seatName(holder), partner: holder === 2 };
   }
 
-  // for the table's sentences
+  // "You" for ourselves, the player's name (set at deal time) otherwise. For the table's sentences.
   private seatName(playerIndex: PlayerIndex): string {
     if (playerIndex === 0) return "You";
     return inSentence(this.model.seatNames?.[playerIndex] ?? SEAT_NAMES[playerIndex]);
@@ -1466,7 +1465,7 @@ export class GameState {
     }).pipe(Effect.catchAll(() => Effect.void));
   }
 
-  // Called by DragControls when a card is dropped on the play area.
+  // Every way a player plays a card ends here: a drop on the table, a click or tap, and the keyboard.
   private tryPlayCard(card: Card): boolean {
     if (this.mockMode) {
       this.hand.removeCard(card);
@@ -1503,9 +1502,8 @@ export class GameState {
         if (action.phase === "connecting") this.ui.status("Connecting…");
         if (action.phase === "idle") {
           // only dead sessions dispatch idle (connect failure, server gone):
-          // drop ours so the next screen's buttons build a fresh one, and
-          // clear the now-unrefreshable table list. The reducer has already
-          // wiped the model, so clear the scene to match.
+          // drop ours so the next screen's buttons build a fresh one. The
+          // reducer has already wiped the model, so clear the scene to match.
           if (this.session) {
             this.session.destroy();
             this.session = null;
