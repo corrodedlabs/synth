@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.SystemClock
+import android.view.inputmethod.InputMethodManager
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -39,6 +40,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.widthIn
@@ -83,6 +85,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -154,6 +157,14 @@ fun GameScreens(controller: GameController, backLayers: BackLayers, shareInvite:
     var showingHelp by rememberSaveable { mutableStateOf(false) }
     val phase = controller.uiModel.phase
     val standings = controller.standings
+
+    // A keyboard that is up while the window changes size (a fold, a split screen) outlives the name box, and would
+    // stay over the search and the bids. Compose can't put it away: the box it was for is gone.
+    val view = LocalView.current
+    val started = phase != GamePhase.IDLE
+    LaunchedEffect(started) {
+        if (started) view.context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(view.windowToken, 0)
+    }
 
     // The seats, notes and panels are laid out around a size of type, and past this they run into each other.
     val density = LocalDensity.current
@@ -1033,7 +1044,7 @@ internal fun InlineNameClaimRow(placeholder: String, onSave: (String) -> Unit) {
         }
     }
     Row(
-        Modifier.fillMaxWidth(),
+        Modifier.fillMaxWidth().height(36.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1041,7 +1052,8 @@ internal fun InlineNameClaimRow(placeholder: String, onSave: (String) -> Unit) {
         BasicTextField(
             value = draft,
             onValueChange = { draft = firstCharacters(it, NAME_LIMIT) },
-            modifier = Modifier.weight(1f).semantics { contentDescription = placeholder },
+            // Taller than it looks: what a finger needs, over the space above and below. Save gets that by itself.
+            modifier = Modifier.weight(1f).requiredHeight(48.dp).semantics { contentDescription = placeholder },
             singleLine = true,
             textStyle = serif(16, align = TextAlign.Start),
             cursorBrush = SolidColor(Ink),
@@ -1050,6 +1062,7 @@ internal fun InlineNameClaimRow(placeholder: String, onSave: (String) -> Unit) {
             decorationBox = { field ->
                 Box(
                     Modifier
+                        .padding(vertical = 6.dp)
                         .height(36.dp)
                         .background(PaperLight, RoundedCornerShape(5.dp))
                         .border(1.dp, Ink.copy(alpha = 0.3f), RoundedCornerShape(5.dp))

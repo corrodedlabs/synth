@@ -217,14 +217,13 @@ internal fun HowToPlayOverlay(onClose: () -> Unit) {
                     } else {
                         LinkButton("Close", onClose, Modifier.testTag("help-close"), size = 16)
                     }
-                    // The steps at the top do the same, with names.
+                    // Only to look at: too small to touch, and the steps at the top go there by name.
                     Row(Modifier.wordless(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         repeat(3) { idx ->
                             Box(
                                 Modifier
                                     .size(if (step == idx) 8.dp else 6.dp)
-                                    .background(if (step == idx) Red else Ink.copy(alpha = 0.22f), CircleShape)
-                                    .clickable { step = idx },
+                                    .background(if (step == idx) Red else Ink.copy(alpha = 0.22f), CircleShape),
                             )
                         }
                     }

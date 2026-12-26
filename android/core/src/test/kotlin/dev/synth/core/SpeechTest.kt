@@ -127,6 +127,12 @@ class SpeechTest {
     }
 
     @Test
+    fun `the match's score is said without signs`() {
+        assertEquals("The match: you 0, them minus 1", spokenMatch(0, -1))
+        assertEquals("The match: you minus 12, them 10", spokenMatch(-12, 10))
+    }
+
+    @Test
     fun `an unfinished hand is not told after a new deal or a return`() {
         val narrator = Narrator()
         narrator.hear(table, GameAction.CardPlayed(card(Suit.CLUBS, Rank.A), 1), GameAction.HandReset)

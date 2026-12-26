@@ -51,6 +51,8 @@ fun spokenTable(model: GameModel): String {
 private fun playerWord(model: GameModel, seat: PlayerIndex): String =
     if (seat == 0) "You" else model.seatNames?.getOrNull(seat) ?: "Seat $seat"
 
+fun spokenMatch(us: Int, them: Int): String = "The match: you ${signed(us)}, them ${signed(them)}"
+
 private fun score(us: Int, them: Int): String = "${signed(us)} to ${signed(them)}"
 private fun signed(points: Int): String = if (points < 0) "minus ${-points}" else "$points"
 
@@ -83,7 +85,7 @@ class Narrator {
                 val took = if (ours) after.score else after.theirScore
                 return say(
                     "Hand over. ${name(action.bidder)} bid ${action.bid} and took $took: ${if (action.made) "made" else "set"}. " +
-                        "The match: you ${signed(action.us)}, them ${signed(action.them)}.",
+                        "${spokenMatch(action.us, action.them)}.",
                 )
             }
             is GameAction.MatchOver ->

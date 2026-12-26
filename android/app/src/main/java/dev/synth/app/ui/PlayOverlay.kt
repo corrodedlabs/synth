@@ -62,9 +62,11 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import dev.synth.app.R
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
@@ -75,6 +77,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.geometry.Offset
@@ -97,6 +100,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -121,11 +125,14 @@ import dev.synth.core.matchStandingsCard
 import dev.synth.core.matchWinBonus
 import dev.synth.core.Suit
 import dev.synth.core.playerProfile
+import dev.synth.core.scorePair
 import dev.synth.core.spokenEmote
+import dev.synth.core.spokenMatch
 import dev.synth.core.spokenSeat
 import dev.synth.core.turnWord
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 // ids must match the server's whitelist (UiOverlay.ts EMOTES)
 private val EMOTES = listOf(
@@ -136,6 +143,8 @@ private val EMOTES = listOf(
     "laugh" to "😂",
     "fire" to "🔥",
 )
+private val SEAT_NAME = 23.dp          // a side player's name, below the ring
+private val NAME_REACH = 56.dp         // and to either side of the seat's centre
 private const val LEAVE_ARM_MS = 4_000L
 private const val LEAVE_ARM_READER_MS = 20_000L
 private const val READER_RESULT_SECONDS = 20
@@ -187,6 +196,17 @@ private fun rememberPromptRoom(width: Dp, height: Dp, spots: List<Spot>, aboveSc
 
 private enum class Popover { NONE, MENU, SORT, EMOTE }
 
+/** Writes down where this is, for as long as it shows, so that a popover can open clear of it. */
+@Composable
+private fun Modifier.keptClear(name: String, spots: MutableMap<String, DpRect>): Modifier {
+    DisposableEffect(name) { onDispose { spots.remove(name) } }
+    val density = LocalDensity.current
+    return onGloballyPositioned {
+        val box = with(density) { it.boundsInRoot().run { DpRect(left.toDp(), top.toDp(), right.toDp(), bottom.toDp()) } }
+        if (spots[name] != box) spots[name] = box
+    }
+}
+
 /**
  * Over the live table, in three bands: scores at the top, the table in the middle, and the turn and the
  * hand's tools at the bottom. Sound, sorting and reactions stay folded away until asked for. Nothing here
@@ -232,15 +252,20 @@ internal fun PlayOverlay(controller: GameController, helpOpen: Boolean = false, 
         // For the auction, the seats give way to the prompts where there is too little room for both.
         val room = rememberPromptRoom(width, height, seated, aboveScore.dp, insetLeft, insetRight)
         val auction = model.phase == GamePhase.BIDDING || model.phase == GamePhase.CHOOSING_TRUMP
-        val aside by animateFloatAsState(if (auction) 1f else 0f, if (LocalReduceMotion.current) snap() else tween(360), label = "seats-aside")
+        val give = if (LocalReduceMotion.current) snap<Float>() else tween(360)
+        val aside by animateFloatAsState(if (auction) 1f else 0f, give, label = "seats-aside")
         // The left of the hand: where the words beside it have to end.
         val held = model.hand.size.takeIf { it > 0 } ?: FULL_HAND
         val handLeft = remember(width, height, held) { TableBridge.fan(width.value, height.value, held)[0].dp }
         // One place for them all hand long: where a full one leaves room.
         val fullLeft = remember(width, height) { TableBridge.fan(width.value, height.value, FULL_HAND)[0].dp }
         val wordsAbove = landscape && fullLeft - insetLeft < WORDS_FROM + WORDS_BESIDE
-        val spots = room.seats(seated, aside, width, insetLeft, insetRight)
         val ring = if (landscape || room.crowded) LANDSCAPE_RING else PORTRAIT_RING
+        val prompts = remember { mutableStateMapOf<String, DpRect>() }
+        // The vote on a player who left lifts the side seats as well, where it reaches under their names.
+        val voteLift = prompts["vote"]?.takeIf { it.left + 1.dp < seated[3].x.dp + NAME_REACH }?.let { sideLift(seated[1].y.dp, ring, LocalDensity.current.fontScale, it.top) } ?: 0.dp
+        val lift by animateFloatAsState(voteLift.value, give, label = "seats-lift")
+        val spots = room.seats(seated, aside, width, insetLeft, insetRight).mapIndexed { seat, spot -> if (seat % 2 == 1) spot.copy(y = spot.y - lift) else spot }
 
         Box(Modifier.fillMaxSize().behind(popover != Popover.NONE)) {
         if (!showingResult && model.hand.size + model.playedCards.size > 0) {
@@ -274,7 +299,7 @@ internal fun PlayOverlay(controller: GameController, helpOpen: Boolean = false, 
             PaperButton(
                 "Reveal trump",
                 { controller.exposeTrump() },
-                aboveHand.testTag("expose-button"),
+                aboveHand.keptClear("reveal", prompts).testTag("expose-button"),
                 fill = Red,
                 color = PaperLight,
                 spacing = 0.6f,
@@ -299,7 +324,7 @@ internal fun PlayOverlay(controller: GameController, helpOpen: Boolean = false, 
             }
         }
         when (pending) {
-            is PendingRequest.Bid -> PromptPlace(room) {
+            is PendingRequest.Bid -> PromptPlace(room, prompts) {
                 BidPanel(
                     minBid = pending.minBid,
                     opening = model.bidsPlaced == 0,
@@ -310,7 +335,7 @@ internal fun PlayOverlay(controller: GameController, helpOpen: Boolean = false, 
                 )
             }
             PendingRequest.Trump -> if (flyingTrump == null) {
-                PromptPlace(room) {
+                PromptPlace(room, prompts) {
                     TrumpPanel(pickScale(room), onSuit = {
                         flyingTrump = it
                         controller.chooseTrump(it)
@@ -361,13 +386,14 @@ internal fun PlayOverlay(controller: GameController, helpOpen: Boolean = false, 
             // Where our own card goes, so the others' and the score stay in sight: on one line where the window is short,
             // between the side seats' names, or in a small window as wide as that and close to the hand.
             val line = height <= SHORT_LANDSCAPE || landscape
-            val betweenNames = width - (seated[3].x.dp + 56.dp) * 2
+            val betweenNames = width - (seated[3].x.dp + NAME_REACH) * 2
             val cramped = line && betweenNames < 370.dp
             AbandonPanel(
                 name, controller, line,
                 Modifier.align(Alignment.BottomCenter)
                     .padding(bottom = height - raisedTop - if (cramped) 12.dp else 0.dp)
-                    .widthIn(max = if (cramped) width - 16.dp else if (line) betweenNames else minOf(width * 0.86f, 420.dp)),
+                    .widthIn(max = if (cramped) width - 16.dp else if (line) betweenNames else minOf(width * 0.86f, 420.dp))
+                    .keptClear("vote", prompts),
             )
         }
         }
@@ -379,12 +405,30 @@ internal fun PlayOverlay(controller: GameController, helpOpen: Boolean = false, 
             Box(safe) {
                 val close = { popover = Popover.NONE }
                 val belowTop = Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 58.dp)
-                val aboveBottom = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 66.dp)
-                when (popover) {
-                    Popover.MENU -> MenuPanel(controller, belowTop, onHelp = { close(); onHelp() })
-                    Popover.SORT -> Popped(aboveBottom.align(Alignment.BottomStart)) { ArrangeTiles(controller, close) }
-                    Popover.EMOTE -> Popped(aboveBottom.align(Alignment.BottomEnd)) { EmoteStrip(controller, close) }
-                    Popover.NONE -> Unit
+                if (popover == Popover.MENU) MenuPanel(controller, belowTop, onHelp = { close(); onHelp() })
+            }
+            if (popover == Popover.SORT || popover == Popover.EMOTE) {
+                val sort = popover == Popover.SORT
+                val clear = prompts.values.toList()
+                val spot = remember(width, height, model.hand.size, clear, spots, sort) {
+                    // Every card where it is, up to where a raised one reaches.
+                    val fan = if (model.hand.isEmpty()) FloatArray(0) else TableBridge.fan(width.value, height.value, model.hand.size)
+                    val cards = fan.toList().chunked(4) { (left, top, right, bottom) -> DpRect(left.dp, minOf(top.dp, raisedTop), right.dp, bottom.dp) }
+                    val players = spots.drop(1).map { DpRect(it.x.dp - ring / 2, it.y.dp - ring / 2, it.x.dp + ring / 2, it.y.dp + ring / 2 + SEAT_NAME) }
+                    val score = DpRect(0.dp, 0.dp, width, aboveScore.dp + SCORE_ENDS)
+                    popoverSpot(
+                        popoverRoom(width, height, aboveScore.dp, insetLeft, insetRight),
+                        if (sort) ArrangementPreset.entries.size else EMOTES.size,
+                        if (sort) ARRANGE_TILE else EMOTE_TILE,
+                        if (sort) ARRANGE_GAP else 0.dp,
+                        atRight = !sort,
+                        must = cards + clear,
+                        rather = players + score,
+                    )
+                }
+                Panel(Modifier.absoluteOffset(spot.x, spot.y), fill = PaperLight, padding = POPOVER_PADDING, entering = true) {
+                    val close = { popover = Popover.NONE }
+                    if (sort) ArrangeTiles(controller, spot.columns, close) else EmoteStrip(controller, spot.columns, close)
                 }
             }
         }
@@ -675,12 +719,6 @@ private fun SortIcon() {
     }
 }
 
-/** A folded-away row of tools, opened from one of the bars. */
-@Composable
-private fun Popped(modifier: Modifier, content: @Composable () -> Unit) {
-    Panel(modifier, fill = PaperLight, padding = 6.dp, entering = true) { content() }
-}
-
 @Composable
 private fun MenuPanel(controller: GameController, modifier: Modifier, onHelp: () -> Unit) {
     val model = controller.uiModel
@@ -914,32 +952,44 @@ private fun LeaveMatchChip(controller: GameController) {
 }
 
 @Composable
-private fun EmoteStrip(controller: GameController, close: () -> Unit) {
-    Row {
-        EMOTES.forEachIndexed { index, (id, glyph) ->
-            Pressable(
-                { controller.sendEmote(id); close() },
-                Modifier.size(40.dp).testTag("emote-$id").semantics { contentDescription = spokenEmote(id) }
-                    .then(if (index == 0) Modifier.readFirst() else Modifier),
-                shape = RoundedCornerShape(50),
-                border = Color.Transparent,
-            ) {
-                BasicText(glyph, Modifier.wordless(), style = TextStyle(fontSize = 21.sp, color = Color.Black))
+private fun EmoteStrip(controller: GameController, columns: Int, close: () -> Unit) {
+    Column {
+        EMOTES.chunked(columns).forEach { row ->
+            Row {
+                row.forEach { (id, glyph) ->
+                    Pressable(
+                        { controller.sendEmote(id); close() },
+                        Modifier.size(EMOTE_TILE).testTag("emote-$id").semantics { contentDescription = spokenEmote(id) }
+                            .then(if (id == EMOTES.first().first) Modifier.readFirst() else Modifier),
+                        shape = RoundedCornerShape(50),
+                        border = Color.Transparent,
+                    ) {
+                        BasicText(glyph, Modifier.wordless(), style = TextStyle(fontSize = 21.sp, color = Color.Black))
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun ArrangeTiles(controller: GameController, close: () -> Unit) {
+private fun ArrangeTiles(controller: GameController, columns: Int, close: () -> Unit) {
     val trump = controller.uiModel.trumpSuit
     val selected = controller.arrangement
-    val choose = { preset: ArrangementPreset -> controller.arrange(preset); close() }
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        ArrangeTile("♠\uFE0E♥\uFE0E", "suit", "Sort by suit", selected == ArrangementPreset.SUIT, true, "arrange-suit", Modifier.readFirst()) { choose(ArrangementPreset.SUIT) }
-        ArrangeTile("J→7", "strength", "Sort by strength", selected == ArrangementPreset.STRENGTH, true, "arrange-strength") { choose(ArrangementPreset.STRENGTH) }
-        ArrangeTile(trump?.glyph ?: "✦", "trump", "Trump first", selected == ArrangementPreset.TRUMP, trump != null, "arrange-trump") { choose(ArrangementPreset.TRUMP) }
-        ArrangeTile("↺", "deal", "As dealt", selected == ArrangementPreset.DEAL, true, "arrange-deal") { choose(ArrangementPreset.DEAL) }
+    val tile = @Composable { preset: ArrangementPreset ->
+        val choose = { controller.arrange(preset); close() }
+        val chosen = selected == preset
+        when (preset) {
+            ArrangementPreset.SUIT -> ArrangeTile("♠\uFE0E♥\uFE0E", "suit", "Sort by suit", chosen, true, "arrange-suit", Modifier.readFirst(), choose)
+            ArrangementPreset.STRENGTH -> ArrangeTile("J→7", "strength", "Sort by strength", chosen, true, "arrange-strength", onClick = choose)
+            ArrangementPreset.TRUMP -> ArrangeTile(trump?.glyph ?: "✦", "trump", "Trump first", chosen, trump != null, "arrange-trump", onClick = choose)
+            ArrangementPreset.DEAL -> ArrangeTile("↺", "deal", "As dealt", chosen, true, "arrange-deal", onClick = choose)
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(ARRANGE_GAP)) {
+        ArrangementPreset.entries.chunked(columns).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(ARRANGE_GAP)) { row.forEach { tile(it) } }
+        }
     }
 }
 
@@ -956,7 +1006,7 @@ private fun ArrangeTile(
 ) {
     Pressable(
         onClick,
-        modifier.size(width = 56.dp, height = 46.dp).testTag(tag).semantics { this.selected = selected; contentDescription = words },
+        modifier.size(ARRANGE_TILE).testTag(tag).semantics { this.selected = selected; contentDescription = words },
         enabled = enabled,
         shape = RoundedCornerShape(9.dp),
         fill = if (selected) Color(0xFFE7CEA9).copy(alpha = 0.8f) else PaperLight.copy(alpha = 0.72f),
@@ -1013,11 +1063,11 @@ private fun MatchScorePill(matchUs: Int, matchThem: Int, matchTarget: Int, winBo
 
 /** The room the prompts have. Layout only: it takes no touches. */
 @Composable
-private fun PromptPlace(room: PromptRoom, content: @Composable () -> Unit) {
+private fun PromptPlace(room: PromptRoom, prompts: MutableMap<String, DpRect>, content: @Composable () -> Unit) {
     Box(
         Modifier.absoluteOffset(room.centre - room.width / 2, room.top).size(room.width, room.bottom - room.top),
         contentAlignment = if (room.betweenSeats) Alignment.Center else Alignment.BottomCenter,
-    ) { content() }
+    ) { Box(Modifier.keptClear("prompt", prompts)) { content() } }
 }
 
 /**
@@ -1032,8 +1082,9 @@ private fun BidPanel(minBid: Int, opening: Boolean, holder: String?, room: Promp
     var picked by remember(minBid) { mutableStateOf(false) }
     var answered by remember(minBid) { mutableStateOf(false) }
     val answer = { send: () -> Unit -> if (!answered) { answered = true; send() } }
-    Panel(Modifier.width(room.panelWidth(values.size)).heightIn(max = room.bottom - room.top).testTag("bid-panel"), padding = BID_PADDING, entering = true) {
-        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(BID_GAP)) {
+    Panel(Modifier.width(room.panelWidth(values.size)).heightIn(max = room.bottom - room.top).testTag("bid-panel"), padding = 0.dp, entering = true) {
+        // The padding is inside the scroller, which would cut off what Pass's touch area takes of it.
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(BID_PADDING), verticalArrangement = Arrangement.spacedBy(BID_GAP)) {
             Row(Modifier.fillMaxWidth().height(BID_HEADER), verticalAlignment = Alignment.CenterVertically) {
                 BidLine(
                     name = holder.takeIf { !picked && !opening },
@@ -1227,6 +1278,7 @@ private fun BoxScope.TrumpRevealOverlay(reveal: TrumpReveal, width: Dp, height: 
 private val RESULT_BESIDE = 540.dp    // a short window this wide has the match result's medallion beside the words, not above
 private val RESULT_LOWEST = 300.dp    // the match result never gets flatter than this: it scrolls
 private val MEDALLION = 256.dp
+private const val SCORE_ROOM = 0.41f  // of the medallion's width: the disc inside its gold edge, where the score goes
 
 /**
  * A quiet wash over the table, and the result on it, which gets the height there is before it has to scroll. Taps it
@@ -1406,7 +1458,7 @@ private fun BoxScope.MatchOverPanel(controller: GameController, width: Dp, heigh
     }
     val earnedPts = controller.lastMatchEarnedPts
     val standingsCard = controller.matchStandings?.let { matchStandingsCard(it, earnedPts) }
-    val scoreText = "${fmtScore(model.matchUs)} – ${fmtScore(model.matchThem)}"
+    val scores = model.matchUs to model.matchThem
 
     var claimedName by remember { mutableStateOf<String?>(null) }
 
@@ -1481,7 +1533,7 @@ private fun BoxScope.MatchOverPanel(controller: GameController, width: Dp, heigh
             } else {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp), // room for both touch areas
                 ) {
                     PaperButton(
                         "Play again",
@@ -1512,7 +1564,7 @@ private fun BoxScope.MatchOverPanel(controller: GameController, width: Dp, heigh
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(18.dp),
             ) {
-                KintsugiHero(won, scoreText, bustBadge, medallion, onStamp = thump)
+                KintsugiHero(won, scores, bustBadge, medallion, onStamp = thump)
                 DetailsColumn(Alignment.Start)
             }
         } else {
@@ -1522,7 +1574,7 @@ private fun BoxScope.MatchOverPanel(controller: GameController, width: Dp, heigh
             ) {
                 // The words and buttons take what they need, and the medallion fits in the rest.
                 BoxWithConstraints(Modifier.weight(1f, fill = false)) {
-                    KintsugiHero(won, scoreText, bustBadge, minOf(medallion, sizeNow().height), onStamp = thump)
+                    KintsugiHero(won, scores, bustBadge, minOf(medallion, sizeNow().height), onStamp = thump)
                 }
                 DetailsColumn(Alignment.CenterHorizontally)
             }
@@ -1547,7 +1599,7 @@ private class KsSprayDrop(
 @Composable
 private fun KintsugiHero(
     won: Boolean,
-    scoreText: String,
+    scores: Pair<Int, Int>,
     bustBadge: String?,
     heroSize: Dp,
     onStamp: () -> Unit,
@@ -1558,6 +1610,10 @@ private fun KintsugiHero(
     val cardW = 80.dp * scale
     val cardH = 116.dp * scale
     val fanOffsetX = 38f * scale
+    val (us, them) = scores
+    val scoreText = scorePair(us, them)
+    // Inside the disc's gold edge whatever the score and the phone's text size are. A minus sign needs room of its own.
+    val scoreSize = sizeToFit(scoreText, medallionSize * SCORE_ROOM, ((if (us < 0 || them < 0) 34 else 40) * scale).toInt(), least = 1, weight = FontWeight.W600, spacing = 0.5f)
 
     val discScale = remember(won) { Animatable(if (reduce) 1f else 1.38f) }
     val discAlpha = remember(won) { Animatable(if (reduce) 1f else 0f) }
@@ -1725,7 +1781,7 @@ private fun KintsugiHero(
     Box(
         Modifier
             .size(heroSize)
-            .readAs("The match: $scoreText")
+            .readAs(spokenMatch(us, them))
             // Only for fun, so a screen reader isn't offered it.
             .pointerInput(Unit) { detectTapGestures { flickCount++ } },
         contentAlignment = Alignment.Center,
@@ -1877,9 +1933,10 @@ private fun KintsugiHero(
                     text = scoreText,
                     style = TextStyle(
                         fontFamily = Cormorant,
-                        fontSize = (40 * scale).sp,
+                        fontSize = scoreSize.sp,
                         fontWeight = FontWeight.W600,
                         letterSpacing = 0.5.sp,
+                        fontFeatureSettings = "lnum",
                         brush = scoreBrush,
                         shadow = Shadow(
                             color = Color(0x73220E0A),
@@ -1888,6 +1945,8 @@ private fun KintsugiHero(
                         ),
                         textAlign = TextAlign.Center,
                     ),
+                    maxLines = 1,
+                    softWrap = false,
                 )
                 if (bustBadge != null) {
                     Spacer(Modifier.size(2.dp))
@@ -1899,7 +1958,7 @@ private fun KintsugiHero(
                     ) {
                         SansTxt(
                             bustBadge,
-                            size = if (scale < 1f) 8 else 9,
+                            size = ((if (scale < 1f) 8 else 9) / LocalDensity.current.fontScale).roundToInt(), // the disc doesn't grow with the text
                             weight = FontWeight.W700,
                             color = Color(0xFFF9DF9D),
                             spacing = 1.1f,
@@ -2085,7 +2144,8 @@ private fun KintsugiRankRow(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AbandonPanel(name: String, controller: GameController, line: Boolean, modifier: Modifier) {
-    val size = if (line) 16 else 17
+    // On one line the window is short, and larger type would push the box up over the cards.
+    val size = if (line) (16 / LocalDensity.current.fontScale).roundToInt() else 17
     val beside = if (line) 8.dp else 10.dp
     val said = @Composable { Txt("$name abandoned the match.", Modifier.readFirst(), size = size, opacity = 0.85f) }
     val answers = @Composable {

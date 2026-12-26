@@ -12,7 +12,7 @@ private const val SEAL_TEXT = 20f       // a bid's two digits, which grow with t
 private val SEAL_PADDING = 22.dp        // and the seal around them, with its tilt
 private const val NAME_LINE = 19f       // a side seat's name, the same way
 private val NAME_GAP = 4.dp             // and how far below the ring it is
-private val SCORE_ENDS = 59.dp          // where the score's last line and the menu button do: SCORE_ENDS in native/src/table.c
+internal val SCORE_ENDS = 59.dp          // where the score's last line and the menu button do: SCORE_ENDS in native/src/table.c
 
 internal const val MAX_BID = 28
 internal const val MIN_BID = 16
@@ -75,6 +75,10 @@ private fun panelHeight(rows: Int, bidHeight: Dp) = BID_PADDING * 2 + BID_HEADER
 
 /** From a side seat's centre to where the space beside their call begins. */
 internal fun callReach(ring: Dp, fontScale: Float): Dp = ring / 2 + NOTE_GAP + (SEAL_TEXT * fontScale).dp + SEAL_PADDING + CLEAR
+
+/** How far up the side seats have to go for their names to keep clear of a box that begins at [top]. */
+internal fun sideLift(sideY: Dp, ring: Dp, fontScale: Float, top: Dp): Dp =
+    (sideY + ring / 2 + NAME_GAP + (NAME_LINE * fontScale).dp + CLEAR - top).coerceAtLeast(0.dp)
 
 /** [fanTop] is the highest point of the hand, and [aboveScore] what a cutout takes above the score. */
 internal fun promptRoom(
