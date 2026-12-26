@@ -8,7 +8,8 @@ Six main files with clear responsibilities:
 
 - **`game.rkt`** — Pure game logic: card definitions (`card` prefab struct with name/rank/suit/point; the numeric rank doubles as trick strength J>9>A>10>K>Q>8>7), decks (`fresh-deck` for a match's first hand; after that `gather-tricks` picks up the last hand's tricks and `casual-shuffle` gives them 3 riffles and a cut, see Shuffling below), dealing in packets of four (`deal-packets`), the auction (opener must bid ≥16, raises strictly higher, three consecutive passes end it; `#:first-player` rotates the opener), play validation (follow suit; must trump right after calling for the exposure), trick resolution honouring trump-exposure timing (`#:first-leader` rotates the lead), team scoring (`score-game`), and match scoring (`hand-game-points`: +1/−1 under bid 20, +2/−2 from 20; `match-winner` against `+match-target+` 6). No external dependencies; rackunit tests live in its `test` submodule.
 
-- **`server.rkt`** — WebSocket service with four internal modules:
+- **`server.rkt`** — WebSocket service with five internal modules:
+  - **Basics module**: reading a setting (`env-number`), the clock, and what is remembered for a day
   - **Outbox module**: each connection's queue of outgoing messages, see Sending below
   - **User module**: `user` struct (connection, email, hand, comm-channel, pic-url), global `*connected-users*` hash, bots' connections, names, and what each viewer may see of an email
   - **Room module**: `game-room` struct (host, name, members, target), global `*game-rooms*` hash keyed by host email, who sits where, and the seats held for members who dropped. `*ended-rooms*` remembers, by name and for a day, tables that are gone: `'closed` (`close-room-and-notify!`: the host shut it before a match) or `'finished` (`end-match!`, friends' tables only), so an old invite link can say why. A new table under the same name forgets the entry
@@ -233,8 +234,8 @@ Every message is one s-expression in a WebSocket text frame. `dispatch` checks w
 | `(leave-game <email>)` | `(leaving)`, or `not-in-a-game` |
 | `(rejoin <email>)`, after `connect-user` | `(game-snapshot <fields>)`, `(done)` when the snapshot and a vote were pushed instead, `(no-running-game)`, `(no-running-game replaced)`, or `(error match-not-ready)` and the end of the connection |
 | `(emote <email> <id>)`: `nice`, `ouch`, `wow`, `think`, `laugh` or `fire` | `emote-sent`, `emote-throttled` (under 200 ms after the last), `invalid-emote`, `not-in-a-game` |
-| `(find-match <email>)` | `searching`; errors `already-searching`, `already-in-match`, `user-not-connected` |
-| `(cancel-search <email>)` | `search-cancelled` |
+| `(find-match <email>)` | `searching`; errors `already-searching` (after a fresh `search-status`), `already-in-match`, `user-not-connected` |
+| `(cancel-search <email>)` | `search-cancelled`, or `not-searching` when the match has already formed: the player is in it |
 | `(play-bots-now <email>)` | `match-starting`, or `not-searching` |
 | `(get-standings <email> [week or all])`: needs no player | `(standings ((window . …) (you . <fields>) (rows . (<fields> …))))`. `you` has figures only for the connection's own player |
 | `(get-leaderboard)`: for Android 0.1 to 0.4 | `(leaderboard ((<name> <played> <won>) …))` |
@@ -340,7 +341,7 @@ Android 0.1 and 0.2 and the website before 3 sent 1. The server uses it for this
   connection's own player (`(error not-your-player)`, or `user-not-connected` from a connection with none), and
   only a table's host may `start-game` or `add-bot-to-room` (`(error not-host)`). **A new message that names its
   sender must be added to `message-sender`.** Bots use `bot-key`, made afresh at each start. Never log a key.
-- Play online: `(find-match <email>)` → pushed `(search-status …)` (the reply frame is a bare `searching` ack), `(error already-in-match)`, `(error already-searching)` or `(error user-not-connected)`; `(cancel-search <email>)` → `search-cancelled`; `(play-bots-now <email>)` → `match-starting` (or `not-searching` once the group has gone)
+- Play online: `(find-match <email>)` → pushed `(search-status …)` (the reply frame is a bare `searching` ack), `(error already-in-match)`, `(error already-searching)` or `(error user-not-connected)`; `(cancel-search <email>)` → `search-cancelled`, or `not-searching` when it came too late and the match goes on (the apps ignore the seat they are given after `search-cancelled`); `(play-bots-now <email>)` → `match-starting` (or `not-searching` once the group has gone)
 - `(room-status <name>)` → `(room-status <name> <state> <seated> <target>)`, state one of `open`, `full`,
   `playing`, `finished`, `closed` or `gone` (unknown). It needs no user: an invite link asks it on a
   connection of its own before offering to join (web `checkTable`, Android `checkTable` in `GameSession.kt`).
@@ -381,6 +382,8 @@ Android 0.1 and 0.2 and the website before 3 sent 1. The server uses it for this
     (`step-out!`) and looks the same to the others. A voter's seat comes up in a vote of its own, `seat-abandoned` right
     after the first one's `seat-replaced`. When nobody is left to vote, the match closes.
   - `(rejoin …)` answers `(no-running-game replaced)` when a bot took the seat over while the player was gone.
+  - Whoever leaves an online match is free at once, before the bot for their seat has connected, and `rejoin` then
+    answers `(no-running-game)`.
   - The turn's clock stands still during a vote, and a new `turn-timer` follows it.
 - Hands won: `hand-result`, `match-over` and the snapshot carry `(hands-won . ((evens . n) (odds . n)))` for this
   match, by server seat. It is saved in the live snapshot, and is `#f` for a match an older server saved without it.
