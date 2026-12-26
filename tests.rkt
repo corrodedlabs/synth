@@ -952,7 +952,7 @@
 
    ;; an app from before the timer (protocol 1, Android 0.2) can't show a card
    ;; played for it, so its player isn't timed; a newer app's player is, and so
-   ;; is the website's, which says protocol 1 too
+   ;; is the website's, even on a page that still says protocol 1
    (test-begin
      (putenv "MATCH-TARGET" "0")
      (putenv "TURN-SECONDS" "1")

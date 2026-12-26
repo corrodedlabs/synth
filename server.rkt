@@ -308,8 +308,8 @@
   (define (user-platform email)
     (hash-ref *user-platforms* (format "~a" email) "unknown"))
 
-  ;; the protocol version the player's installed app announced, or #f for
-  ;; the web client and bots, which always match the server
+  ;; the protocol version the player's app or website announced, or #f for one
+  ;; that didn't say: bots, and apps from before client-hello
   (define *user-protocols* (make-hash))
 
   (define (set-user-protocol! email version)
@@ -322,8 +322,8 @@
 
   ;; Android apps before protocol 2 (0.2 and older) can't show that the server
   ;; played a card for them, and would go on offering the turn, so their
-  ;; players aren't timed. Everyone else is: the website says it speaks
-  ;; protocol 1, and has always been able to.
+  ;; players aren't timed. Everyone else is, the website whatever version it
+  ;; says: pages that say 1 can show it too.
   (define TIMER-PROTOCOL 2)
 
   (define (turn-timed? email)
@@ -649,10 +649,10 @@
             (add1 n)
             (retry)))))
 
-  ;; bots dial back into the server as clients. Their sockets and AI threads
-  ;; are created while dispatching a message from the host's websocket, and
-  ;; web-server shuts down each connection's custodian on disconnect — so
-  ;; without a detached custodian every bot would die with the host.
+  ;; Bots dial back into the server as clients. Their sockets and AI threads
+  ;; have a custodian of their own, so that they never belong to whatever asked
+  ;; for them: a connection's custodian is shut down the moment it ends, and
+  ;; every bot at the table would go with it.
   (define *bot-custodian* (make-custodian))
 
   (define create-bot-user
@@ -848,8 +848,8 @@
     (let ((entry (hash-ref *ended-rooms* name #f)))
       (and entry (ended-room-fresh? entry) (car entry))))
 
-  ;; the protocol is unauthenticated, so the host's chosen target is
-  ;; clamped to something sane rather than trusted
+  ;; a connection may send anything as its target, so it is clamped to
+  ;; something sane rather than trusted
   (define (sane-target requested)
     (if (and (exact-integer? requested) (<= 1 requested 10))
         requested
@@ -1262,7 +1262,7 @@
   ;; email → (cons connection ms): which connection of theirs was seen to have
   ;; ended, and when
   (define *gone-since* (make-hash))
-  ;; emails that asked to leave: no grace, the match aborts at once
+  ;; emails that asked to leave: no grace, their seat is lost at once (lose-seat!)
   (define *leavers* (make-hash))
 
   ;; --- table emotes ---
@@ -3213,100 +3213,14 @@
        ;; too late (the clock already started it) or never searching
        (else 'not-searching)))))
 
-;; accepted messages:
-;;
-;; User messages:
-;; 
-;; (connect-user <email> <pic-url> [<key>]) => connect a new user to the
-;;   system, and make this connection theirs for good: another player needs a
-;;   connection of their own (error not-your-player). The same player may come
-;;   again under a new name, but not during a match (error already-in-match).
-;;   <key> is a random secret the app
-;;   made on the device: the first one an id arrives with is the id's for good
-;;   (claim-player-id! in storage.rkt), and without it the answer is
-;;   (error wrong-player-key). Bots' names are the server's own. An address
-;;   that tries very many ids gets (error too-many-players). While the player
-;;   has another open connection, that one goes on playing until this one sends a
-;;   message that plays (rejoin, find-match, join-room and so on): see take-over!.
-;;
-;; Players' emails go only to their owners: in every message below, anyone else
-;; sees a stand-in (public-email), and kick-from-room takes that stand-in.
-;;
-;; Every message below that names its sender is taken only from the
-;; connection that connected as them: (error not-your-player), or
-;; (error user-not-connected) from a connection with no player.
-;;
-;; (make-room <host-email> <room-name>) => create a new game room. When another
-;;   table or match has the name, (table-name <name (2)>) comes first: that is
-;;   the table's name, for its invite link too. An app that ignores this can go
-;;   on using the name it asked for in what it sends.
-;;
-;; (join-room <room-name> <email>) => adds email to the game room
-;;
-;; both make-room and join-room answer (error already-in-match) while the
-;; email is still seated in a running match — the client must (rejoin …)
-;;
-;; (get-room-details <host-email>) => get the sender's own game room data
-;;
-;; (get-active-rooms) => list of active rooms
-;; returns: (listof <room-name>)
-;;
-;; Games messages:
-;;
-;; (start-game <room-name>) => host only, like add-bot-to-room:
-;;   anyone else gets (error not-host). A table that isn't ready answers
-;;   (start-game-failed room-not-ready [(<email of who is away> ...)])
-;;
-;; the following messages are sent to the channel of <user-email>'s user
-;; and are handled via the game logic
-;;
-;; (put-bid <user-email> <bid-value>) => make a bid
-;; [selected-trump <user-email> <trump-suit>] => select a trump suit
-;; (card-played <user-email> <card>) => play a card (or call expose-trump)
-;; (turn-seen <user-email>) => the app is now showing this player their turn;
-;;   their TURN-SECONDS start again from here, once a turn (see the play loop)
-;; (next-hand <host-email>) => host deals the next hand of the match; only
-;;   the acting host's channel is read at the between-hands gate, so anyone
-;;   else sending this is ignored
-;;
-;; (replace-with-bot <email>) / (close-game <email>) => answers to the
-;;   abandon gate after (seat-abandoned <seat> <email>) is broadcast: keep
-;;   playing with a bot in the empty seat, or end the match for everyone
-;;
-;; (leave-game <email>) => walk out of a running match: it aborts for the
-;;   whole table at once (no reconnect grace)
-;;
-;; (rejoin <email>) => after reconnecting (connect-user with the same email,
-;;   then this, rebinds the seat), fetch the full mid-match snapshot; replies
-;;   (game-snapshot <alist>), (no-running-game), or (no-running-game
-;;   replaced) when a bot took the seat over while they were gone
-;;
-;; (emote <email> <emote-id>) => broadcast (emote-played <seat> <emote-id>)
-;;   to the sender's table; ids outside the fixed vocabulary are dropped and
-;;   senders are rate-limited
-;;
-;; (get-leaderboard) => (leaderboard ((name played won) ...)) from the
-;;   match history (humans only; an abandoned seat's bot earns nothing)
-;;
-;; Play online (see the matchmaking section above):
-;;
-;; (find-match <email>) => join the forming group. Everyone in it, the
-;;   sender included, is pushed (search-status ((found . n) (names . (…))
-;;   (seconds-left . s))) on every change; the reply itself is a bare
-;;   `searching` ack. Refused with (error already-in-match),
-;;   (error already-searching) or (error user-not-connected). When the
-;;   group starts, its humans get (room-members <name> <emails> 2) and the
-;;   match runs like any other.
-;;
-;; (cancel-search <email>) => search-cancelled
-;;
-;; (play-bots-now <email>) => match-starting (the group starts now, bots in
-;;   the empty seats), or not-searching when it already started
-;;
+;; Every message the server takes and sends is described in
+;; docs/agents/architecture-backend.md, "Message Protocol". answer-message below
+;; is where each one is answered.
+
 ;; Installed apps go stale while this server auto-deploys, so an app states its protocol version when
-;; it connects, and anything older than this gets told to update. The website says
-;; version 1, so raising this above 1 needs a new number there first. Raise it only when a change would
-;; break apps already installed.
+;; it connects, and anything older than this gets told to update. Raise it only when a change would
+;; break apps already installed, and never above what the website and the released app say
+;; (PROTOCOL_VERSION in app/src/game/GameSession.ts and in Android's Protocol.kt), or nobody gets in.
 (define (min-client-protocol)
   (let ([configured (getenv "MIN-CLIENT-PROTOCOL")])
     (or (and configured (string->number configured)) 1)))
@@ -3728,9 +3642,8 @@
 
   ;; game messages
   ((start-game)
-   ;; the match thread must survive any single player's websocket:
-   ;; web-server kills each connection's custodian on disconnect, and
-   ;; this dispatch runs under the custodian of whoever clicked start
+   ;; the match plays on this thread, which must outlive the message and the
+   ;; websocket of whoever sent it
    (begin (parameterize ((current-custodian *game-custodian*))
             (thread (λ ()
                       ;; start-game runs the whole match; only failures need
