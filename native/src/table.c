@@ -116,7 +116,7 @@ TableLayout table_layout(float width, float height)
             .marker = marker,
         };
     }
-    /* The cards of a short window are small, and shadows as far below them as on the web would lie beside them. */
+    /* The cards of a short window are small, and shadows as far below them as elsewhere would lie beside them. */
     l.shadow_y = height <= 550 ? -0.25f : -0.4f;
     return l;
 }

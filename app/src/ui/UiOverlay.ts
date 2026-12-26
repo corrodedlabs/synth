@@ -1066,7 +1066,7 @@ export class UiOverlay {
   // connect the winning card, seat, and point total in one glance.
   showTrickOutcome(taker: string, points: number, ours: boolean) {
     this.trickOutcome.textContent =
-      points > 0 ? `${taker} the trick · +${points}` : `${taker} the trick`;
+      points > 0 ? `${taker} the trick\u00a0·\u00a0+${points}` : `${taker} the trick`;
     this.trickOutcome.classList.toggle("ours", ours);
     this.trickOutcome.classList.add("visible");
   }

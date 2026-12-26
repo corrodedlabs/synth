@@ -352,6 +352,19 @@ export class Hand {
     return { top, bottom, left, right };
   }
 
+  // The highest a raised card gets, however many are left in the hand.
+  public raisedTop(canvas: HTMLElement): number {
+    let top = Infinity;
+    for (let count = 1; count <= 8; count++) {
+      for (let index = 0; index < count; index++) {
+        const layout = this.fanSlot(index, count);
+        this.rise(layout, LIFT + RAISE);
+        top = Math.min(top, objectScreenBounds(this.cardIn(layout), this.camera, canvas).top);
+      }
+    }
+    return top;
+  }
+
   private cardIn({ position, rotation }: { position: THREE.Vector3; rotation: THREE.Euler }): THREE.Mesh {
     const card = new THREE.Mesh(CARD_GEOMETRY);
     card.position.copy(position);

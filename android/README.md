@@ -50,8 +50,8 @@ them when `table_layout` changes.
 
 ## The table on a phone on its side
 
-`table_layout`'s `short_landscape` branch brings the four played cards together in the middle, unlike the website's copy
-of the layout, which leaves each beside its player. Both side seats move in by the larger of the left and right cutouts,
+`table_layout`'s `short_landscape` branch brings the four played cards together in the middle, as the website's copy of
+the layout (`TableLayout.ts`) does. Both side seats move in by the larger of the left and right cutouts,
 so the camera hole makes no difference between the two sides (the `cutout` command). At every size `fit_trick` keeps the
 others' cards off a band just above a raised card of the hand (`raised_top`): there go **Reveal trump**, the play hints
 and, a little lower, the vote on a player who left. Only our own played card lies there. `test_sideways_trick` checks it.

@@ -247,6 +247,37 @@ if (!frozen) {
   process.exit(1);
 }
 
+// On a phone on its side the trick lies together in the middle, and the reveal button goes between it and the hand.
+async function checkTrickSideways(name) {
+  const at = await page.evaluate(() => {
+    const button = document.getElementById("expose-button");
+    const was = button.className;
+    button.classList.remove("hidden");
+    const { left, top, right, bottom } = button.getBoundingClientRect();
+    button.className = was;
+    const cards = window.__game.playedCardBounds();
+    return {
+      width: innerWidth,
+      button: { left, top, right, bottom },
+      cards,
+      handTop: Math.min(...window.__game.handCardBounds().map((card) => card.top)),
+    };
+  });
+  const [, right, , left] = [0, 1, 2, 3].map((player) => at.cards.find((card) => card.player === player));
+  check(
+    `${name}: the side cards lie together, as far from the middle on each side`,
+    right.left - left.right < at.width / 4 && Math.abs(left.centerX + right.centerX - at.width) <= 4,
+    at
+  );
+  check(
+    `${name}: the reveal button is in the middle, clear of the trick and the hand`,
+    Math.abs(at.button.left + at.button.right - at.width) <= 2 &&
+      at.cards.every((card) => at.button.top - card.bottom >= 7.5) &&
+      at.handTop - at.button.bottom >= 8,
+    at
+  );
+}
+
 // Let card flights and any deal announcement finish before measuring.
 await page.waitForTimeout(3400);
 await page.waitForFunction(
@@ -358,6 +389,7 @@ for (const viewport of viewports) {
   check(`${name}: game canvas fills the viewport without shifting`, Boolean(canvasFits), layout.canvas);
   check(`${name}: seats clear the score and emote controls`, chromeCollisions.length === 0, chromeCollisions);
   check(`${name}: local hand fits above the footer`, handFits, layout.hand);
+  if (viewport.height <= 550) await checkTrickSideways(name);
   await page.screenshot({ path: `${SHOTS}/${viewport.width}x${viewport.height}.png` });
 }
 

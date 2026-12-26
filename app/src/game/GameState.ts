@@ -58,6 +58,8 @@ import type { OpponentSeat, ResponsiveTableLayout, ScreenPoint } from "./TableLa
 
 // The last seconds of our turn show beside "Your turn"; before then the clock stays out of the way.
 const TURN_CLOCK_SECONDS = 10;
+// px the reveal button takes above a raised card in a short window: 44 of its own and its lower edge's 3, with 8 above and below.
+const REVEAL_BAND = 63;
 
 // How soon to try again after losing the connection: a drop is often over in a moment, and then it isn't.
 const FIRST_RETURN_MS = 1_000;
@@ -306,7 +308,10 @@ export class GameState {
   // Seats, played-card lanes, and the hand all consume one screen-space
   // composition. The Three.js pieces are projected back onto the table plane.
   private applyViewportLayout() {
-    this.tableLayout = responsiveTableLayout(window.innerWidth, window.innerHeight);
+    const root = getComputedStyle(document.documentElement);
+    const cutout = Math.max(...["left", "right"].map((side) => Number.parseFloat(root.getPropertyValue(`--cutout-${side}`)) || 0));
+    this.tableLayout = responsiveTableLayout(window.innerWidth, window.innerHeight, cutout);
+    this.table.getShadowPlane()?.position.setY(this.tableLayout.shadowY);
     this.hand.setWidthScale(this.tableLayout.handWidthScale);
     this.hand.setCardScale(this.tableLayout.handCardScale);
     this.hand.setScreenCenter(this.tableLayout.handCenter, this.tableLayout.viewport);
@@ -323,11 +328,15 @@ export class GameState {
   // The trick is a cross between the partner and our hand, laid out from what
   // is on screen: the partner's card just under their ring, ours just above the fan, and the side seats
   // with their cards level with the middle of the two. So each card lies in front
-  // of whoever threw it, and the partner's never sits down by ours.
+  // of whoever threw it, and the partner's never sits down by ours. In a short window the side seats go up as
+  // far as the reveal button needs, which the stylesheet puts just above the hand.
   private layTrick() {
     const canvas = this.sceneManager.domElement;
     const base = this.tableLayout;
     const fanTop = this.hand.fanScreenExtent(canvas, 8).top;
+    const raisedTop = this.hand.raisedTop(canvas);
+    const { width, height } = base.viewport;
+    const sidesEnd = height <= 550 && width > height ? raisedTop - REVEAL_BAND : Infinity;
     let layout = base;
     // A card's size on screen depends on where it lies, so settle it twice.
     for (let pass = 0; pass < 2; pass++) {
@@ -336,7 +345,7 @@ export class GameState {
       const half = (seat: number) => (slots[seat].bottom - slots[seat].top) / 2;
       const topY = base.opponentSeats[2].y + base.markerSize / 2 + Math.max(10, half(2) * 0.3) + half(2);
       const bottomY = Math.min(base.playedCards[0].y, fanTop - Math.max(12, half(0) * 0.3) - half(0));
-      const middle = (topY + bottomY) / 2;
+      const middle = Math.min((topY + bottomY) / 2, sidesEnd - half(1));
       layout = {
         ...base,
         opponentSeats: {
@@ -361,6 +370,7 @@ export class GameState {
       "--table-middle",
       `${(layout.playedCards[0].y + layout.playedCards[2].y) / 2}px`
     );
+    document.documentElement.style.setProperty("--raised-top", `${raisedTop}px`);
   }
 
   // The light that throws the cards' shadows, as a direction, and the plane
@@ -398,7 +408,7 @@ export class GameState {
 
   // Where a message of this size can sit on the table with nothing under it:
   // in the middle of the trick's cross, between the trick (or, without one, the side seats) and the hand, between
-  // the partner and their card, or else beside the cross on the side nearest
+  // the partner and their card, or else beside the cross (between its cards or outside them) on the side nearest
   // `side` (the trick's winner). While there are cards on the table it keeps off every card's lane (a winning
   // card grows a little), and always off the fan (raised cards included) and the seats, with the
   // calls they make. Null when nowhere is free.
@@ -460,12 +470,21 @@ export class GameState {
     const column = { left: Math.min(slots[0].left, slots[2].left), right: Math.max(slots[0].right, slots[2].right) };
     const leftGap = { x: (slots[3].right + column.left) / 2, y: (slots[3].top + slots[3].bottom) / 2 };
     const rightGap = { x: (column.right + slots[1].left) / 2, y: (slots[1].top + slots[1].bottom) / 2 };
+    // where the trick lies close together, the room is between a side seat and their card
+    const seatEdge = this.tableLayout.opponentSeats[3].x + this.tableLayout.markerSize / 2;
+    const leftOfTrick = { x: (seatEdge + slots[3].left) / 2, y: leftGap.y };
+    const rightOfTrick = { x: window.innerWidth - leftOfTrick.x, y: rightGap.y };
+    // or beside our own card, which lies lower than theirs
+    const rightOfOurs = { x: (slots[0].right + window.innerWidth - seatEdge) / 2, y: (slots[1].bottom + fan.top) / 2 };
+    const leftOfOurs = { x: window.innerWidth - rightOfOurs.x, y: rightOfOurs.y };
     const candidates: ScreenPoint[] = [
       { x: centreX, y: middleY },
       ...(cardsDown ? [] : [{ x: centreX, y: (sidesBottom + fan.top) / 2 }]),
       { x: centreX, y: (slots[0].bottom + fan.top) / 2 },
       { x: centreX, y: (partnerBottom + slots[2].top) / 2 },
-      ...(side === 3 ? [leftGap, rightGap] : [rightGap, leftGap]),
+      ...(side === 3
+        ? [leftGap, rightGap, leftOfTrick, rightOfTrick, leftOfOurs, rightOfOurs]
+        : [rightGap, leftGap, rightOfTrick, leftOfTrick, rightOfOurs, leftOfOurs]),
     ];
     return candidates.find(fits) ?? null;
   }
@@ -484,7 +503,7 @@ export class GameState {
     // As it comes, then on one line (kept narrow for the room between the side
     // seats, out of their way it needn't be), then on two (beside the cross).
     let spot: ScreenPoint | null = null;
-    for (const maxWidth of ["", "calc(100vw - 24px)", "150px"]) {
+    for (const maxWidth of ["", "calc(100vw - 24px)", "150px", "138px"]) {
       element.style.maxWidth = maxWidth;
       spot = this.freeTableSpot(element.offsetWidth, element.offsetHeight, side);
       if (spot !== null) break;
