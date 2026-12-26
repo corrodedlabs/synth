@@ -75,9 +75,9 @@ fly volumes snapshots create <volume id>          # one more, before a risky dep
 fly volumes create data -a twenty-eight-game --region sin --size 1 --snapshot-id <snapshot id>   # a new volume from one
 ```
 
-The server uses the new volume once its machine is moved to it (fly's own guide:
-https://docs.fly.io/volumes/snapshots). Putting an old snapshot back loses everything since: standings, names, keys of new players. Going back to an older server
-doesn't need it.
+The server uses the new volume once its machine is moved to it: see [fly's guide](https://docs.fly.io/volumes/snapshots).
+Putting an old snapshot back loses everything since: standings, names, and the keys of new players. Going back to an
+older server doesn't need it.
 
 ## Backend → fly.io
 
