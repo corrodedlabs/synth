@@ -180,8 +180,8 @@ instead of 3D gestures:
 | A waiting table | `addBot()`, `kick(member)`, `startGame()`, `leaveTable()` |
 | Playing | `bid(n)`, `pass()`, `trump(suit)`, `expose()`, `play(id)`, `nextHand()` |
 | A match | `leaveMatch()`, `resolveAbandon('replace'\|'close')`, `emote(id)`, `rename(name)`, `standings(name, 'week'\|'all')` |
-| The hand's order | `arrange('suit'\|'strength'\|'trump'\|'deal'\|'custom')`, `arrangement()`, `doneArranging()` |
-| Where things are drawn | `cardScreenPos(id)`, `cardTapPoint(id)`, `cardStates()` (dimming), `cardOutlines()`, `handCardBounds()`, `playedCardBounds()`, `dealerDeckBounds()` |
+| The hand's order | `arrange('suit'\|'strength'\|'trump'\|'deal'\|'custom')`, `arrangement()` |
+| Where things are drawn | `cardScreenPos(id)`, `cardTapPoint(id)`, `cardStates()` (dimming), `cardOutlines()`, `handCardBounds()`, `playedCardBounds()` |
 | Making things happen | `dropSocket()` (cuts the connection as a phone in the background would), `tableMessage(title, detail)` |
 
 Launch with `/usr/bin/chromium` where it exists (CI makes one) and
