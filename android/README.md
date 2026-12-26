@@ -18,7 +18,7 @@ You need Android SDK platform 36, NDK 27.1.12297006 and CMake 3.22.1, Java 21, a
 git submodule update --init apsis
 cd android
 ./gradlew :core:test              # the game core, no device needed
-./gradlew :app:testDebugUnitTest  # the connection, what the phone remembers, Back, and where the prompts go; no device either
+./gradlew :app:testDebugUnitTest  # the connection, what the phone remembers, Back, and where the prompts and popovers go; no device either
 ./gradlew installDebug            # arm64 phones
 ./gradlew installDebug -Psynth.abis=x86_64   # an x86_64 emulator
 ```
@@ -47,6 +47,10 @@ the side seats on a wide screen, and otherwise between the side seats' names and
 little room, the side seats move up during the auction, and beside the partner in a split-screen window. Nothing else
 may set a size or a place for them. `PromptRoomTest` checks every size, with seats copied from the native table: update
 them when `table_layout` changes.
+
+The arrange panel and the reactions open nearest their buttons where they cover no card, no prompt and, if possible, no
+player (`popoverSpot`, `ui/PopoverSpot.kt`). A new prompt that may wait while one is open says where it is with
+`keptClear`. `PopoverSpotTest` checks it, with its numbers from the native table too.
 
 ## The table on a phone on its side
 
