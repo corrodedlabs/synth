@@ -63,8 +63,8 @@ and, a little lower, the vote on a player who left. Only our own played card lie
 
 ## Testing
 
-`app/scripts/test-android-players.mjs` checks the players screen the same way: invites both ways, an invite left while the
-app is in the background, changing partners, and a start with bots. It clears the app's data on that device.
+`app/scripts/test-android-players.mjs` checks inviting people the same way: a tap on somebody on the start screen, invites both
+ways, an invite left while the app is in the background, changing partners, and a start with bots. It clears the app's data on that device.
 
 `app/scripts/test-android-match.mjs` plays a whole match between the app and a browser through a real
 server, with real taps, including a dropped socket and a trip to the background. With `SCENARIO=online`
@@ -107,13 +107,16 @@ path: their GPU claims Vulkan 1.3 without its features, so the check sends them 
 
 ## Who is online, and invites
 
-`core/Players.kt` decides what shows, as `app/src/ui/PlayersScreen.ts` does on the web, and `ui/PlayersScreen.kt` draws it.
+`core/Players.kt` decides what shows, as `app/src/ui/PlayersScreen.ts` does on the web, and `ui/HomePlayers.kt` draws it.
+The app has no players screen as the website does. People stand in a row on the start screen, and a tap asks one to a seat
+at the table drawn there. The start screen stays up while that table fills (`PlayersView.open`), and the table is closed
+again if nobody comes. A table opened with Play with friends has the same row on its own screen.
 The app is "here" while it is on screen (`GameController.looking`).
 
 An invite that comes while the app is closed is a notification (`InvitePush.kt`), carried by Firebase. That needs
 `android/app/google-services.json`, which only the Firebase project's owner can get (`docs/deployment.md`). Without the
-file the app builds and runs, without notifications. Android's question comes once, when the player first opens the
-players screen; after that the switch is in Android's settings. To see what a tapped notification does,
+file the app builds and runs, without notifications. Android's question comes once, when the player first invites
+somebody; after that the switch is in Android's settings. To see what a tapped notification does,
 without Firebase:
 `adb shell am start -n com.respawnfi.twentyeight/dev.synth.app.GameActivity --es kind invite --es table "NAME"`.
 

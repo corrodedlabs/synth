@@ -1,4 +1,5 @@
-// The phone and a browser find each other on the players screen, through a real server: an invite turned down, a tapped
+// The phone and a browser find each other from the start screen, through a real server: people tapped there sit down
+// at the table drawn on it, an invite turned down, a tapped
 // notification, an invite left while the phone's app is in the background and shown on the way back, the invite back,
 // another guest made the partner, and a match with bots in the empty seats. The phone is driven with real taps over adb. Needs a debug APK installed,
 // the Vite dev server, and a game server with a new GAME-DB. It clears the app's data on that device:
@@ -102,13 +103,32 @@ try {
   }
   check(`the phone has a name: ${me}`, me.length > 1);
   input("keyevent", "66");
-  check("the start screen counts the others", await says("1 player online"));
-    shot("1-home");
-    await tap("players-button");
-  check("the browser's player is on the list", await says("Invite Rohan"));
-  shot("2-players");
-  input("keyevent", "4");
-  check("Back leads to the start screen", (await find((n) => n.id === "play-online")) !== undefined);
+  check("the people who are here stand on the start screen", await says("Invite Rohan, online"));
+  shot("1-home");
+
+  const guest = async (name) => {
+    const made = await (await browser.newContext({ viewport: { width: 390, height: 844 } })).newPage();
+    await made.addInitScript((saved) => localStorage.setItem("game28-player-name", saved), name);
+    await made.goto(URL_);
+    await made.waitForFunction(() => document.getElementById("players-count")?.textContent.includes("online"));
+    return made;
+  };
+  const dev = await guest("Dev");
+  const person = await find((n) => n.text.includes("Invite Dev, online"));
+  input("tap", `${person.x}`, `${person.y}`);
+  check("a tap asks them to a seat at the table", await says("Dev, asked…"));
+  shot("2-tapped");
+  await dev.click("#invite-other");
+  check("a no is said", await says("Dev can't play just now."));
+  check("and the start screen is as it was", (await find((n) => n.id === "play-online")) !== undefined);
+  await dev.context().close();
+
+  await tap("friends-button");
+  await tap("create-button");
+  check("the friends' table has the people too", await says("Invite Rohan, online"));
+  shot("2-friends-table");
+  await tap("leave-table");
+  check("leaving it leads back", (await find((n) => n.id === "play-online")) !== undefined);
 
   await page.click("#players-button");
   check("the phone shows in the browser", await shows(".pl-row", me));
@@ -137,21 +157,14 @@ try {
   check("inviting back reaches the browser", await shows("#invite-title", `${me} invites you`));
   shot("6-asked");
   await page.click("#invite-main");
-  check("who accepts shows at the phone's table", await says("Rohan, Partner"));
+  check("who accepts sits down as the partner", await says("Rohan, partner"));
   shot("7-seated");
-  const other = await (await browser.newContext()).newPage();
-  await other.addInitScript(() => localStorage.setItem("game28-player-name", "Meera"));
-  await other.goto(URL_);
-  await other.waitForFunction(() => document.getElementById("players-count")?.textContent.includes("online"));
+  const other = await guest("Meera");
   await other.evaluate((name) => window.__game.joinTable(name), await page.evaluate(() => window.__game.state().roomName));
-  check("the second guest plays against us", await says("Meera, Opponent"));
+  check("the second guest plays against us", await says("Meera, opponent"));
   await tap("make-partner");
-  check("one tap makes them our partner", (await says("Meera, Partner")) && (await says("Rohan, Opponent")));
+  check("one tap makes them our partner", (await says("Meera, partner")) && (await says("Rohan, opponent")));
   shot("7-two-guests");
-  await tap("players-back");
-  check("the table's own screen offers it too", (await find((n) => n.id === "make-partner")) !== undefined);
-  shot("7-lobby");
-  await tap("lobby-players");
   adb("shell", "wm", "size", "800x360");
   adb("shell", "wm", "density", "160");
   await sleep(2_500);
@@ -163,7 +176,7 @@ try {
     await page.waitForFunction(() => window.__game.state().hand.length > 0, null, { timeout: 25_000 }).then(() => true, () => false));
   await sleep(1_500);
   shot("9-match");
-  check("the players screen makes way for it", !nodes().some((n) => n.id === "players-screen"));
+  check("the start screen makes way for it", !nodes().some((n) => n.id === "home-table"));
 } catch (error) {
   shot("failed");
   check(error.message, false);

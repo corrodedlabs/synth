@@ -1,5 +1,6 @@
 // Who is here, and inviting them. Port of the part of app/src/ui/PlayersScreen.ts that decides what shows; the
-// drawing is in the app's PlayersScreen.kt. Keep the two in step. The server decides who is shown, who can be asked
+// drawing is in the app's HomePlayers.kt. The app has no screen for it as the website does: people show on the start
+// screen, and the table drawn there is the one they are asked to. The server decides who is shown, who can be asked
 // and when an invite is over. The table itself is the ordinary friends' table.
 package dev.synth.core
 
@@ -50,6 +51,7 @@ sealed interface InviteCard {
 }
 
 data class PlayersView(
+    /** The start screen's own table is the one we have, or are opening, to ask somebody to. */
     val open: Boolean = false,
     /** Others who are here; null while nobody has told us. */
     val online: Int? = null,
@@ -99,7 +101,7 @@ fun resultWords(result: String, name: String): String? = when (result) {
     else -> null
 }
 
-/** How often the open players screen asks who is here. */
+/** How often a screen that shows them asks who is here. */
 const val PLAYERS_REFRESH_MS = 15_000L
 private const val SEATS = 4
 
@@ -121,32 +123,25 @@ class Players(
     private var sharing = false // the same, for its link
     private var live = listOf<InviteCard.Live>()
     private var left = listOf<WaitingInvite>()
-    private var back: WaitingInvite? = null // to invite back, before we know whether they are here
+    private var shared = false // its link is out, so somebody may still come
+    private var back = listOf<WaitingInvite>() // to invite back, before we know whether they are here
 
     private val atTable: Boolean get() = isWaitingTable(model)
 
-    fun open() {
-        view = view.copy(open = true, status = "")
-        host.connect()
-        refresh()
-    }
-
-    /** Back, or the button for it. A table opened for an invite nobody took is closed again. */
-    fun goBack() {
-        if (!view.open) return
-        val alone = atTable && model.members.size == 1 && view.asked.isEmpty()
-        close()
-        if (alone) host.leaveTable()
+    /** Nobody is coming to the table we opened to ask them to: back to the start screen as it was. */
+    private fun giveUpIfAlone() {
+        if (view.open && atTable && model.members.size == 1 && view.asked.isEmpty() && next.isEmpty() && !shared) host.leaveTable()
     }
 
     fun close() {
         next = emptyList()
         sharing = false
+        shared = false
         view = view.copy(open = false)
     }
 
     fun refresh() {
-        if (view.open || back != null) host.send(PlayerCommand.GetPlayers)
+        if (atTable || back.isNotEmpty() || host.atHome()) host.send(PlayerCommand.GetPlayers)
     }
 
     /** We are connected (again): what was asked before that is lost. */
@@ -157,8 +152,7 @@ class Players(
 
     /** No connection: nothing we know is still true. */
     fun offline() {
-        next = emptyList()
-        sharing = false
+        if (!atTable) close()
         forgetLive()
         view = view.copy(online = null)
     }
@@ -188,7 +182,7 @@ class Players(
             waiting.forEach(::invite)
             if (sharing) {
                 sharing = false
-                model.roomName?.let(host::shareTable)
+                share()
             }
         } else {
             view = view.copy(asked = emptyList())
@@ -216,12 +210,14 @@ class Players(
                 }
                 tell(resultWords(event.result, name ?: "They"))
                 refresh()
+                if (event.result != "sent") giveUpIfAlone()
             }
             is PlayerEvent.InviteAnswer -> {
                 val asked = view.asked.firstOrNull { it.id == event.id }
                 view = view.copy(asked = view.asked - setOfNotNull(asked))
                 if (asked != null) tell(resultWords(event.answer, asked.name))
                 refresh()
+                if (event.answer != "accepted") giveUpIfAlone()
             }
             is PlayerEvent.Invited -> {
                 live = live + InviteCard.Live(event, now())
@@ -249,6 +245,7 @@ class Players(
         view = view.copy(status = "")
         if (!atTable) {
             val first = next.isEmpty()
+            view = view.copy(open = true)
             if (next.none { it.id == player.id }) next = next + player
             if (first && !sharing) host.openTable()
             return
@@ -260,13 +257,18 @@ class Players(
     }
 
     fun leaveInvite(id: String) {
+        view = view.copy(status = "")
         if (!host.send(PlayerCommand.LeaveInvite(id))) tell("Still connecting. Try again.")
     }
 
     fun share() {
         val room = model.roomName
-        if (atTable && room != null) return host.shareTable(room)
+        if (atTable && room != null) {
+            shared = true
+            return host.shareTable(room)
+        }
         val first = next.isEmpty() && !sharing
+        view = view.copy(open = true)
         sharing = true
         if (first) host.openTable()
     }
@@ -286,8 +288,9 @@ class Players(
                 host.send(PlayerCommand.DeclineInvite(card.invite.invite))
             }
             is InviteCard.Left -> if (yes) {
-                back = card.invites.singleOrNull()
-                open()
+                back = card.invites.take(SEATS - 1)
+                host.connect()
+                refresh()
                 return
             }
         }
@@ -302,13 +305,15 @@ class Players(
 
     // To our table when they are here, and otherwise an invite left for them.
     private fun inviteBack() {
-        val wanted = back ?: return
-        back = null
-        val player = view.players.firstOrNull { it.id == wanted.id }
-        when {
-            player == null -> tell(resultWords("gone", wanted.name))
-            player.status == PlayerStatus.AVAILABLE -> invite(player)
-            else -> leaveInvite(player.id)
+        val wanted = back
+        back = emptyList()
+        for (one in wanted) {
+            val player = view.players.firstOrNull { it.id == one.id }
+            when {
+                player == null -> tell(resultWords("gone", one.name))
+                player.status == PlayerStatus.AVAILABLE -> invite(player)
+                else -> leaveInvite(player.id)
+            }
         }
     }
 

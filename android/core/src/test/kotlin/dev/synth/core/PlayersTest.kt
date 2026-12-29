@@ -44,10 +44,10 @@ class PlayersTest {
 
     @Test
     fun `an invite waits for our table, and shows until it is answered`() {
-        players.open()
         here(rohan, priya)
         players.invite(rohan)
-        assertEquals(listOf("connect", "open table"), did)
+        assertEquals(listOf("open table"), did)
+        assertTrue(view.open)
         assertFalse(sent.any { it is PlayerCommand.InvitePlayer })
         table("me")
         assertTrue(PlayerCommand.InvitePlayer("p2") in sent)
@@ -59,7 +59,6 @@ class PlayersTest {
 
     @Test
     fun `the list is asked for again when somebody sits down, and has those who are here first`() {
-        players.open()
         table("me")
         val before = sent.count { it is PlayerCommand.GetPlayers }
         table("me", "a")
@@ -70,7 +69,6 @@ class PlayersTest {
 
     @Test
     fun `no more invites than seats`() {
-        players.open()
         table("me", "a", "b")
         players.invite(rohan)
         players.invite(entry("p9", "Dev"))
@@ -79,20 +77,39 @@ class PlayersTest {
     }
 
     @Test
-    fun `going back closes a table nobody came to, and keeps one with a guest`() {
-        players.open()
-        table("me")
-        players.goBack()
+    fun `a table nobody comes to is closed again, unless its link is out or someone sits at it`() {
+        fun askAndHearNo(vararg members: String) {
+            did.clear()
+            players.invite(rohan)
+            table(*members)
+            players.handle(PlayerEvent.InviteAnswer("p2", "declined"))
+        }
+        askAndHearNo("me")
         assertEquals("leave table", did.last())
-        players.open()
-        table("me", "guest")
-        players.goBack()
-        assertEquals("connect", did.last())
+        players.tableChanged(initialGameModel)
+        assertFalse(view.open)
+        assertEquals("Rohan can't play just now.", view.status)
+
+        askAndHearNo("me", "guest")
+        assertFalse("leave table" in did)
+        players.share()
+        table("me")
+        players.invite(rohan)
+        players.handle(PlayerEvent.InviteAnswer("p2", "no-answer"))
+        assertFalse("leave table" in did)
+    }
+
+    @Test
+    fun `a table opened with Play with friends stays`() {
+        table("me")
+        players.invite(rohan)
+        players.handle(PlayerEvent.InviteAnswer("p2", "declined"))
+        assertEquals(emptyList(), did)
+        assertFalse(view.open)
     }
 
     @Test
     fun `sharing opens a table first`() {
-        players.open()
         players.share()
         assertEquals("open table", did.last())
         table("me")
@@ -116,7 +133,6 @@ class PlayersTest {
 
     @Test
     fun `yes sits us down at their table`() {
-        players.open()
         players.handle(invited(7))
         players.answer(true)
         assertEquals("join Rohan's table #x1", did.last())
@@ -143,7 +159,6 @@ class PlayersTest {
     fun `inviting back asks who is here, and leaves an invite for who isn't`() {
         players.handle(PlayerEvent.LeftInvites(listOf(WaitingInvite("p3", "Priya", PlayerStatus.AWAY, 60))))
         players.answer(true)
-        assertTrue(view.open)
         here(rohan, priya)
         assertEquals(PlayerCommand.LeaveInvite("p3"), sent.last())
         players.handle(PlayerEvent.InviteResult("p3", "left"))
@@ -151,13 +166,14 @@ class PlayersTest {
     }
 
     @Test
-    fun `several left invites open the list`() {
-        val waiting = listOf("Priya", "Dev", "Meera").mapIndexed { i, name -> WaitingInvite("p$i", name, PlayerStatus.AWAY, 60) }
+    fun `several are invited back at once`() {
+        val waiting = listOf("p3" to "Priya", "p2" to "Rohan").map { (id, name) -> WaitingInvite(id, name, PlayerStatus.AWAY, 60) }
         players.handle(PlayerEvent.LeftInvites(waiting))
-        assertEquals("Priya and 2 others wanted to play", view.card?.title)
+        assertEquals("Priya and one other wanted to play", view.card?.title)
         players.answer(true)
-        here(priya)
-        assertFalse(sent.any { it is PlayerCommand.LeaveInvite })
+        here(rohan, priya)
+        assertTrue(PlayerCommand.LeaveInvite("p3") in sent)
+        assertEquals("open table", did.last())
     }
 
     @Test
@@ -173,7 +189,6 @@ class PlayersTest {
 
     @Test
     fun `losing the connection forgets what was live`() {
-        players.open()
         table("me")
         players.invite(rohan)
         players.handle(invited(7))
@@ -189,7 +204,6 @@ class PlayersTest {
 
     @Test
     fun `a match closes the screen`() {
-        players.open()
         table("me", "a", "b", "c")
         players.tableChanged(initialGameModel.copy(phase = GamePhase.LOBBY, roomName = TABLE, seatNames = listOf("a", "b", "c", "d")))
         assertFalse(view.open)

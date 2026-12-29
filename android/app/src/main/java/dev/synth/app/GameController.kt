@@ -32,6 +32,8 @@ import dev.synth.core.StandingsData
 import dev.synth.core.StandingsWindow
 import dev.synth.core.MatchSide
 import dev.synth.core.PendingRequest
+import dev.synth.core.PlayerEntry
+import dev.synth.core.PlayerStatus
 import dev.synth.core.PlayerCommand
 import dev.synth.core.PlayerEvent
 import dev.synth.core.PlayerIndex
@@ -213,7 +215,7 @@ class GameController(context: Context) : SessionCallbacks {
     private var trickKey = 0L
     private var emoteKey = 0L
 
-    // Who is here, and invites (PlayersScreen.kt).
+    // Who is here, and invites (HomePlayers.kt).
     var playersView by mutableStateOf(PlayersView())
         private set
     var inviteNotices by mutableStateOf(InviteNotices.UNAVAILABLE)
@@ -379,14 +381,19 @@ class GameController(context: Context) : SessionCallbacks {
         players.handle(event)
     }
 
-    fun openPlayers(name: String) {
+    /** To our table when they are here, and otherwise an invite that waits for them. [name]: ours, from the start screen. */
+    fun invite(player: PlayerEntry, name: String = playerName) {
         click()
-        saveName(name)
-        session.rename(name)
-        players.open()
+        if (current.phase == GamePhase.IDLE) {
+            saveName(name)
+            session.rename(name)
+        }
+        if (player.status == PlayerStatus.AWAY) players.leaveInvite(player.id) else players.invite(player)
         // Once, when invites first matter to them. After that Android's own settings have the switch.
         if (inviteNotices == InviteNotices.OFF && !store.noticesAsked) askForNotices?.invoke()
     }
+
+    fun shareTable() { click(); players.share() }
 
     /** Whether Android has put its question already: past that only its settings can say yes. */
     var noticesAsked: Boolean by store::noticesAsked
