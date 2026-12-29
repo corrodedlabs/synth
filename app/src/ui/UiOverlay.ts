@@ -17,6 +17,10 @@ import { suitGlyph } from "./ScoreHud";
 export { memberDisplayName } from "./PlayerProfile";
 
 export interface UiCallbacks {
+  // Escape was pressed; true when it closed something of the caller's
+  readonly onEscape: () => boolean;
+  // the start screen has come up
+  readonly onHome: () => void;
   readonly onCreate: (playerName: string, target: number) => void;
   // the big button: the server finds people searching now, bots fill the rest
   readonly onPlayOnline: (playerName: string) => void;
@@ -574,6 +578,7 @@ export class UiOverlay {
     const showing = (id: string) => !element(id).classList.contains("hidden");
     if (!this.noticeLayer.classList.contains("hidden")) return;
     if (showing("help-panel")) return element("help-close").click();
+    if (this.callbacks.onEscape()) return;
     if (showing("leaderboard-panel")) return element("leaderboard-close").click();
     if ([this.menuPanel, this.emoteStrip, this.arrangePanel].some((panel) => !panel.classList.contains("hidden"))) {
       this.disarmLeaveMatch();
@@ -633,7 +638,16 @@ export class UiOverlay {
     this.hide(this.nameError);
   }
 
-  private requirePlayerName(): boolean {
+  // Who to be on the start screen: the name in its field, while it shows.
+  homeName(): string | null {
+    return this.atHome() ? this.currentPlayerName() || null : null;
+  }
+
+  atHome(): boolean {
+    return !this.startScreen.classList.contains("hidden");
+  }
+
+  requirePlayerName(): boolean {
     if (this.playerNameInput.value.trim().length > 0) {
       this.clearNameError();
       savePlayerName(this.playerNameInput.value);
@@ -861,6 +875,7 @@ export class UiOverlay {
     this.refreshHomeAvatar();
     this.clearJoinNote();
     this.show(this.startScreen);
+    this.callbacks.onHome();
   }
 
   // A holding screen, deliberately NOT the start screen, whose create and join actions could fork a second game

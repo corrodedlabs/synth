@@ -4112,3 +4112,573 @@ html.reduce-motion #trick-outcome {
 #ui-layer:has(#abandon-panel:not(.hidden)) #result-panel {
   visibility: hidden;
 }
+
+/* ------------------------------------------------- who is here, and invites */
+
+@property --left {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 1;
+}
+#players-button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 56px;
+  margin-top: 10px;
+  padding: 4px 14px;
+  font: inherit;
+  text-align: left;
+  color: var(--ink);
+  background: rgba(253, 250, 243, 0.8);
+  border: 1.4px solid var(--ink);
+  border-radius: 10px 13px 9px 12px;
+  cursor: pointer;
+}
+#players-button:hover {
+  background: var(--paper);
+}
+#players-button .players-words {
+  flex: 1;
+  line-height: 1.15;
+}
+#players-button b {
+  display: block;
+  font-size: 21px;
+  font-weight: 600;
+}
+#players-button i {
+  font-size: 17px;
+  color: var(--ink-soft);
+}
+#players-button.someone b::before {
+  content: "";
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 7px;
+  vertical-align: 2px;
+  background: var(--green);
+  border-radius: 50%;
+}
+#players-button svg {
+  width: 10px;
+}
+#home-actions:has(#join-link:not(.hidden)) #players-button,
+#home-actions:has(#friends-setup:not(.hidden)) :is(#players-button, #players-note) {
+  display: none;
+}
+#players-note {
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.3;
+  text-align: center;
+  color: var(--ink-soft);
+}
+#players-note button,
+#players-listed,
+#players-panel .pl-link,
+#invite-other,
+#invite-block {
+  min-height: 44px;
+  padding: 0 6px;
+  font: inherit;
+  font-size: 18px;
+  color: var(--ink);
+  background: none;
+  border: none;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+  cursor: pointer;
+}
+
+#players-panel {
+  position: absolute;
+  inset: 0;
+  z-index: 31;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 10px 0 0;
+  overflow: hidden auto;
+  color: var(--ink);
+  background:
+    radial-gradient(110% 70% at 50% 30%, var(--paper) 0, var(--paper-mid) 60%, var(--paper-dark) 100%);
+  pointer-events: auto;
+  touch-action: pan-y;
+}
+/* Back stands where the menu does. */
+#ui-layer:has(#players-panel:not(.hidden)) :is(#menu-button, #help-button) {
+  visibility: hidden;
+}
+#players-back {
+  position: absolute;
+  top: calc(8px + env(safe-area-inset-top));
+  left: calc(12px + env(safe-area-inset-left));
+}
+#players-title {
+  flex: none;
+  min-height: 40px;
+  font-size: 25px;
+  font-weight: 600;
+  line-height: 40px;
+}
+#players-table {
+  position: relative;
+  flex: none;
+  width: min(420px, 100%);
+  height: 290px;
+}
+#players-table-name {
+  position: absolute;
+  top: 138px;
+  left: 0;
+  right: 0;
+  font-size: 22px;
+  font-weight: 600;
+  text-align: center;
+}
+#players-panel ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+#players-panel i {
+  font-size: 16px;
+}
+.pl-seat {
+  position: absolute;
+  display: grid;
+  justify-items: center;
+  width: 112px;
+  margin-left: -56px;
+  line-height: 1.15;
+  text-align: center;
+  color: var(--ink-soft);
+}
+.pl-seat-0 { left: 50%; top: 178px; }
+.pl-seat-1 { left: calc(100% - 66px); top: 84px; }
+.pl-seat-2 { left: 50%; top: 12px; }
+.pl-seat-3 { left: 66px; top: 84px; }
+.pl-name {
+  max-width: 100%;
+  padding: 1px 0; /* the tall letters of some scripts */
+  overflow: hidden;
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+}
+#players-panel .pl-asked {
+  font-weight: 600;
+  color: var(--red);
+}
+.pl-ring {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 66px;
+  height: 66px;
+  font-size: 27px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--who);
+}
+.pl-ring::before,
+.pl-ring::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: url("/textures/enso.webp") center / contain no-repeat;
+  opacity: 0.28;
+  transform: rotate(var(--rot, 0deg));
+}
+.pl-ring::after {
+  opacity: 0;
+}
+.pl-ring.on::after {
+  opacity: 1;
+}
+.pl-ring.off {
+  color: var(--ink-soft);
+}
+/* The brush stroke runs back as the invite's time does. */
+.pl-ring.ask {
+  animation: pl-run linear both;
+}
+.pl-ring.ask::after {
+  opacity: 1;
+  background: var(--red);
+  clip-path: circle(48%); /* the mask's own edge would show as a faint square */
+  -webkit-mask: url("/textures/enso.webp") center / contain no-repeat, conic-gradient(#000 calc(var(--left) * 360deg), transparent 0);
+  -webkit-mask-composite: source-in;
+  mask: url("/textures/enso.webp") center / contain no-repeat, conic-gradient(#000 calc(var(--left) * 360deg), transparent 0);
+  mask-composite: intersect;
+}
+@keyframes pl-run {
+  from { --left: 1; }
+  to { --left: 0; }
+}
+.pl-seal {
+  position: absolute;
+  right: -9px;
+  bottom: 1px;
+  z-index: 1;
+  padding: 0 6px 2px;
+  font-size: 16px;
+  line-height: 1.25;
+  color: var(--paper);
+  background: var(--green);
+  border-radius: 6px 8px 5px 7px;
+  transform: rotate(-7deg);
+}
+
+#players-people {
+  flex: 1 0 auto;
+  box-sizing: border-box;
+  width: min(560px, 100%);
+}
+#players-people h3 {
+  margin: 0;
+  padding: 0 20px;
+  font-size: 23px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+#players-people h3 span {
+  margin-left: 6px;
+  font-size: 18px;
+  font-style: italic;
+  font-weight: 500;
+  color: var(--ink-soft);
+}
+#players-status,
+#players-nobody {
+  margin: 0;
+  padding: 0 20px 10px;
+  font-size: 18px;
+  line-height: 1.3;
+}
+#players-status {
+  font-weight: 600;
+  color: var(--red);
+}
+#players-nobody {
+  padding-top: 4px;
+  color: var(--ink-soft);
+}
+#players-status:empty,
+#players-nobody:empty {
+  display: none;
+}
+#players-here {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  touch-action: pan-x pan-y;
+}
+#players-panel #players-here:not(:empty) {
+  padding: 12px 20px 16px;
+}
+.pl-card {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  width: 112px;
+  height: 160px;
+  padding: 14px 6px 0;
+  font: inherit;
+  color: var(--ink);
+  background: none;
+  border: none;
+  cursor: pointer;
+  isolation: isolate;
+  transition: transform 160ms;
+}
+#players-here li:nth-child(3n + 1) .pl-card { transform: rotate(-1.6deg); }
+#players-here li:nth-child(3n + 2) .pl-card { transform: rotate(1.2deg); }
+.pl-card::before,
+#invite-paper::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--paper);
+  border: 1.6px dashed var(--ink);
+  border-radius: 8px;
+  outline: 1px solid rgba(59, 47, 42, 0.35);
+  outline-offset: -2px;
+  box-shadow: 0 7px 8px -3px rgba(139, 115, 85, 0.45);
+  filter: url(#rough);
+}
+.pl-card:hover:not(:disabled) {
+  transform: translateY(-4px);
+}
+.pl-card .pl-ring {
+  width: 56px;
+  height: 56px;
+  font-size: 24px;
+}
+.pl-suit {
+  position: absolute;
+  top: 6px;
+  left: 9px;
+  font-size: 18px;
+  line-height: 1;
+}
+.pl-suit.red {
+  color: var(--red);
+}
+.pl-do {
+  position: relative;
+  margin-top: 6px;
+  padding: 2px 15px 4px;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--paper);
+  background: var(--red);
+  border-radius: 8px 11px 7px 10px;
+  box-shadow: 0 3px 0 var(--red-dark);
+  transform: rotate(-2deg);
+}
+.pl-card:disabled {
+  cursor: default;
+}
+.pl-card:disabled :is(.pl-ring, .pl-name, .pl-suit) {
+  opacity: 0.6;
+}
+#players-panel .pl-busy {
+  margin-top: 8px;
+  color: var(--ink-soft);
+}
+#players-panel #players-recent {
+  padding: 7px 20px 0;
+}
+.pl-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 58px;
+  border-top: 1px solid rgba(59, 47, 42, 0.13);
+}
+.pl-row .pl-ring {
+  width: 42px;
+  height: 42px;
+  font-size: 19px;
+}
+.pl-who {
+  flex: 1;
+  display: grid;
+  min-width: 0;
+  line-height: 1.15;
+  color: var(--ink-soft);
+}
+#players-panel .pl-link {
+  flex: none;
+  font-weight: 600;
+  color: var(--red);
+}
+.pl-left {
+  flex: none;
+  font-size: 18px;
+  font-style: italic;
+  font-weight: 600;
+  color: var(--green);
+}
+#players-listed {
+  margin: 8px 14px;
+}
+#players-foot {
+  position: sticky;
+  bottom: 0;
+  flex: none;
+  box-sizing: border-box;
+  display: grid;
+  gap: 14px;
+  width: min(400px, 100%);
+  padding: 14px 22px calc(18px + env(safe-area-inset-bottom));
+  background: linear-gradient(transparent, var(--paper-dark) 14px);
+}
+#players-start,
+#players-share,
+#invite-main {
+  --face: var(--red);
+  --edge: var(--red-dark);
+  position: relative;
+  width: 100%;
+  min-height: 48px;
+  padding: 4px 12px 6px;
+  font: inherit;
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.15;
+  color: var(--paper);
+  background: none;
+  border: none;
+  cursor: pointer;
+  isolation: isolate;
+  transform: rotate(-0.6deg);
+}
+:is(#players-start, #players-share, #invite-main)::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--face);
+  border-radius: 12px 17px 11px 15px;
+  box-shadow: 0 4px 0 var(--edge);
+  filter: url(#rough);
+}
+#players-share {
+  --face: var(--ink);
+  --edge: #241c18;
+}
+#players-share.pl-quiet {
+  --face: var(--paper);
+  --edge: #b9a893;
+  color: var(--ink);
+}
+
+#invite-card {
+  position: absolute;
+  inset: 0;
+  z-index: 49;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  overflow-y: auto;
+  background: var(--veil);
+  pointer-events: auto;
+}
+#invite-paper {
+  position: relative;
+  box-sizing: border-box;
+  display: grid;
+  justify-items: center;
+  width: min(330px, 100%);
+  padding: 26px 26px 14px;
+  text-align: center;
+  color: var(--ink);
+  isolation: isolate;
+  transform: rotate(-1deg);
+  animation: invite-deal 420ms cubic-bezier(0.2, 0.9, 0.3, 1.1);
+}
+@keyframes invite-deal {
+  from { transform: translateY(-420px) rotate(14deg); }
+}
+html.reduce-motion #invite-paper {
+  animation: none;
+}
+.invite-corner {
+  position: absolute;
+  top: 12px;
+  left: 16px;
+  font-size: 27px;
+  line-height: 1;
+}
+#invite-ring .pl-ring {
+  width: 104px;
+  height: 104px;
+  font-size: 44px;
+}
+#invite-title {
+  max-width: 100%;
+  margin: 10px 0 4px;
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+#invite-detail {
+  margin-bottom: 18px;
+  font-size: 19px;
+  color: var(--ink-soft);
+}
+#invite-main {
+  min-height: 56px;
+  font-size: 26px;
+  overflow-wrap: anywhere;
+}
+#invite-other {
+  margin-top: 10px;
+  font-size: 20px;
+}
+#invite-block {
+  font-size: 16px;
+  color: var(--ink-soft);
+}
+
+/* Wide, or a phone on its side: the table on the left, the people on the right. */
+@media (orientation: landscape) and (min-width: 600px) {
+  #players-panel {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+    grid-template-rows: auto auto 1fr;
+    gap: 0 24px;
+    align-items: start;
+    justify-items: center;
+    padding: 10px max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left));
+  }
+  #players-title {
+    grid-column: 1 / -1;
+  }
+  #players-people {
+    grid-column: 2;
+    grid-row: 2 / span 2;
+    padding-top: 14px;
+  }
+  #players-foot {
+    grid-column: 1;
+    background: none;
+  }
+  #invite-card {
+    align-items: start;
+  }
+}
+@media (orientation: landscape) and (min-width: 600px) and (min-height: 560px) {
+  #players-table {
+    margin-top: 40px;
+  }
+  #invite-card {
+    align-items: center;
+  }
+}
+@media (orientation: landscape) and (max-height: 400px) {
+  #players-button {
+    min-height: 46px;
+    margin-top: 6px;
+  }
+  #invite-card {
+    padding: 8px 16px;
+  }
+  #invite-paper {
+    padding: 12px 24px 4px;
+  }
+  #invite-ring .pl-ring {
+    width: 72px;
+    height: 72px;
+    font-size: 30px;
+  }
+  #invite-title {
+    margin-top: 4px;
+    font-size: 25px;
+  }
+  #invite-detail {
+    margin-bottom: 10px;
+  }
+  #invite-other {
+    margin-top: 6px;
+  }
+  #players-button i {
+    display: none;
+  }
+}

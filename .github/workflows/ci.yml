@@ -199,6 +199,12 @@ jobs:
           (cd .. && exec env GAME-DB=/tmp/play-online.db SEARCH-WAIT-ALONE=20 racket server.rkt --port 8087 > /tmp/play-online-server.log 2>&1) &
           for i in $(seq 1 60); do nc -z localhost 8087 && break; sleep 1; done
           node scripts/test-play-online.mjs "http://localhost:5179/?port=8087"
+      - name: test-players
+        working-directory: app
+        run: |
+          (cd .. && exec env GAME-DB=/tmp/players.db racket server.rkt --port 8088 > /tmp/players-server.log 2>&1) &
+          for i in $(seq 1 60); do nc -z localhost 8088 && break; sleep 1; done
+          node scripts/test-players.mjs "http://localhost:5179/?port=8088"
       - name: test-arrange
         working-directory: app
         run: node scripts/test-arrange.mjs "http://localhost:5179/?port=8082"
@@ -240,5 +246,6 @@ jobs:
             /tmp/names-server.log
             /tmp/keyboard-server.log
             /tmp/play-online-server.log
+            /tmp/players-server.log
             /tmp/vite.log
             /tmp/preview.log

@@ -293,6 +293,18 @@
     { "wire": "(unterminated", "expected": { "_tag": "Ignored", "raw": "(unterminated" } },
     { "wire": "(hand-result ((hand . 1)))", "expected": { "_tag": "Ignored", "raw": "(hand-result ((hand . 1)))" } },
     { "wire": "(match-over ((winner . nobody)))", "expected": { "_tag": "Ignored", "raw": "(match-over ((winner . nobody)))" } },
-    { "wire": "(emote-played x laugh)", "expected": { "_tag": "Ignored", "raw": "(emote-played x laugh)" } }
+    { "wire": "(emote-played x laugh)", "expected": { "_tag": "Ignored", "raw": "(emote-played x laugh)" } },
+    {"wire": "(players-online 3)", "expected": {"_tag": "PlayersOnline", "count": 3}},
+    {"wire": "(players ((you (id . \"p1\") (name . \"Asha\") (listed . #t)) (players ((id . \"p2\") (name . \"Rohan\") (status . available) (ago . 0) (together . #t) (invited . #f)) ((id . \"p3\") (name . \"മീര\") (status . away) (ago . 1080) (together . #f) (invited . #t)))))", "expected": {"_tag": "Players", "you": {"id": "p1", "name": "Asha", "listed": true}, "players": [{"id": "p2", "name": "Rohan", "status": "available", "ago": 0, "together": true, "invited": false}, {"id": "p3", "name": "മീര", "status": "away", "ago": 1080, "together": false, "invited": true}]}},
+    {"wire": "(players ((you (id . \"p1\") (name . #f) (listed . #f)) (players)))", "expected": {"_tag": "Players", "you": {"id": "p1", "name": null, "listed": false}, "players": []}},
+    {"wire": "(players ((you . #f) (players . ())))", "expected": {"_tag": "Players", "you": null, "players": []}},
+    {"wire": "(listed #f)", "expected": {"_tag": "Listed", "listed": false}},
+    {"wire": "(invite-result \"p2\" sent)", "expected": {"_tag": "InviteResult", "to": "p2", "result": "sent"}},
+    {"wire": "(invite-answer \"p2\" declined)", "expected": {"_tag": "InviteAnswer", "id": "p2", "answer": "declined"}},
+    {"wire": "(invited ((invite . 7) (id . \"p2\") (name . \"Rohan\") (table . \"Rohan's table #x1\") (seated . 2) (target . 2) (seconds . 45)))", "expected": {"_tag": "Invited", "invite": 7, "id": "p2", "name": "Rohan", "table": "Rohan's table #x1", "seated": 2, "target": 2, "seconds": 45}},
+    {"wire": "(invited ((invite . 7)))", "expected": {"_tag": "Ignored", "raw": "(invited ((invite . 7)))"}},
+    {"wire": "(invite-over 7)", "expected": {"_tag": "InviteOver", "invite": 7}},
+    {"wire": "(left-invites (((id . \"p2\") (name . \"Rohan\") (status . in-match) (ago . 7200))))", "expected": {"_tag": "LeftInvites", "invites": [{"id": "p2", "name": "Rohan", "status": "in-match", "ago": 7200}]}},
+    {"wire": "(player-blocked \"p2\")", "expected": {"_tag": "PlayerBlocked", "id": "p2"}}
   ]
 }
