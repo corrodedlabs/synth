@@ -12,12 +12,12 @@ ARG rfc6455=e3a87e914e25841a6e1bb996aa001aeb178284bf
 # The catalog is named because this image asks the pre-built one first, whose checksums are of zip files, not commits.
 RUN raco pkg install --auto --batch --no-docs --catalog https://pkgs.racket-lang.org --checksum $rfc6455 rfc6455
 # sqlite backs match persistence and the leaderboard; its command line reads
-# the reports (rows.sh)
+# the reports (rows.sh). openssl signs in to send notifications (push.rkt)
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends libsqlite3-0 sqlite3 \
+    && apt-get install -y --no-install-recommends libsqlite3-0 sqlite3 openssl ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-COPY game.rkt client.rkt server.rkt listener.rkt names.rkt storage.rkt rows.sh ./
+COPY game.rkt client.rkt server.rkt listener.rkt names.rkt push.rkt storage.rkt rows.sh ./
 RUN raco make server.rkt
 
 EXPOSE 8080

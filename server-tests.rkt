@@ -15,7 +15,9 @@
          (only-in (submod "./server.rkt" user) public-email get-connected-users-email)
          "./client.rkt"
          "./listener.rkt"
+         "./push.rkt"
          "./storage.rkt"
+         json
          racket/runtime-path)
 
 (define test-port (or (string->number (or (getenv "TEST-PORT") "")) 18081))
@@ -810,9 +812,127 @@
        (check-equal? (ask guest '(make-room "asha-tab2@game.local" "\u202E \u200D")) '(error invalid-message))
        (for-each ws-close! (list host guest)))
 
+     (test-case "who is here, inviting them, and what waits for those who aren't"
+       (define phones (make-channel)) ; what goes to Firebase: (list title data)
+       (putenv "INVITE-SECONDS" "2")
+       (putenv "INVITE-AGAIN-SECONDS" "0")
+       (define ann (join-as "ann-pla1@game.local" "Ann"))
+       (define ben (join-as "ben-pla2@game.local" "Ben"))
+       (define cat (join-as "cat-pla3@game.local" "Cat"))
+       (define old-app (join-as "old-pla4@game.local" "Oldie"))
+       (define (count-of c n) (until c (λ (m) (equal? m `(players-online ,n)))))
+       (define (people c)
+         (for/hash ((p (field (ask c '(get-players) (tagged 'players)) 'players)))
+           (values (cdr (assq 'name p)) p)))
+       (define (public c name) (cdr (assq 'id (hash-ref (people c) name))))
+       (define (status c name) (cdr (assq 'status (hash-ref (people c) name))))
+       (define (invite c name) (last (ask c `(invite-player ,(public c name)) (tagged 'invite-result))))
+
+       (define nobody (connect-to-ws))
+       (check-equal? (ask nobody '(get-players)) '(error user-not-connected))
+       (ws-close! nobody)
+       (check-equal? (ask ann '(watch-players yes)) '(error invalid-message))
+
+       (send ann '(watch-players #t))
+       (check-equal? (count-of ann 0) '(players-online 0))
+       (send ben '(watch-players #t))
+       (check-equal? (count-of ann 1) '(players-online 1))
+       (send cat '(watch-players #t))
+       (check-equal? (count-of ann 2) '(players-online 2))
+       (check-equal? (sort (hash-keys (people ann)) string<?) '("Ben" "Cat") "not the old app's player")
+       (check-false (string-contains? (format "~s" (people ann)) "pla") "nobody's id")
+
+       ;; a table first, then an invite, and a yes
+       (check-equal? (invite ann "Ben") 'no-table)
+       (check-equal? (ask ann '(make-room "ann-pla1@game.local" "Ann's table #p1" 2)) 'room-created)
+       (check-equal? (status ben "Ann") 'available "alone at her table")
+       (check-equal? (invite ann "Ben") 'sent)
+       (define invited (until ben (tagged 'invited)))
+       (check-equal? (map (λ (name) (field invited name)) '(name table seated target seconds))
+                     '("Ann" "Ann's table #p1" 1 2 2))
+       (check-equal? (ask ben '(join-room "Ann's table #p1" "ben-pla2@game.local")) 'room-joined)
+       (check-equal? (last (until ann (tagged 'invite-answer))) 'accepted)
+       (check-equal? (status cat "Ann") 'at-table)
+       (check-equal? (ask cat '(make-room "cat-pla3@game.local" "Cat's table #p2")) 'room-created)
+       (check-equal? (invite cat "Ann") 'busy)
+
+       ;; a no, which also stops the same one from asking again; and no answer
+       (check-equal? (invite ann "Cat") 'sent)
+       (define number (field (until cat (tagged 'invited)) 'invite))
+       (send ben `(decline-invite ,number)) ; not Ben's to answer
+       (send cat `(decline-invite ,number))
+       (check-equal? (last (until ann (tagged 'invite-answer))) 'declined)
+       (check-equal? (invite ann "Cat") 'wait)
+       (check-equal? (invite ben "Cat") 'sent "a guest may invite too")
+       (define unanswered (field (until cat (tagged 'invited)) 'invite))
+       (check-equal? (until cat (tagged 'invite-over)) `(invite-over ,unanswered))
+       (check-equal? (last (until ben (tagged 'invite-answer))) 'no-answer)
+       ;; the table goes while the invite is up
+       (check-equal? (invite ben "Cat") 'sent)
+       (check-equal? (ask ann '(leave-room "Ann's table #p1" "ann-pla1@game.local")) 'room-left)
+       (check-equal? (car (until cat (tagged 'invite-over))) 'invite-over)
+
+       ;; someone who left is away, and is left an invite: on their phone, and in
+       ;; the game when they open it
+       (define key
+         (let ((out (open-output-string)))
+           (parameterize ((current-output-port out) (current-error-port (open-output-nowhere)))
+             (system* (find-executable-path "openssl") "genpkey" "-algorithm" "RSA"))
+           (get-output-string out)))
+       (putenv "FCM_SERVICE_ACCOUNT"
+               (jsexpr->string (hasheq 'project_id "p" 'client_email "e" 'private_key key)))
+       (set-post! (λ (url headers body)
+                    (cond
+                      ((regexp-match? #rx"oauth2" url) (values 200 #"{\"access_token\": \"t\"}"))
+                      (else
+                       (define message (hash-ref (bytes->jsexpr body) 'message))
+                       (thread (λ () (channel-put phones (list (hash-ref message 'token)
+                                                               (hash-ref (hash-ref message 'notification) 'title)
+                                                               (hash-ref message 'data)))))
+                       (values 200 #"{}")))))
+       ;; the hour there is noon, whatever it is here
+       (define hour (quotient (remainder (current-seconds) 86400) 3600))
+       (check-equal? (ask ben `(push-token "bens-phone" ,(* 60 (- 12 hour))) (tagged 'done)) '(done))
+       (ws-close! ben)
+       (check-equal? (count-of ann 1) '(players-online 1))
+       (check-equal? (status ann "Ben") 'away)
+       (check-equal? (ask ann '(make-room "ann-pla1@game.local" "Ann's table #p3" 2)) 'room-created)
+       (check-equal? (invite ann "Ben") 'away)
+       (define (leave c name) (last (ask c `(leave-invite ,(public c name)) (tagged 'invite-result))))
+       (check-equal? (leave ann "Ben") 'left)
+       (check-equal? (sync/timeout 10 phones)
+                     (list "bens-phone" "Ann wants to play 28" (hasheq 'kind "invite" 'table "Ann's table #p3")))
+       (check-equal? (leave ann "Ben") 'already)
+       (define ben-again (join-as "ben-pla2@game.local" "Ben"))
+       (send ben-again '(watch-players #t))
+       (define left (cadr (until ben-again (tagged 'left-invites))))
+       (check-equal? (map (λ (i) (cdr (assq 'name i))) left) '("Ann"))
+       (send ben-again `(seen-left-invite ,(cdr (assq 'id (car left)))))
+       (send ben-again '(watch-players #f)) ; to the back, and to the front
+       (send ben-again '(watch-players #t))
+       (check-equal? (until ben-again (tagged 'left-invites) #:seconds 1.5) 'nothing "shown once")
+
+       ;; hidden from everyone, and blocked for one
+       (check-equal? (ask cat '(list-me #f) (tagged 'listed)) '(listed #f))
+       (check-equal? (hash-keys (people ann)) '("Ben"))
+       (check-equal? (invite cat "Ann") 'hidden)
+       (check-equal? (ask cat '(list-me #t) (tagged 'listed)) '(listed #t))
+       (define ann-to-ben (public ben-again "Ann"))
+       (check-equal? (ask ben-again `(block-player ,ann-to-ben) (tagged 'player-blocked))
+                     `(player-blocked ,ann-to-ben))
+       (check-equal? (hash-keys (people ann)) '("Cat"))
+       (check-equal? (hash-keys (people ben-again)) '("Cat"))
+       (check-equal? (last (ask ben-again `(invite-player ,ann-to-ben) (tagged 'invite-result))) 'gone)
+
+       (define counts (invite-counts))
+       (check-equal? (map (λ (what) (hash-ref counts what 0)) '(sent accepted declined left pushed)) '(4 1 1 1 1))
+       (putenv "FCM_SERVICE_ACCOUNT" "")
+       (set-post! #f)
+       (for-each ws-close! (list ann ben-again cat old-app)))
+
      (test-case "names stay out of the logs"
        (define logged (get-output-string log))
-       (for ((name '("മീര" "ആശ" "José" "Asha" "asha-" "जोसे" "محمد" "Arun" "table #")))
+       (for ((name '("bens-phone" "Ann" "Ben" "മീര" "ആശ" "José" "Asha" "asha-" "जोसे" "محمد" "Arun" "table #")))
          (check-false (string-contains? logged name) name)))
 
      (stop))
