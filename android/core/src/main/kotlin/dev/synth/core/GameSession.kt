@@ -139,6 +139,15 @@ interface SessionCallbacks {
 
     // a table we asked to join turned us away (gone or full since the link was opened)
     fun joinRefused(roomName: String) {}
+
+    // who is here, and invites, which never wait for the table's pacing
+    fun players(event: PlayerEvent) {}
+
+    // the server knows who we are, and hears from us from now on
+    fun connected() {}
+
+    // the connection we had, or were trying for, is gone
+    fun offline() {}
 }
 
 data class TableStatus(val state: TableState, val seated: Int)
@@ -291,6 +300,8 @@ class GameSession(
     private var pendingIntent: SessionIntent = SessionIntent.STANDINGS
     private var pendingJoinRoom: String? = null
     private var silentStandings = false
+    // the server has said that it knows us, on this connection
+    private var known = false
 
     // what the players of this connection go by, as player-names told it, and ourselves from the start
     private var names: Map<String, String> = emptyMap()
@@ -479,6 +490,7 @@ class GameSession(
 
         retryJob?.cancel()
         live = true
+        known = false
         myServerIndex = 0
         seatNow = null
         betweenHands = false
@@ -554,7 +566,9 @@ class GameSession(
     }
 
     private fun teardown() {
+        if (live) callbacks.offline()
         live = false
+        known = false
         searching = false
         tableWaits?.cancel()
         sessionJob?.cancel()
@@ -641,6 +655,18 @@ class GameSession(
         joinedRoomName = roomName
         send(ClientCommand.JoinRoom(roomName, email))
         callbacks.status("Joining the table…")
+    }
+
+    /** Up from a waiting table to sit down at another. The server frees the old seat as it gives us the new one. */
+    fun standUp() {
+        if (inRoom && callbacks.getModel().phase == GamePhase.LOBBY) exitRoom("")
+    }
+
+    /** Whether it went: false until the server knows us. */
+    fun sendAboutPlayers(command: PlayerCommand): Boolean {
+        if (!known || socket?.isOpen != true) return false
+        send(command)
+        return true
     }
 
     fun leaveRoom() {
@@ -865,6 +891,11 @@ class GameSession(
             is ServerEvent.TurnTimer -> startTurnClock(event.seat, event.seconds)
             is ServerEvent.NameSet -> nameAnswered(event.name)
             is ServerEvent.PlayerNames -> learnNames(event.names)
+            is PlayerEvent -> callbacks.players(event)
+            ServerEvent.UserConnected -> if (!known) {
+                known = true
+                callbacks.connected()
+            }
             else -> {
                 when (event) {
                     is ServerEvent.RoomMembers -> seatNow = event.members.indexOf(email).takeIf { it >= 0 }
@@ -1550,7 +1581,7 @@ class GameSession(
             // The start screen lists no tables now (an invite link names its table), and the standings took the
             // leaderboard's place.
             is ServerEvent.ActiveRooms, is ServerEvent.Leaderboard, is ServerEvent.ProtocolOk, ServerEvent.RoomJoined, ServerEvent.UserConnected,
-            ServerEvent.LeaveAnswered, is ServerEvent.Ignored -> {}
+            ServerEvent.LeaveAnswered, is PlayerEvent, is ServerEvent.Ignored -> {}
         }
         return false
     }

@@ -75,6 +75,26 @@ class PrefsStore(context: Context) : SessionStore {
         get() = prefs.getBoolean("diagnostics", true)
         set(value) = prefs.edit().putBoolean("diagnostics", value).apply()
 
+    /** The player has seen that others can see them. */
+    var playersTold: Boolean
+        get() = prefs.getBoolean("players-told", false)
+        set(value) = prefs.edit().putBoolean("players-told", value).apply()
+
+    /** Wants a notification when somebody invites them. The phone has its own say (InvitePush). */
+    var inviteNotices: Boolean
+        get() = prefs.getBoolean("invite-notices", true)
+        set(value) = prefs.edit().putBoolean("invite-notices", value).apply()
+
+    /** Android's own question about notifications has been put. */
+    var noticesAsked: Boolean
+        get() = prefs.getBoolean("notices-asked", false)
+        set(value) = prefs.edit().putBoolean("notices-asked", value).apply()
+
+    /** Where the server sends notifications, as we last told it. */
+    var pushToken: String?
+        get() = prefs.getString("push-token", null)
+        set(value) = prefs.edit().putString("push-token", value).apply()
+
     /** Completed matches (win or loss) on this device, used by AppReviews. */
     var matchesCompleted: Int
         get() = prefs.getInt("matches_completed", 0)

@@ -173,8 +173,9 @@ fun GameScreens(controller: GameController, backLayers: BackLayers, shareInvite:
     val helpShows = showingHelp && controller.updateRequiredVersion == null && controller.returningTo == null && controller.playingElsewhere == null
     // Where a screen reader carries on when the start screen comes back.
     var sawStandings by remember { mutableStateOf(false) }
+    val card = controller.playersView.card
     Box(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }) {
-        Box(Modifier.fillMaxSize().behind(helpShows)) {
+        Box(Modifier.fillMaxSize().behind(helpShows || card != null)) {
         when {
             controller.updateRequiredVersion != null -> UpdateRequiredScreen()
             controller.playingElsewhere != null -> PlayingElsewhereScreen(controller)
@@ -195,6 +196,8 @@ fun GameScreens(controller: GameController, backLayers: BackLayers, shareInvite:
                     controller.closeStandings()
                 },
             )
+            controller.playersView.open && !controller.shuffling && !controller.uiModel.online &&
+                phase in setOf(GamePhase.IDLE, GamePhase.CONNECTING, GamePhase.LOBBY) -> PlayersScreen(controller)
             phase == GamePhase.IDLE -> StartScreen(
                 controller,
                 name,
@@ -224,6 +227,7 @@ fun GameScreens(controller: GameController, backLayers: BackLayers, shareInvite:
         if (helpShows) {
             HowToPlayOverlay(onClose = { showingHelp = false })
         }
+        if (card != null) key(card) { InviteCardOverlay(controller, card) }
         controller.inviteNote?.let { note ->
             Panel(
                 Modifier.align(Alignment.TopCenter).windowInsetsPadding(MenuInsets).padding(top = 64.dp, start = 20.dp, end = 20.dp)
@@ -243,7 +247,7 @@ internal val MenuInsets: WindowInsets
 
 /** Opaque paper for the menus, scrolled when a short screen or the keyboard leaves too little room. */
 @Composable
-private fun PaperScreen(title: String, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+internal fun PaperScreen(title: String, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Box(
         modifier
             .semantics { paneTitle = title }
@@ -365,8 +369,15 @@ private fun StartScreen(
         val cardGap = if (!compact) 16.dp else if (quiet) 10.dp else 14.dp
         val linkGap = if (compact) 4.dp else 12.dp
         // The friends step is the taller one. Both take its room, so nothing above them moves from one to the other.
-        val title = (if (compact) 25.dp else 29.dp) * LocalDensity.current.fontScale
-        val steps = title + titleGap + cardHeight + cardGap + buttonHeight + linkGap + LINK_HEIGHT
+        val scale = LocalDensity.current.fontScale
+        val title = (if (compact) 25.dp else 29.dp) * scale
+        // Someone who came by an invite link has a table to go to.
+        val playersHeight = if (quiet) 0.dp else (if (compact) 42.dp else 54.dp) * scale
+        val playersGap = if (quiet) 0.dp else 16.dp
+        val steps = maxOf(
+            title + titleGap + cardHeight + cardGap + buttonHeight + linkGap + LINK_HEIGHT,
+            buttonHeight * 2 + 22.dp + playersGap + playersHeight + linkGap + LINK_HEIGHT,
+        )
         // With an invitation above it in a small window, the shorter step starts at the top, which keeps its links on screen.
         val place = if (compact && quiet) Arrangement.Top else Arrangement.Center
         Column(Modifier.heightIn(min = steps), verticalArrangement = place, horizontalAlignment = Alignment.CenterHorizontally) {
@@ -409,6 +420,16 @@ private fun StartScreen(
                         focus.clearFocus()
                         friends = true
                     }
+                }
+                if (!quiet) {
+                    Spacer(Modifier.size(playersGap))
+                    PlayersButton(controller.playersView.online, compact, Modifier.width(width).heightIn(min = playersHeight)) {
+                        if (requireName()) {
+                            focus.clearFocus()
+                            controller.openPlayers(name)
+                        }
+                    }
+                    if (!controller.playersTold && controller.playersView.online != null && isRealName(name)) PlayersNote(controller, width)
                 }
                 Spacer(Modifier.size(linkGap))
                 Row(
@@ -543,14 +564,14 @@ private fun HomeTable(name: String) {
 }
 
 /** How a big seal is painted: its paper, the edge under it and its words. */
-private class Seal(val fill: Color, val edge: Color, val words: Color = PaperLight)
-private val RedSeal = Seal(Red, Color(0xFF7C2C21))
-private val InkSeal = Seal(Ink, Color(0xFF241C18))
-private val QuietSeal = Seal(Color(0xFFE9DDCC), Color(0xFFB9A893), Ink)
+internal class Seal(val fill: Color, val edge: Color, val words: Color = PaperLight)
+internal val RedSeal = Seal(Red, Color(0xFF7C2C21))
+internal val InkSeal = Seal(Ink, Color(0xFF241C18))
+internal val QuietSeal = Seal(Color(0xFFE9DDCC), Color(0xFFB9A893), Ink)
 
 /** The loudest button in the game: a red seal that presses into the paper. [detail] goes under its words. */
 @Composable
-private fun BigSealButton(
+internal fun BigSealButton(
     text: String,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
@@ -1309,7 +1330,8 @@ private fun LobbyScreen(controller: GameController, shareInvite: (String) -> Uni
                     }
                 }
                 Spacer(Modifier.size(if (tight) 0.dp else 6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.CenterVertically) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)) {
+                    if (model.isHost && !full) LinkButton("Who's online", { controller.openPlayers(controller.playerName) }, Modifier.testTag("lobby-players"), size = 18)
                     LinkButton("Share invite link", { model.roomName?.let(shareInvite) }, Modifier.testTag("invite-button"), size = 18)
                     LinkButton(if (model.isHost) "Close table" else "Leave table", { controller.leaveTable() }, Modifier.testTag("leave-table"), size = 18)
                 }

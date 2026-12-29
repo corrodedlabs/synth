@@ -37,6 +37,10 @@ shell can't `export`, so start the server with `env NAME=value racket server.rkt
 | `SEARCH-WAIT-JOINED` | 15 | At least this long from the moment another player joins |
 | `SEARCH-WAIT-CAP` | 30 | Never longer than this from the first searcher's start |
 | `MIN-CLIENT-PROTOCOL` | 1 | Apps whose `client-hello` gives a lower version are told to update. See `architecture-backend.md` before raising it |
+| `INVITE-SECONDS` | 45 | How long an invite to a table waits for its answer |
+| `INVITE-AGAIN-SECONDS` | 60 | How long before the same player can be invited again |
+| `INVITE-DECLINED-SECONDS` | 600 | The same, after they said no |
+| `FCM_SERVICE_ACCOUNT` | none | The text of Firebase's service account key. Without it, no notifications go out. See `docs/deployment.md` |
 | `OPS_METRICS_TOKEN` | none | The password for `ops-metrics`. Without one, nobody gets the figures |
 
 Except for `GAME-DB`, they are read each time they are used, so a test can change them while a server runs in the same

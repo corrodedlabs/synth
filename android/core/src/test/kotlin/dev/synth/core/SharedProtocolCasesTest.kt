@@ -35,7 +35,9 @@ class SharedProtocolCasesTest {
     @Test
     fun `the cases cover every event with a wire form`() {
         // Disconnected is raised by the socket, not sent by the server.
-        val tags = ServerEvent::class.java.permittedSubclasses.map { it.simpleName }.toSet() - "Disconnected"
+        val tags = ServerEvent::class.java.permittedSubclasses
+            .flatMap { if (it.isSealed) it.permittedSubclasses.toList() else listOf(it) }
+            .map { it.simpleName }.toSet() - "Disconnected"
         assertTrue(tags.size > 30, "reflection found only $tags")
         val covered = cases.mapNotNull { (it["expected"] as? JsonObject)?.get("_tag")?.jsonPrimitive?.content }.toSet()
         assertEquals(emptySet(), tags - covered)
@@ -223,6 +225,32 @@ class SharedProtocolCasesTest {
         ServerEvent.Disconnected -> tagged("Disconnected")
         ServerEvent.UserConnected -> tagged("UserConnected")
         ServerEvent.LeaveAnswered -> tagged("LeaveAnswered")
+        is PlayerEvent.PlayersOnline -> tagged("PlayersOnline", "count" to num(event.count))
+        is PlayerEvent.Players -> tagged(
+            "Players",
+            "you" to (event.you?.let {
+                JsonObject(mapOf("id" to str(it.id), "name" to str(it.name), "listed" to JsonPrimitive(it.listed)))
+            } ?: JsonNull),
+            "players" to JsonArray(event.players.map {
+                JsonObject(mapOf(
+                    "id" to str(it.id), "name" to str(it.name), "status" to str(it.status.wire), "ago" to num(it.ago),
+                    "together" to JsonPrimitive(it.together), "invited" to JsonPrimitive(it.invited),
+                ))
+            }),
+        )
+        is PlayerEvent.Listed -> tagged("Listed", "listed" to JsonPrimitive(event.listed))
+        is PlayerEvent.InviteResult -> tagged("InviteResult", "to" to str(event.to), "result" to str(event.result))
+        is PlayerEvent.InviteAnswer -> tagged("InviteAnswer", "id" to str(event.id), "answer" to str(event.answer))
+        is PlayerEvent.Invited -> tagged(
+            "Invited", "invite" to num(event.invite), "id" to str(event.id), "name" to str(event.name),
+            "table" to str(event.table), "seated" to num(event.seated), "target" to num(event.target),
+            "seconds" to num(event.seconds),
+        )
+        is PlayerEvent.InviteOver -> tagged("InviteOver", "invite" to num(event.invite))
+        is PlayerEvent.LeftInvites -> tagged("LeftInvites", "invites" to JsonArray(event.invites.map {
+            JsonObject(mapOf("id" to str(it.id), "name" to str(it.name), "status" to str(it.status.wire), "ago" to num(it.ago)))
+        }))
+        is PlayerEvent.PlayerBlocked -> tagged("PlayerBlocked", "id" to str(event.id))
         is ServerEvent.Ignored -> tagged("Ignored", "raw" to str(event.raw))
     }
 

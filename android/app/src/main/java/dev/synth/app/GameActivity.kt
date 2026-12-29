@@ -2,12 +2,14 @@ package dev.synth.app
 
 import android.animation.AnimatorSet
 import android.animation.ObjectAnimator
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import android.provider.Settings
 import android.util.Log
 import android.view.KeyEvent
 import android.view.View
@@ -37,6 +39,8 @@ import dev.synth.core.AppLink
 import dev.synth.core.readAppLink
 import org.json.JSONObject
 import org.libsdl.app.SDLActivity
+
+private const val NOTICES_REQUEST = 2828
 
 /**
  * SDL draws the table on its surface; Compose lays menus and panels over it. A touch that no panel
@@ -186,6 +190,8 @@ class GameActivity : SDLActivity(), LifecycleOwner, SavedStateRegistryOwner {
 
         if (BuildConfig.DEBUG) intent.getStringExtra("server")?.let(controller::useServer)
         controller.resync()
+        controller.askForNotices = ::askForNotices
+        controller.shareInvite = ::shareInvite
         handleLink(intent)
         controller.start()
         updates.start()
@@ -218,6 +224,7 @@ class GameActivity : SDLActivity(), LifecycleOwner, SavedStateRegistryOwner {
         }
         super.onStart()
         registry.handleLifecycleEvent(Lifecycle.Event.ON_START)
+        if (gpuProblem == null) controller.looking(true)
     }
 
     override fun onResume() {
@@ -236,6 +243,7 @@ class GameActivity : SDLActivity(), LifecycleOwner, SavedStateRegistryOwner {
     }
 
     override fun onStop() {
+        if (gpuProblem == null) controller.looking(false)
         registry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
         super.onStop()
         TableBridge.away = true
@@ -251,6 +259,8 @@ class GameActivity : SDLActivity(), LifecycleOwner, SavedStateRegistryOwner {
             controller.onMatchFinished = null
             controller.requestReview = null
             controller.onSay = null
+            controller.askForNotices = null
+            controller.shareInvite = null
             reviews.stop()
             updates.stop()
         }
@@ -288,8 +298,34 @@ class GameActivity : SDLActivity(), LifecycleOwner, SavedStateRegistryOwner {
                 val old = intent!!.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
                 if (!old) openWebUrl(this, link.url)
             }
-            null -> Unit
+            null -> openedByNotice(intent)
         }
+    }
+
+    /** A tapped invite notification brings what push.rkt sent with it. Without a table, the invite's card says the rest. */
+    private fun openedByNotice(intent: Intent?) {
+        if (intent?.getStringExtra("kind") != "invite") return
+        val table = intent.getStringExtra("table")?.takeIf { it.isNotBlank() } ?: return
+        // Once only: Android brings the same intent along with a rebuilt screen, or from the recent apps.
+        intent.removeExtra("table")
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        if (gpuProblem != null) inviteRoom = table else controller.offerJoin(table)
+    }
+
+    /** Android asks once or twice, and from Android 13. After that, and before 13, only its settings can turn them on. */
+    private fun askForNotices() {
+        val permission = Manifest.permission.POST_NOTIFICATIONS
+        if (Build.VERSION.SDK_INT >= 33 && (!controller.noticesAsked || shouldShowRequestPermissionRationale(permission))) {
+            controller.noticesAsked = true
+            requestPermissions(arrayOf(permission), NOTICES_REQUEST)
+        } else {
+            startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        if (requestCode == NOTICES_REQUEST) controller.noticesChanged()
+        else super.onRequestPermissionsResult(requestCode, permissions, grantResults)
     }
 
     private fun composeView(content: @Composable () -> Unit) = ComposeView(this).apply {

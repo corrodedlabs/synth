@@ -646,6 +646,27 @@ describe("time limits and hands won", () => {
   });
 });
 
+describe("the start screen's own connection", () => {
+  it("says nothing about connecting, and tells the server who is looking", async () => {
+    const players: unknown[] = [];
+    const s = newSession("Asha", ME, { players: (event) => void players.push(event), connected: () => s.watchPlayers(true) });
+    s.start();
+    await settle();
+    expect(heard.status).toEqual([]);
+    expect(actions.filter((action) => action._tag === "PhaseChanged")).toEqual([]);
+    expect(FakeSocket.last.asked).toEqual(["(watch-players #t)"]);
+    FakeSocket.last.frame("(players-online 2)");
+    await settle();
+    expect(players).toEqual([{ _tag: "PlayersOnline", count: 2 }]);
+  });
+
+  it("asks nothing about players before the server knows us", () => {
+    const s = newSession("Asha", ME);
+    s.start();
+    expect(s.sendAboutPlayers({ _tag: "GetPlayers" })).toBe(false);
+  });
+});
+
 describe("the end of the auction", () => {
   it("lights nobody, once the bid is won", async () => {
     newSession().rejoin();

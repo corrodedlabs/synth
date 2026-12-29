@@ -49,6 +49,7 @@ These read production. Reading is fine. Don't change anything on the fly.io mach
 | The same, as JSON only, for `jq` | add `\| cut -d' ' -f3- \| jq .` |
 | Play online searches, per day for the last 7 days: searches, share that found another human, median wait, share that pressed bots-now, late finds | `fly ssh console -a twenty-eight-game -C "sh /app/rows.sh searches 7" \| racket searches.rkt` |
 | Match abandonments, per day for the last 7 days: total, leave/timeout/expired shares, hand-1 share, stage breakdown, median duration | `fly ssh console -a twenty-eight-game -C "sh /app/rows.sh abandonments 7" \| racket abandonments.rkt` |
+| Invites per day for the last 7 days: sent, accepted, declined, left, pushed (day, what, how many) | `fly ssh console -a twenty-eight-game -C "sh /app/rows.sh invites 7"` |
 | Game server logs, live | `fly logs -a twenty-eight-game` |
 | Game server logs, recent only, without following | `fly logs -a twenty-eight-game --no-tail` |
 | Errors on the website, crashes and ANRs in the Android app | Sentry, projects `twenty-eight-web` and the Android one (EU region). There is no login on this machine |

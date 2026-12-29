@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Players online: design</title>
+<style>
+@font-face { font-family: "Cormorant Garamond"; font-weight: 300 700; src: url("assets/cormorant-garamond.woff2") format("woff2"); }
+@font-face { font-family: "Cormorant Garamond"; font-style: italic; font-weight: 300 700; src: url("assets/cormorant-garamond-italic.woff2") format("woff2"); }
+@property --left { syntax: "<number>"; inherits: true; initial-value: 1; }
+/* The game's own tokens, from app/src/ui/feel.css */
+:root { --ink:#3b2f2a; --ink-soft:#6f625b; --red:#a33c2e; --red-dark:#7c2c21; --indigo:#2f5878; --green:#2f6035; --paper:#fdfaf3; --paper-mid:#f7f1e7; --paper-dark:#efe5d8; --line:rgba(59,47,42,.22); }
+* { box-sizing: border-box; }
+body { margin: 0; background: #e6dac8; color: var(--ink); font: 500 19px/1.4 "Cormorant Garamond", Georgia, serif; font-variant-numeric: lining-nums; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; font-variant-numeric: lining-nums; }
+button:focus-visible { outline: 2px solid var(--red); outline-offset: 3px; }
+.doc { max-width: 1290px; margin: 0 auto; padding: 36px 24px 60px; }
+.doc > h1 { font-size: 44px; font-weight: 600; line-height: 1.1; margin: 0 0 8px; }
+.doc > p { max-width: 62ch; margin: 0 0 28px; }
+.doc h2 { font-size: 30px; font-weight: 600; margin: 48px 0 18px; }
+.try { display: flex; flex-wrap: wrap; gap: 40px; align-items: center; }
+.try ol { max-width: 420px; padding-left: 22px; margin: 0; font-size: 21px; }
+.try li { margin-bottom: 12px; }
+.again { margin-top: 16px; text-decoration: underline; text-underline-offset: 4px; font-size: 21px; min-height: 44px; }
+.gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(390px, 1fr)); gap: 40px 24px; }
+@media (max-width: 450px) { .doc { padding: 20px 0; } .doc > * { margin-inline: 16px; } .try, .gallery { margin-inline: 0; } .gallery { grid-template-columns: 1fr; justify-items: center; } }
+figure { margin: 0; min-width: 0; max-width: 100vw; } figcaption { max-width: 390px; margin-top: 12px; } figcaption b { font-size: 22px; font-weight: 600; display: block; }
+body.only { background: var(--paper-mid); } body.only .phone { border-radius: 0; box-shadow: none; }
+
+.phone { position: relative; width: 390px; height: 844px; overflow: hidden; border-radius: 30px; box-shadow: 0 18px 44px rgba(59,47,42,.26); isolation: isolate;
+  background: radial-gradient(110% 70% at 50% 30%, #fdfaf3 0%, #f7f1e7 60%, #efe5d8 100%); }
+.wide.phone { width: 1100px; height: 660px; }
+.wide [data-table] { left: 40px !important; width: 460px !important; top: 96px !important; }
+.wide .people { left: 540px !important; right: 30px !important; top: 92px !important; }
+.wide .foot { right: auto; left: 90px; width: 360px; bottom: 60px; background: none; }
+.gallery .full { grid-column: 1 / -1; overflow-x: auto; }
+.abs { position: absolute; }
+.round { position: absolute; top: 8px; width: 44px; height: 44px; border-radius: 50%; border: 1px solid rgba(59,47,42,.3); background: rgba(253,250,243,.72); display: grid; place-items: center; font-size: 24px; line-height: 1; z-index: 3; }
+.soft { color: var(--ink-soft); }
+
+/* the brush button */
+.brush { --face: var(--red); --edge: var(--red-dark); --tilt: -1.4deg; position: relative; display: block; width: 100%; height: 62px; font-size: 28px; font-weight: 600; color: var(--paper); border-radius: 12px 17px 11px 15px; transform: rotate(var(--tilt)); isolation: isolate; }
+.brush::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--face); border-radius: inherit; box-shadow: 0 5px 0 var(--edge); filter: url(#rough); }
+.brush:active { transform: rotate(var(--tilt)) translateY(4px); }
+.brush.ink { --face: var(--ink); --edge: #241c18; --tilt: 1.1deg; }
+.brush.small { height: 46px; font-size: 22px; }
+.brush.quiet { --face: var(--paper-dark); --edge: #b9a893; color: var(--ink); }
+
+/* a seat: the brush ring, inked in as the invite runs down */
+.seat { position: absolute; width: 104px; margin-left: -52px; text-align: center; }
+.ring { position: relative; width: 66px; height: 66px; margin: 0 auto; display: grid; place-items: center; font-size: 27px; font-weight: 600; color: var(--who, var(--ink)); }
+.ring::before, .ring::after { content: ""; position: absolute; inset: 0; background: url("assets/enso.webp") center/contain no-repeat; transform: rotate(var(--rot,0deg)); }
+.ring::before { opacity: .28; }
+.ring::after { opacity: 0; }
+.ring.on::after { opacity: 1; }
+.ring.ask::after { opacity: 1; filter: invert(27%) sepia(48%) saturate(1500%) hue-rotate(338deg) brightness(90%); -webkit-mask: conic-gradient(#000 calc(var(--left)*360deg), transparent 0); mask: conic-gradient(#000 calc(var(--left)*360deg), transparent 0); animation: run 45s linear forwards; }
+.still .ring.ask::after { animation: none; --left: .72; }
+@keyframes run { from { --left: 1; } to { --left: 0; } }
+.seat .nm { font-size: 19px; font-weight: 600; line-height: 1.15; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.seat .st { font-size: 16px; font-style: italic; color: var(--ink-soft); line-height: 1.15; }
+.seat .st.red { color: var(--red); font-weight: 600; }
+.seal { position: absolute; right: -9px; bottom: 1px; padding: 0 6px 2px; font-size: 16px; line-height: 1.25; font-weight: 600; color: var(--paper); transform: rotate(-7deg); isolation: isolate; z-index: 1; }
+.seal::before { content: ""; position: absolute; inset: 0; background: var(--green); border-radius: 6px 8px 5px 7px; filter: url(#rough); z-index: -1; }
+
+/* people who are here are cards you can deal to a seat */
+.h { display: flex; align-items: baseline; gap: 10px; font-size: 23px; font-weight: 600; line-height: 1.2; }
+.h span { font-size: 18px; font-weight: 500; font-style: italic; color: var(--ink-soft); }
+.hand { display: flex; gap: 10px; padding: 12px 20px 14px; overflow-x: auto; scrollbar-width: none; }
+.pc { position: relative; flex: none; width: 110px; height: 158px; text-align: center; isolation: isolate; transition: transform .16s; transform: rotate(var(--t,0deg)); padding-top: 14px; }
+.pc::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: 8px; background: var(--paper); border: 1.6px dashed var(--ink); outline: 1px solid rgba(59,47,42,.35); outline-offset: -2px; box-shadow: 0 7px 8px -3px rgba(139,115,85,.45); filter: url(#rough); }
+.pc:hover:not(:disabled) { transform: rotate(var(--t,0deg)) translateY(-5px); }
+.pc .suit { position: absolute; left: 8px; top: 4px; font-size: 18px; line-height: 1; }
+.pc .ring { width: 56px; height: 56px; font-size: 24px; }
+.pc .nm { font-size: 20px; font-weight: 600; line-height: 1.1; margin: 2px 6px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pc .do { position: relative; display: inline-block; margin-top: 7px; padding: 2px 15px 4px; font-size: 18px; font-weight: 600; line-height: 1.3; color: var(--paper); isolation: isolate; transform: rotate(-2deg); }
+.pc .do::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--red); border-radius: 8px 11px 7px 10px; box-shadow: 0 3px 0 var(--red-dark); filter: url(#rough); }
+.pc:disabled { cursor: default; } .pc:disabled .ring, .pc:disabled .nm, .pc:disabled .suit { opacity: .6; }
+.pc .busy { margin-top: 9px; font-size: 17px; font-style: italic; color: var(--ink-soft); }
+.pc.gone { opacity: 0; pointer-events: none; }
+
+.recent { padding: 0 20px; }
+.row { display: flex; align-items: center; gap: 12px; min-height: 58px; border-top: 1px solid rgba(59,47,42,.13); }
+.row .ring { width: 42px; height: 42px; font-size: 19px; margin: 0; flex: none; color: var(--ink-soft); }
+.row .who { flex: 1; min-width: 0; line-height: 1.15; } .row .who b { font-size: 20px; font-weight: 600; display: block; } .row .who i { font-size: 17px; color: var(--ink-soft); }
+.row button { min-height: 44px; padding: 0 4px; font-size: 18px; font-weight: 600; color: var(--red); text-decoration: underline; text-underline-offset: 4px; }
+.row .left { font-size: 18px; font-style: italic; color: var(--green); font-weight: 600; }
+
+/* start screen */
+.title { left: 0; right: 0; text-align: center; font-size: 80px; line-height: 1; letter-spacing: .06em; text-indent: .06em; }
+.tag { left: 0; right: 0; text-align: center; font-size: 18px; font-style: italic; color: var(--ink-soft); }
+.fan { width: 0; height: 0; } .fan i { position: absolute; left: -31px; width: 62px; height: 92px; border-radius: 5px; box-shadow: 0 5px 5px -2px rgba(139,115,85,.38); background: url("assets/zen-cards-sprite.webp") calc(var(--c)*100%/9) calc(var(--r)*100%/3) / 1000% 400%; transform: rotate(var(--a)); margin-top: 0; }
+.name { left: 83px; width: 224px; text-align: center; font-size: 25px; border-bottom: 1px solid rgba(59,47,42,.5); padding-bottom: 5px; }
+.here { left: 25px; right: 25px; display: flex; align-items: center; min-height: 58px; padding: 4px 12px; border: 1.4px solid var(--ink); border-radius: 10px 13px 9px 12px; background: rgba(253,250,243,.8); text-align: left; }
+.here .ring { width: 38px; height: 38px; font-size: 18px; margin: 0 -7px 0 0; }
+.here .txt { flex: 1; margin-left: 17px; line-height: 1.12; } .here .txt b { font-size: 21px; font-weight: 600; display: block; } .here .txt i { font-size: 17px; color: var(--ink-soft); }
+.pip { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--green); margin-right: 6px; vertical-align: 2px; }
+
+/* an invite arrives as a card */
+.veil { position: absolute; inset: 0; background: rgba(247,241,231,.86); z-index: 5; }
+.call { position: absolute; z-index: 6; left: 38px; right: 38px; top: 172px; padding: 30px 26px 30px; text-align: center; isolation: isolate; transform: rotate(-1deg); }
+.call::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: 13px; background: var(--paper); border: 2px dashed var(--ink); outline: 1px solid rgba(59,47,42,.35); outline-offset: -3px; box-shadow: 0 18px 30px -8px rgba(100,80,60,.5); filter: url(#rough); }
+.live .call { animation: deal .42s cubic-bezier(.2,.9,.3,1.1); } @keyframes deal { from { transform: translateY(-420px) rotate(14deg); } }
+.call .corner { position: absolute; left: 16px; top: 10px; font-size: 27px; color: var(--red); line-height: 1; } .call .corner.b { left: auto; top: auto; right: 16px; bottom: 10px; transform: rotate(180deg); }
+.call .corner.k { color: var(--ink); }
+.call .ring { width: 104px; height: 104px; font-size: 44px; }
+.call h3 { font-size: 29px; font-weight: 600; line-height: 1.1; margin: 10px 0 5px; } .call p { margin: 0 0 20px; font-size: 19px; color: var(--ink-soft); }
+.text { min-height: 44px; padding: 0 12px; margin-top: 12px; font-size: 20px; text-decoration: underline; text-underline-offset: 4px; }
+.fly { position: absolute; z-index: 9; pointer-events: none; }
+.foot { position: absolute; left: 0; right: 0; bottom: 0; padding: 14px 22px 22px; background: linear-gradient(transparent, #efe5d8 22%); }
+@media (prefers-reduced-motion: reduce) { .live .call { animation: none; } .pc { transition: none; } }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="rough" x="-8%" y="-8%" width="116%" height="116%"><feTurbulence type="fractalNoise" baseFrequency=".055" numOctaves="3" seed="7" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="3.4"/></filter></svg>
+<div class="doc" id="doc"></div>
+<script>
+const P = {
+  Rohan: { s:"♠", c:"var(--red)", r:0 }, Priya: { s:"♥", c:"var(--indigo)", r:40 }, Meera: { s:"♣", c:"var(--green)", r:-30, busy:"In a match" },
+  Kavya: { c:"", r:70, ago:"18 min ago", note:"Played together" }, Dev: { c:"", r:10, ago:"4 hours ago" }, Arjun: { c:"", r:-50, ago:"2 days ago" }, Asha: { c:"var(--red)", r:0 } };
+const ring = (n, cls="") => `<div class="ring ${cls}" style="--who:${n?P[n].c:""};--rot:${n?P[n].r:0}deg">${n?n[0]:""}</div>`;
+const seat = (x, y, n, st) => `<div class="seat" data-seat style="left:${x};top:${y}px">${ring(n, !n?"":st==="ask"?"ask":"on").replace("</div>", st==="in"?`<span class="seal">In</span></div>`:"</div>")}
+  <div class="nm">${n==="Asha"?"You":n||"&nbsp;"}</div><div class="st ${st==="ask"?"red":""}">${st==="ask"?"asked…":st==="in"?"at your table":n?"&nbsp;":"empty seat"}</div></div>`;
+const card = (n, i, away) => { const p=P[n]; return `<button class="pc ${away?"gone":""}" data-card="${n}" style="--t:${[-1.6,1.2,-.8][i%3]}deg" ${p.busy?"disabled":""} aria-label="${p.busy?n+", "+p.busy:"Invite "+n}"><span class="suit" style="color:${p.s==="♥"?"var(--red)":"var(--ink)"}">${p.s}</span>${ring(n,"on")}<div class="nm">${n}</div>${p.busy?`<div class="busy">${p.busy}</div>`:`<span class="do">Invite</span>`}</button>`; };
+const row = (n, left) => `<div class="row">${ring(n)}<div class="who"><b>${n}</b><i>${P[n].ago}${P[n].note?" · "+P[n].note:""}</i></div>${left?`<span class="left">Invite left</span>`:`<button data-leave="${n}">Leave invite</button>`}</div>`;
+const menu = `<button class="round" style="left:12px" aria-label="Menu">≡</button>`;
+
+function home(o={}) {
+  const on = o.online ?? ["Rohan","Priya","Meera"];
+  return `${menu}<button class="round" style="right:12px" aria-label="How to play">?</button>
+  <div class="abs title" style="top:72px">28</div><div class="abs tag" style="top:152px">Card game, free online</div>
+  <div class="abs fan" style="left:195px;top:236px">${[[0,2,-15,-39],[2,1,-5,-13],[1,0,5,13],[4,3,15,39]].map(([c,r,a,x])=>`<i style="--c:${c};--r:${r};--a:${a}deg;margin-left:${x}px"></i>`).join("")}</div>
+  <div class="abs" style="left:162px;top:348px">${ring("Asha","on")}</div><div class="abs name" style="top:420px">Asha</div>
+  <div class="abs" style="left:25px;right:25px;top:480px"><button class="brush">Play online</button><button class="brush ink" style="margin-top:20px">Play with friends</button></div>
+  <button class="abs here" data-go="room" style="top:652px">${on.length?on.map(n=>ring(n,"on")).join(""):ring("Kavya")+ring("Dev")}<span class="txt"><b>${on.length?`<span class="pip"></span>${on.length} players online`:"See who plays"}</b><i>${on.length?"Invite someone to your table":"Kavya was here 18 min ago"}</i></span><span style="font-size:26px">›</span></button>
+  <div class="abs" style="top:728px;left:0;right:0;text-align:center"><span style="text-decoration:underline;text-underline-offset:4px;font-size:20px">Standings</span></div>`;
+}
+function room(o={}) {
+  const s = o.seats||{}, on = o.online ?? ["Rohan","Priya","Meera"], taken = Object.values(s).map(v=>v[0]), left=o.left||[], started=taken.length>0;
+  const g = k => s[k]||[null,""];
+  const table = `<div class="abs" data-table style="left:0;width:var(--tw,100%);top:0;height:330px">
+    ${seat("50%",56,...g("top"))}${seat("18%",128,...g("left"))}${seat("82%",128,...g("right"))}${seat("50%",220,"Asha","")}
+    <div class="abs" style="left:0;right:0;top:182px;text-align:center;line-height:1.1"><b style="font-size:22px;font-weight:600">Your table</b></div></div>`;
+  const people = `<div class="abs people" style="top:334px;left:0;right:0">
+    <div class="h" style="padding:0 20px">Online now <span>${on.length?on.length+" here":""}</span></div>
+    ${on.length?`<div class="hand">${on.filter(n=>!taken.includes(n)).map((n,i)=>card(n,i)).join("")}</div>`:`<div style="padding:10px 20px 16px"><p style="margin:0 0 12px" class="soft">Nobody else is online just now. Leave an invite below, or bring a friend.</p><button class="brush small ink">Share on WhatsApp</button></div>`}
+    <div class="recent"><div class="h" style="margin-bottom:7px">Here recently</div>${["Kavya","Dev","Arjun"].slice(0,on.length?3:3).map(n=>row(n,left.includes(n))).join("")}</div></div>`;
+  return `<button class="round" data-go="home" style="left:12px" aria-label="Back">‹</button><div class="abs" style="top:13px;left:0;right:0;text-align:center;font-size:25px;font-weight:600">Players</div>${table}${people}
+  <div class="foot">${started?`<button class="brush small">Start now, bots fill the rest</button>`:on.length?`<button class="brush small ink">Share a link on WhatsApp</button>`:""}</div>`;
+}
+const call = `<div class="veil"></div><div class="call" role="alertdialog" aria-label="Rohan invited you"><span class="corner k">♠</span><span class="corner b k">♠</span>${ring("Rohan","ask")}<h3>Rohan invites you</h3><p>Quick match · 2 of 4 seated</p><button class="brush" data-go="joined">Sit down</button><button class="text" data-go="home">Not now</button></div>`;
+const away = `<div class="veil"></div><div class="call" role="dialog" aria-label="Rohan left you an invite"><span class="corner">♥</span><span class="corner b">♥</span>${ring("Rohan","on")}<h3>Rohan wanted to play</h3><p>2 hours ago · <span style="color:var(--green);font-weight:600"><span class="pip"></span>online now</span></p><button class="brush" data-go="room">Invite Rohan back</button><button class="text" data-go="home">Close</button></div>`;
+const S = {
+  home: ["1. Start screen", "One new button. It shows real people and opens the table.", () => home()],
+  room: ["2. Who’s here", "Your table on top, online players as cards, then everyone else with when they were last here.", () => room()],
+  asked: ["3. Invite sent", "The card is dealt to a seat. The red ring runs down for 45 seconds. Priya has already sat down.", () => room({ seats:{ right:["Rohan","ask"], top:["Priya","in"] }, left:["Kavya"] })],
+  call: ["4. Invite received", "A card drops onto the table. The same ring shows how long is left.", () => home()+call],
+  away: ["5. Invite left for later", "Shown the next time they open the game, with a one-tap reply.", () => home()+away],
+  wide: ["7. Desktop and phones on their side", "The table on the left, people on the right.", () => room({ seats:{ right:["Rohan","ask"] } })],
+  quiet: ["6. Nobody online", "This will be common at first, so it still offers something to do.", () => room({ online:[] })] };
+const only = new URLSearchParams(location.search).get("only");
+const doc = document.getElementById("doc");
+if (only) { document.body.className="only"; doc.outerHTML = `<div class="phone still ${only==="wide"?"wide":""}">${S[only][2]()}</div>`; }
+else {
+  doc.innerHTML = `<h1>Players online</h1><p>A clickable design for seeing who is online and inviting them, drawn with the game’s own brush rings, cards, seals and colours. The names are made up.</p>
+  <div class="try"><div class="phone live" id="live"></div><div><ol><li>Tap <b>3 players online</b>.</li><li>Tap <b>Rohan</b> or <b>Priya</b>. The card is dealt to an empty seat and the ring starts running down.</li><li>After a moment they sit down.</li><li>Tap <b>Leave invite</b> beside someone who is away.</li></ol><button class="again" data-show="call">Show an invite arriving</button><br><button class="again" data-show="home">Start again</button></div></div>
+  <h2>Every screen</h2><div class="gallery">${Object.entries(S).sort((a,b)=>a[1][0]<b[1][0]?-1:1).map(([k,[t,d,f]])=>`<figure class="${k==="wide"?"full":""}"><div class="phone still ${k==="wide"?"wide":""}" inert>${f()}</div><figcaption><b>${t}</b>${d}</figcaption></figure>`).join("")}</div>`;
+  const live = document.getElementById("live"); let st;
+  const show = k => { if (k==="home") { st={seats:{},left:[]}; live.innerHTML=home(); } else if (k==="room") live.innerHTML=room(st); else if (k==="call") { st={seats:{},left:[]}; live.innerHTML=home()+call; } else if (k==="joined") { st={seats:{top:["Rohan","in"]},left:[]}; live.innerHTML=room(st); } };
+  show("home");
+  document.addEventListener("click", e => {
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.show) return show(b.dataset.show);
+    if (!live.contains(b)) return;
+    if (b.dataset.go) return show(b.dataset.go);
+    if (b.dataset.leave) { st.left.push(b.dataset.leave); return show("room"); }
+    const n = b.dataset.card; if (!n) return;
+    const k = ["right","top","left"].find(k=>!st.seats[k]); if (!k) return;
+    const mine = st, L = live.getBoundingClientRect(), a = b.getBoundingClientRect(), t = live.querySelectorAll("[data-seat]")[{top:0,left:1,right:2}[k]].getBoundingClientRect();
+    const f = b.cloneNode(true); f.className="pc fly"; f.style.cssText += `;left:${a.left-L.left}px;top:${a.top-L.top}px`; live.append(f); b.classList.add("gone");
+    const land = () => { if (st!==mine) return; st.seats[k]=[n,"ask"]; show("room"); setTimeout(()=>{ if (st===mine && live.querySelector("[data-table]")) { st.seats[k]=[n,"in"]; show("room"); } }, 3200); };
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return land();
+    f.animate([{transform:"none"},{transform:`translate(${t.left+t.width/2-a.left-a.width/2}px,${t.top-a.top-40}px) scale(.45) rotate(9deg)`}],{duration:340,easing:"cubic-bezier(.3,.7,.3,1)",fill:"forwards"}).onfinish=land;
+  });
+}
+</script>
+</body>
+</html>

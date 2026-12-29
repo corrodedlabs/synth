@@ -4682,3 +4682,10 @@ html.reduce-motion #invite-paper {
     display: none;
   }
 }
+
+/* The smallest phones have no room for a third row of links over the status line. The start screen has this one too. */
+@media (orientation: portrait) and (max-width: 340px) and (max-height: 600px) {
+  #lobby-players {
+    display: none;
+  }
+}

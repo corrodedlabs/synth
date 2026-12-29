@@ -102,6 +102,18 @@ Set them back to 0 afterwards. The emulator images for Android 13 and older can'
 path: their GPU claims Vulkan 1.3 without its features, so the check sends them to the browser. Use Android
 14 or later. `logcat -s apsis` shows which path a run took, on the `GPU path:` line.
 
+## Who is online, and invites
+
+`core/Players.kt` decides what shows, as `app/src/ui/PlayersScreen.ts` does on the web, and `ui/PlayersScreen.kt` draws it.
+The app is "here" while it is on screen (`GameController.looking`).
+
+An invite that comes while the app is closed is a notification (`InvitePush.kt`), carried by Firebase. That needs
+`android/app/google-services.json`, which only the Firebase project's owner can get (`docs/deployment.md`). Without the
+file the app builds and runs, and the players screen has no switch for notifications. Android's question comes after the
+player presses OK on the note that others can see them, or turns the switch on. To see what a tapped notification does,
+without Firebase:
+`adb shell am start -n com.respawnfi.twentyeight/dev.synth.app.GameActivity --es kind invite --es table "NAME"`.
+
 ## Diagnostics
 
 The app sends a short JSON report to the game server, so problems on phones we don't have can be fixed. A

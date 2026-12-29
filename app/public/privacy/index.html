@@ -27,7 +27,7 @@
   <body>
     <main>
       <h1>Privacy policy</h1>
-      <p class="date">Twenty-Eight, on the web at 28.corrodedlabs.com and on Android. Effective 23 December 2026.</p>
+      <p class="date">Twenty-Eight, on the web at 28.corrodedlabs.com and on Android. Effective 30 December 2026.</p>
 
       <p>
         Twenty-Eight is a card game run by Corroded Labs ("we"). This policy covers the website at
@@ -44,7 +44,32 @@
         <tr><th>Data</th><th>Why</th></tr>
         <tr>
           <td><strong>The display name you choose</strong></td>
-          <td>Shown to the other players at your table and, if you finish matches, on the leaderboard.</td>
+          <td>Shown to the other players at your table and, if you finish matches, on the leaderboard. Also shown in
+            the list of players, described next.</td>
+        </tr>
+        <tr>
+          <td><strong>When you were last here</strong>, and what you're doing in the game: free, at a table, looking
+            for players, in a match or away</td>
+          <td>For the list of players, where anyone who plays can see your name, whether you're here now or roughly
+            how long ago you were, and invite you to a table. The game tells you this when you first see the list.
+            Someone who has been away for 14 days isn't shown. To leave the list, choose <em>Hide me</em>, or switch
+            off <em>Other players can see me</em> on the players screen.</td>
+        </tr>
+        <tr>
+          <td><strong>Who you invited, who you finished matches with, and whom you stopped invites from</strong></td>
+          <td>To deliver invites, to show whom you've played with, and to keep the people you blocked away.</td>
+        </tr>
+        <tr>
+          <td><strong>A notification address for your phone</strong> (a token from Google's Firebase Cloud
+            Messaging) and your clock's difference from UTC. Android app only, and only while invite notifications
+            are on</td>
+          <td>To tell you when someone invites you while you're away, and not at night. Switch off <em>Notify me of
+            invites</em> on the players screen, or the app's notifications in Android's settings, and the token is
+            deleted the next time the app is open.</td>
+        </tr>
+        <tr>
+          <td><strong>How many invites</strong> were sent, accepted, turned down or left each day</td>
+          <td>To learn whether invites help people find a game. These are totals, with no player ID or name.</td>
         </tr>
         <tr>
           <td><strong>A random player ID</strong>, created on your device the first time you play</td>
@@ -105,7 +130,7 @@
       </table>
       <p>
         We don't collect your email address, phone number, contacts, location, photos or advertising ID.
-        The Android app asks only for internet access. Its versions 0.3 to 0.7 give each installation a random ID
+        The Android app asks for internet access and, if you want invites as notifications, to show those. Its versions 0.3 to 0.7 give each installation a random ID
         in error reports, described next.
       </p>
 
@@ -153,7 +178,8 @@
       <p>
         Your display name, player ID and its key, the random letters after your table's name, the match or
         friends' table you're at (so you can go back to it), a match or table you just left, on the web which
-        tab is playing, and your sound, speed, motion and diagnostics settings are saved on your device: in the
+        tab is playing, whether you've been told about the list of players, on Android your notification token, and your
+        sound, speed, motion, notification and diagnostics settings are saved on your device: in the
         browser's local storage on the web, and in the app's private storage on Android.
         The app's data isn't included in Android backups. The website sets no
         cookies.
@@ -172,6 +198,7 @@
         <tr><td><a href="https://www.netlify.com/privacy/">Netlify</a></td><td>Serves the website.</td></tr>
         <tr><td><a href="https://sentry.io/privacy/">Sentry</a></td><td>Receives the <a href="#error-reports">error reports and loading times</a> from the website and the Android app, in the European Union.</td></tr>
         <tr><td><a href="https://policies.google.com/privacy">Google Play</a></td><td>Distributes the Android app, under Google's own policy.</td></tr>
+        <tr><td><a href="https://firebase.google.com/support/privacy">Firebase Cloud Messaging</a> (Google)</td><td>Carries invite notifications to the Android app, while you have them on. It handles your phone's notification token, an ID it gives the installation, and the notification itself: the name of the player inviting you and their table's name.</td></tr>
       </table>
       <p>
         When you invite friends, the app opens your phone's share menu. Whatever you share goes to the app you
@@ -184,7 +211,9 @@
         A match in progress is saved so it survives server restarts (and solo-vs-bot matches can pause for up to
         6 hours if you leave the app), and is removed when the match ends or expires.
         Match results, your name, your matches played and won and the scrambled copy of your key are kept until you ask
-        us to delete them. Diagnostics reports, search timings and unfinished-match summaries are deleted after 30 days. Sentry deletes error reports and
+        us to delete them. The same goes for when you were last here, whom you've played with and whom you stopped invites from. An invite left
+        for someone is deleted after 7 days. Your notification token is kept until you turn notifications off or
+        remove the app. Diagnostics reports, search timings and unfinished-match summaries are deleted after 30 days. Sentry deletes error reports and
         loading times after at most 90 days. Data on your device stays until you
         clear the site's data or uninstall the app.
       </p>

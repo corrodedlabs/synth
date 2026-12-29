@@ -89,6 +89,26 @@ When the only human in a match drops and their grace runs out, the match isn't e
 - A thread (`ensure-pause-sweeper!`) closes the ones whose time is up, and counts each as abandoned.
 - After a restart it goes back into `*paused-matches*`, and no bots are made until the player returns.
 
+### Who is here, and invites
+
+The section "Who is here, and inviting them" in `server.rkt`, with the lists in `storage.rkt` and notifications in
+`push.rkt`.
+
+- **The sender is always the connection's own player.** None of these messages carries an email, and players are named
+  to each other by a `public_id` (`p` and 16 hex digits) that says nothing about their id.
+- **Here** means that an app has said `(watch-players #t)`: it is open and on screen. Someone connected in the background
+  is away. The website and the Android app keep a connection on the start screen for this.
+- **Who is listed:** players with a name who haven't hidden themselves (`list-me`), seen in the last 14 days, 60 at most,
+  and nobody who has blocked the asker or been blocked by them. They are listed by default, and the apps say so once.
+- **A live invite** needs a waiting table of the sender's with a seat free and a player who is available. It lasts
+  `INVITE-SECONDS`. Its clock runs under `*game-custodian*`. Accepting is an ordinary `join-room`.
+- **A left invite** waits up to 7 days for a player who is away, one from each player to each, 10 a day. The apps show it
+  on a card when the player returns, once (`seen-left-invite`).
+- **A notification** goes out with a left invite, if the player's phone has given a token: at most 3 a day for each phone,
+  and none between 23:00 and 08:00 by its clock (the invite still waits). `push!` only queues; one thread sends, so
+  Firebase being slow holds up nobody. A token that Firebase calls unregistered is deleted.
+- **Counts:** `sh /app/rows.sh invites 7` prints how many were sent, accepted and so on by day, linked to nobody.
+
 ### Tables
 
 All are made at the start if they are missing (`+schema+` in `storage.rkt`). A change to them must only add, so that the
@@ -105,6 +125,12 @@ server before can still run on the same file: that is how a release is rolled ba
 | `standings_totals` | those added up: a player's day (UTC), or all time as day -1 | for good |
 | `sessions_daily` | a player who connected on a day, by platform | for good |
 | `match_events_daily` | a day's matches completed and abandoned, by platform | for good |
+| `directory` | a player as others see them: `public_id`, whether listed, when last here | for good |
+| `played_together` | two players who finished a match together | for good |
+| `blocks` | a player who stopped invites from another | for good |
+| `left_invites` | an invite waiting for someone who is away | 7 days |
+| `push_tokens` | where a phone takes notifications, 5 a player at most | until turned off, or Firebase refuses it |
+| `invites_daily` | a day's invites sent, accepted, left and so on, linked to nobody | for good |
 | `searches` | a Play online search, linked to nobody | 30 days |
 | `match_abandonments` | a match that wasn't finished: platform, online or private, target, humans, hand, stage, reason, duration; linked to nobody | 30 days |
 | `reports` | an Android diagnostics report | 30 days, 500 a day at most |
@@ -241,6 +267,13 @@ Every message is one s-expression in a WebSocket text frame. `dispatch` checks w
 | `(get-leaderboard)`: for Android 0.1 to 0.4 | `(leaderboard ((<name> <played> <won>) …))` |
 | `(diagnostics "<json>")`: needs no player | `(done)`, or `(error report-refused)` |
 | `(ops-metrics "<token>")` | `(ops-metrics-ok "<json>")`, or `(error unauthorized)` |
+| `(watch-players #t)`, or `#f` | `(done)`, and the pushes below from then on |
+| `(get-players)` | `(players ((you . ((id . "…") (name . "…" or #f) (listed . #t))) (players . (((id . "…") (name . "…") (status . available) (ago . <seconds>) (together . #t) (invited . #f)) …))))`. `status` is `available`, `at-table`, `searching`, `in-match` or `away` |
+| `(list-me #t)`, or `#f` | `(listed #t)` |
+| `(invite-player "<id>")`, `(leave-invite "<id>")` | `(invite-result "<id>" <word>)`: `sent` or `left`, else why not: `already`, `too-many`, `wait`, `away`, `busy`, `full`, `no-table`, `no-name`, `hidden`, `gone` |
+| `(decline-invite <n>)`, `(seen-left-invite "<id>")` | `(done)` |
+| `(block-player "<id>")` | `(player-blocked "<id>")` |
+| `(push-token "<token>" <minutes from UTC>)`, `(forget-push-token "<token>")` | `(done)` |
 | `(ping)` | `pong` |
 | anything else | `invalid-request` |
 
@@ -257,6 +290,11 @@ Every message is one s-expression in a WebSocket text frame. `dispatch` checks w
 | `(removed-from-room <name>)` | A player the host removed |
 | `(search-status ((found . n) (names . (…)) (members . (…)) (seconds-left . s)))` | Everyone in the search, at each change |
 | `search-cancelled` | A searcher who sat down at a table instead, or whose match couldn't start |
+| `(players-online <n>)` | Everyone who is here: how many others are, when it changes |
+| `(invited ((invite . n) (id . "…") (name . "…") (table . "…") (seated . n) (target . n) (seconds . n)))` | The player invited |
+| `(invite-over <n>)` | The same player, when that invite can't be taken any more |
+| `(invite-answer "<id>" <word>)` | Who invited them: `accepted`, `declined`, `no-answer` or `closed` |
+| `(left-invites (((id . "…") (name . "…") (status . …) (ago . <seconds>)) …))` | A player who comes back to invites left for them |
 | `(hand <email> <cards>)` | That player: four cards, twice a hand |
 | `(turn <seat>)`, `(turn-timer <seat> <seconds>)` | The match: whose turn it is, and how long they have |
 | `(request-bid <lowest>)` | The player whose turn it is |

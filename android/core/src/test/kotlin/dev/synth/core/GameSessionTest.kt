@@ -130,6 +130,12 @@ private class Harness(scope: CoroutineScope, val store: FakeStore = FakeStore())
     override fun cardReturned(reason: String) { cardsReturned.add(reason) }
     override fun connectFailed(reason: String) { connectFailures.add(reason) }
     override fun joinRefused(roomName: String) { refusals.add(roomName) }
+    val playerEvents = mutableListOf<PlayerEvent>()
+    var connections = 0
+    var offlines = 0
+    override fun players(event: PlayerEvent) { playerEvents.add(event) }
+    override fun connected() { connections++ }
+    override fun offline() { offlines++ }
 
     private fun secondsTo(deadline: Long) = ((deadline - System.currentTimeMillis()) / 1000.0).roundToInt()
     override fun updateRequired(minVersion: Int) { updates.add(minVersion) }
@@ -163,6 +169,45 @@ class GameSessionTest {
         h.socket.receive("(room-members \"their table\" (\"g@x\" bot-1 \"$ME\" \"host@x\"))", "(game-started)", MIN_DEAL)
         settle()
         settle(h.profile.dealCompleteMs)
+    }
+
+    // --- who is here ---
+
+    @Test
+    fun `asks about players only once the server knows us`() = runTest {
+        val h = harness()
+        assertFalse(h.session.sendAboutPlayers(PlayerCommand.GetPlayers))
+        h.session.warmStandings("Asha")
+        settle()
+        assertFalse(h.session.sendAboutPlayers(PlayerCommand.GetPlayers))
+        h.socket.receive("user-connected", "(players-online 2)")
+        settle()
+        assertEquals(1, h.connections)
+        assertEquals(listOf<PlayerEvent>(PlayerEvent.PlayersOnline(2)), h.playerEvents)
+        assertTrue(h.session.sendAboutPlayers(PlayerCommand.WatchPlayers(true)))
+        assertEquals("(watch-players #t)", h.socket.sent.last())
+        h.socket.drop()
+        settle()
+        assertEquals(1, h.offlines)
+        assertFalse(h.session.sendAboutPlayers(PlayerCommand.GetPlayers))
+        assertEquals(emptyList(), h.statuses.filter { it.isNotEmpty() })
+    }
+
+    @Test
+    fun `gets up from its own table to sit down at another`() = runTest {
+        val h = harness()
+        h.session.createTable("Asha", 2)
+        settle(CONNECT_BEAT_MS)
+        h.socket.receive("user-connected", "room-created")
+        settle()
+        h.session.standUp()
+        h.session.joinByLink("Asha", "Rohan's table #x1")
+        settle()
+        assertEquals("(join-room \"Rohan's table #x1\" \"$ME\")", h.socket.sent.last())
+        h.socket.receive("(room-members \"Rohan's table #x1\" (\"$ME\" \"rohan@x\"))")
+        settle()
+        assertEquals("Rohan's table #x1", h.state.roomName)
+        assertEquals("Rohan's table #x1", h.store.lobby?.room)
     }
 
     // --- the dealer's shuffle ---

@@ -2,7 +2,11 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
+    id("com.google.gms.google-services") apply false
 }
+
+// Invite notifications need Firebase's file for this app. Without it the app builds and runs, and offers none.
+if (file("google-services.json").exists()) apply(plugin = "com.google.gms.google-services")
 
 // Release signing comes from the environment, so keys never enter the repo: see android/README.md.
 val keystore: String? = System.getenv("SYNTH_KEYSTORE")
@@ -99,6 +103,7 @@ dependencies {
     implementation("com.google.android.play:app-update-ktx:2.1.0") // the start screen's "update" offer
     implementation("com.google.android.play:review-ktx:2.0.2") // native Play in-app review after match wins
     implementation("io.sentry:sentry-android:8.14.0") // JVM, ANR & C17/Vulkan NDK crash capture
+    implementation("com.google.firebase:firebase-messaging:25.0.1") // invites as notifications (InvitePush.kt)
     testImplementation(kotlin("test"))
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
 }

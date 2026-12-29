@@ -145,6 +145,23 @@ you remove it from the toml; prefer keeping one source).
 - Nothing about a player may be sent: `app/src/sentryScrub.ts` takes it out, and the privacy policy
   (`app/public/privacy/index.html`) says so. Change the two together.
 
+### Invite notifications (Firebase)
+
+Off until both halves are in place. Only the project's owner can do these:
+
+1. In the [Firebase console](https://console.firebase.google.com), make a project (Analytics isn't needed) and add an
+   Android app with the package name `com.respawnfi.twentyeight`.
+2. Download its `google-services.json` to `android/app/`. A build without it works, and offers no notifications. The
+   file holds no secret, but restrict its API key to the app in the Google Cloud console.
+3. In the project's settings, under Service accounts, make a new private key. The file is a secret: never commit it.
+4. Give it to the server. This restarts it:
+   `fly secrets set FCM_SERVICE_ACCOUNT="$(cat the-key-file.json)" -a twenty-eight-game`, then delete the file.
+5. Before the release goes out, update the Play Console's Data safety form: other players see the name and activity, and
+   a device ID (the token) goes to the game's server and Google for the app's own working.
+
+To switch them off for everyone, unset the secret. Problems show in the server's log as `notification not sent: …`,
+never with whose it was.
+
 ### Link previews
 
 - **Images:** `app/public/og.jpg` (any link) and `app/public/og-invite.jpg`
@@ -275,6 +292,11 @@ DELETE FROM player_names WHERE player_id = :id;
 DELETE FROM player_keys WHERE player_id = :id;
 DELETE FROM sessions_daily WHERE player_id = :id;
 DELETE FROM players WHERE id = :id;
+DELETE FROM directory WHERE player_id = :id;
+DELETE FROM played_together WHERE :id IN (player_id, other_id);
+DELETE FROM blocks WHERE :id IN (player_id, blocked_id);
+DELETE FROM left_invites WHERE :id IN (from_id, to_id);
+DELETE FROM push_tokens WHERE player_id = :id;
 DELETE FROM matches WHERE instr(members, '-' || :id || '@game.local') > 0;
 DELETE FROM live_matches WHERE instr(snapshot, '-' || :id || '@game.local') > 0;
 COMMIT;

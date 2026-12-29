@@ -58,6 +58,12 @@ holds copies of some rules, only to show things before or without asking; whatev
   back to a match, back to a table, or still connecting), notices over the
   whole page (`#notice`: playing in another tab, no 3D graphics, an error that
   keeps coming back), emote strip + bubbles, help overlay
+- `app/src/ui/PlayersScreen.ts` — who is here, and inviting them: the number on
+  the start screen, the players screen (our own table with the others under it)
+  and the card an invite arrives on. `GameState.watchFromHome` keeps a quiet
+  connection on the start screen for a player with a saved name; it says nothing
+  when it fails and doesn't take the seat from another tab. Android's copy of the
+  decisions is `Players.kt` in `android/core`
 - `app/src/ui/HudModel.ts` — the score, results and lobby seats as plain data,
   without the page; `ScoreHud.ts` draws the score, the bid and the trump from it
 - `app/src/ui/GameFeel.ts` — the effects over the table: seals, ink, the trump's
