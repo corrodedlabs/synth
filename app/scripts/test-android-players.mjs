@@ -1,6 +1,6 @@
 // The phone and a browser find each other on the players screen, through a real server: an invite turned down, a tapped
 // notification, an invite left while the phone's app is in the background and shown on the way back, the invite back,
-// and a match with bots in the empty seats. The phone is driven with real taps over adb. Needs a debug APK installed,
+// another guest made the partner, and a match with bots in the empty seats. The phone is driven with real taps over adb. Needs a debug APK installed,
 // the Vite dev server, and a game server with a new GAME-DB. It clears the app's data on that device:
 //   node scripts/test-android-players.mjs "http://localhost:5179/?port=8088"
 // ADB_SERIAL picks the device and PHONE_SERVER is the server's address from the phone's side.
@@ -91,26 +91,28 @@ const shows = (selector, text, timeout = 15_000) =>
 try {
   adb("shell", "pm", "clear", APP);
   launch();
-  await tap("name-input");
-  input("text", "Asha");
-  await sleep(1_500);
-  // a busy emulator can lose a letter
-  const me = (await find((n) => n.id === "name-input")).text.replace("Your name", "").trim();
+  // a busy emulator can lose a letter, and one that has just started all of them
+  let me = "";
+  for (let tries = 0; me.length < 2 && tries < 4; tries++) {
+    await tap("name-input");
+    await sleep(1_000);
+    input("text", "Asha");
+    await sleep(1_500);
+    me = (await find((n) => n.id === "name-input")).text.replace("Your name", "").replace("Enter your name", "").trim();
+  }
   check(`the phone has a name: ${me}`, me.length > 1);
   input("keyevent", "66");
   check("the start screen counts the others", await says("1 player online"));
-  check("told once that others can see them", await says("Other players can see your name"));
-  shot("1-home");
-  await tap("players-note-ok");
-  await tap("players-button");
-  check("the browser's player is a card", await says("Invite Rohan"));
+    shot("1-home");
+    await tap("players-button");
+  check("the browser's player is on the list", await says("Invite Rohan"));
   shot("2-players");
   input("keyevent", "4");
   check("Back leads to the start screen", (await find((n) => n.id === "play-online")) !== undefined);
 
   await page.click("#players-button");
-  check("the phone shows in the browser", await shows(".pl-card", me));
-  await page.click(`.pl-card[aria-label="Invite ${me}"]`);
+  check("the phone shows in the browser", await shows(".pl-row", me));
+  await page.click(`.pl-invite[aria-label="Invite ${me}"]`);
   check("the invite comes on a card", await says("Rohan invites you"));
   shot("3-invited");
   await tap("invite-other");
@@ -123,9 +125,9 @@ try {
   await tap("invite-dismiss");
 
   adb("shell", "input", "keyevent", "3"); // home
-  check("in the background the phone is away", await shows(".pl-row", me));
-  await page.click(`.pl-row button[aria-label="Leave an invite for ${me}"]`);
-  check("an invite is left", await shows(".pl-left", "Invite left"));
+  check("in the background the phone is away", await shows(".pl-row.away", me));
+  await page.click(`.pl-invite[aria-label="Invite ${me}"]`);
+  check("an invite is left", await shows(".pl-done", "Invited"));
   await page.click("#players-back");
   await shows("#players-button", "online", 2_000);
   launch();
@@ -135,8 +137,21 @@ try {
   check("inviting back reaches the browser", await shows("#invite-title", `${me} invites you`));
   shot("6-asked");
   await page.click("#invite-main");
-  check("who accepts shows at the phone's table", await says("Rohan, at your table"));
+  check("who accepts shows at the phone's table", await says("Rohan, Partner"));
   shot("7-seated");
+  const other = await (await browser.newContext()).newPage();
+  await other.addInitScript(() => localStorage.setItem("game28-player-name", "Meera"));
+  await other.goto(URL_);
+  await other.waitForFunction(() => document.getElementById("players-count")?.textContent.includes("online"));
+  await other.evaluate((name) => window.__game.joinTable(name), await page.evaluate(() => window.__game.state().roomName));
+  check("the second guest plays against us", await says("Meera, Opponent"));
+  await tap("make-partner");
+  check("one tap makes them our partner", (await says("Meera, Partner")) && (await says("Rohan, Opponent")));
+  shot("7-two-guests");
+  await tap("players-back");
+  check("the table's own screen offers it too", (await find((n) => n.id === "make-partner")) !== undefined);
+  shot("7-lobby");
+  await tap("lobby-players");
   adb("shell", "wm", "size", "800x360");
   adb("shell", "wm", "density", "160");
   await sleep(2_500);

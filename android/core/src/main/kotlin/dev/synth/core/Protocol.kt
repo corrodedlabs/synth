@@ -820,6 +820,7 @@ sealed interface ClientCommand {
     data class JoinRoom(val roomName: String, val email: String) : ClientCommand
     data class LeaveRoom(val roomName: String, val email: String) : ClientCommand
     data class KickFromRoom(val roomName: String, val hostEmail: String, val targetEmail: String) : ClientCommand
+    data class MakePartner(val roomName: String, val hostEmail: String, val targetEmail: String) : ClientCommand
     data object GetActiveRooms : ClientCommand
     /** Asked with no user behind it, before an invite link offers to join its table. */
     data class RoomStatus(val roomName: String) : ClientCommand
@@ -876,6 +877,8 @@ fun encodeCommand(command: ClientCommand): String = when (command) {
         message("make-room", SStr(command.hostEmail), SStr(command.roomName), SNum(command.target))
     is ClientCommand.JoinRoom -> message("join-room", SStr(command.roomName), SStr(command.email))
     is ClientCommand.LeaveRoom -> message("leave-room", SStr(command.roomName), SStr(command.email))
+    is ClientCommand.MakePartner ->
+        message("make-partner", SStr(command.roomName), SStr(command.hostEmail), SStr(command.targetEmail))
     is ClientCommand.KickFromRoom ->
         message("kick-from-room", SStr(command.roomName), SStr(command.hostEmail), SStr(command.targetEmail))
     ClientCommand.GetActiveRooms -> message("get-active-rooms")

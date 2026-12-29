@@ -37,6 +37,7 @@ export interface UiCallbacks {
   readonly onStartGame: () => void;
   readonly onLeave: () => void;
   readonly onKick: (member: string) => void;
+  readonly onPartner: (member: string) => void;
   readonly onBid: (bid: number) => void;
   readonly onPass: () => void;
   readonly onTrump: (suit: Suit, cards: ReadonlyArray<{ suit: Suit; box: DOMRect }>) => void;
@@ -987,7 +988,17 @@ export class UiOverlay {
         const label = document.createElement("span");
         label.className = "seat-label";
         label.textContent = tags.join(" · ");
-        item.append(identity, label);
+        item.append(identity);
+        if (tags.length > 0) item.append(label);
+        if (model.isHost && seat.seat !== undefined && (seat.view === 1 || seat.view === 3)) {
+          const partner = document.createElement("button");
+          partner.type = "button";
+          partner.className = "partner-button";
+          partner.textContent = "Make partner";
+          partner.setAttribute("aria-label", `Make ${profile.displayName} your partner`);
+          partner.addEventListener("click", () => this.callbacks.onPartner(member));
+          item.append(partner);
+        }
         // host can remove anyone but themselves
         if (model.isHost && member !== selfEmail) {
           const kick = document.createElement("button");
@@ -1025,7 +1036,7 @@ export class UiOverlay {
     fitNames(this.seatList);
     // the button pressed went with the old list
     if (wasInList) {
-      const next = this.seatList.querySelector<HTMLElement>("button:not(.kick-button):not(:disabled)");
+      const next = this.seatList.querySelector<HTMLElement>("button:not(.kick-button, .partner-button):not(:disabled)");
       (next ?? (full && model.isHost ? this.startGameButton : this.lobbyTitle)).focus({ preventScroll: true });
     }
   }

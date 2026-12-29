@@ -840,6 +840,7 @@
            add-user-to-game-room
            add-bot-to-game-room
            seat-order
+           seat-as-partner!
            room-remove-member!
            room-set-target!
            close-room!
@@ -1065,9 +1066,9 @@
                    members))))))])))
 
 ;; where each member of a room sits: room name -> (email -> seat). A member keeps
-  ;; the seat they took, and anyone who didn't pick one gets the next free seat going
-  ;; round from the host, who sits at 0: 3, then 2, then 1. Started with no choices,
-  ;; that's the order the table has always been seated in.
+  ;; the seat they took. Of those who didn't pick one, the first person to come is the
+  ;; host's partner, across at 2 from the host at 0. A bot leaves that seat to a person
+  ;; for as long as another is free.
   (define *seat-plans* (make-hash))
 
   (define (plan-for name) (hash-ref! *seat-plans* name make-hash))
@@ -1088,13 +1089,36 @@
                     (else #t))))
               arrivals))
     (for ((member unseated))
-      (let ((free (for/first ((seat '(0 3 2 1))
+      (let ((free (for/first ((seat (if (bot-user? member) '(0 3 1 2) '(0 2 3 1)))
                               #:unless (vector-ref seats seat))
                     seat)))
         (when free
           (vector-set! seats free member)
           (hash-set! plan (seat-key member) free))))
     seats)
+
+  ;; member sits across from the host, and whoever sat there takes the seat they leave.
+  ;; Returns the room as it is now, or #f when they are no longer at it.
+  (define (seat-as-partner! room member)
+    (call-with-semaphore
+     *join-lock*
+     (λ ()
+       (let* ((current (hash-ref *game-rooms* (user-email (game-room-host room)) #f))
+              (name (game-room-name room))
+              (members (if (and current (equal? (game-room-name current) name))
+                           (game-room-members current)
+                           '())))
+         (and (memq member members)
+              (let* ((seats (room-seats name members))
+                     (from (for/first ((seat +table-seats+)
+                                       #:when (eq? (vector-ref seats seat) member))
+                             seat))
+                     (partner (vector-ref seats 2))
+                     (plan (plan-for name)))
+                (hash-set! plan (seat-key member) 2)
+                (when (and partner (not (eq? partner member)))
+                  (hash-set! plan (seat-key partner) from))
+                current))))))
 
   ;; for the room-members broadcast: "" marks an empty seat
   (define (room-seat-emails name members)
@@ -2839,6 +2863,31 @@
              (else '(error not-a-member))))))))
     (_ '(error invalid-message))))
 
+;; The host chooses who plays with them, before the match starts.
+(define (make-partner message)
+  (match message
+    ((list _ room-name requester-email target-email)
+     (with-seating-lock
+      (λ ()
+        (match (find-room-by-name room-name)
+          (#f '(error no-such-room))
+          ((and room (game-room host name members _))
+           (cond
+             ((not (email=? (user-email host) requester-email)) '(error not-host))
+             ((email=? requester-email target-email) '(error cannot-partner-host))
+             ;; the host names the target as the host sees them
+             ((findf (λ (m) (email=? (email-for requester-email (user-email m))
+                                     target-email))
+                     members)
+              => (λ (target)
+                   (match (seat-as-partner! room target)
+                     ((game-room _ _ now-at target-points)
+                      (announce-members! name now-at target-points)
+                      'partner-made)
+                     (_ '(error not-a-member)))))
+             (else '(error not-a-member))))))))
+    (_ '(error invalid-message))))
+
 ;; A websocket dropped. Users seated in a running match keep their seat —
 ;; the match gives them a grace window to reconnect (the same email rebinds
 ;; the seat, so a user already rebound to a newer socket is not matched
@@ -3311,12 +3360,18 @@
     (hash-remove! *watchers* connection)
     (presence-changed!)))
 
-(define (players-list id)
+;; Whoever sits at this player's own table shows there, so the list leaves them out.
+(define (players-list id email)
   (define here (players-here))
+  (define table-mates
+    (for*/list ((room (rooms-with-member email)) (mate (game-room-members room)))
+      (email->player-id (user-email mate))))
   (match (player-card id)
     ((list public name listed?)
      `(players ((you . ((id . ,public) (name . ,name) (listed . ,listed?)))
-                (players . ,(map cdr (players-for id here))))))
+                (players . ,(for/list ((entry (players-for id here))
+                                       #:unless (member (car entry) table-mates))
+                              (cdr entry))))))
     ;; they never watched, or there is no database
     (_ '(players ((you . #f) (players . ()))))))
 
@@ -3497,7 +3552,7 @@
   (define id (connection-player-id connection))
   (match message
     ((list 'watch-players (? boolean? here?)) (watch-players! connection here?) '(done))
-    ((list 'get-players) (players-list id))
+    ((list 'get-players) (players-list id (connection-player connection)))
     ((list 'list-me (? boolean? listed?))
      (list-player! id listed?)
      (presence-changed!)
@@ -3538,7 +3593,7 @@
     ((make-room find-match cancel-search play-bots-now rejoin leave-game emote
       put-bid selected-trump card-played turn-seen next-hand replace-with-bot close-game)
      (cadr message))
-    ((join-room leave-room kick-from-room) (caddr message))
+    ((join-room leave-room kick-from-room make-partner) (caddr message))
     (else #f)))
 
 ;; the error for a message this connection may not send, or #f to go ahead
@@ -3813,7 +3868,7 @@
 ;; table, and someone leaving the one they sit at.
 (define (name-table connection message)
   (match message
-    ((list-rest (and type (or 'start-game 'add-bot-to-room 'leave-room 'kick-from-room 'join-room))
+    ((list-rest (and type (or 'start-game 'add-bot-to-room 'leave-room 'kick-from-room 'make-partner 'join-room))
                 name others)
      (define player (or (connection-player connection) ""))
      (define (host? room) (email=? (user-email (game-room-host room)) player))
@@ -3926,6 +3981,7 @@
    (then-push-rooms joined))
   ((leave-room) (then-push-rooms (leave-room message)))
   ((kick-from-room) (then-push-rooms (kick-from-room message)))
+  ((make-partner) (make-partner message))
   ;; tagged so clients can tell the reply apart from other lists
   ((get-active-rooms) `(active-rooms ,(get-active-rooms)))
   ;; needs no user: an invite link asks before its join button shows

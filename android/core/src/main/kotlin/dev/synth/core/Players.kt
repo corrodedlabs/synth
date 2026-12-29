@@ -20,8 +20,8 @@ interface PlayersHost {
     fun say(text: String)
 }
 
-/** An invite of ours that waits for its answer, [from] when and [until] when (epoch ms). */
-data class Asked(val id: String, val name: String, val from: Long, val until: Long)
+/** An invite of ours that waits for its answer. */
+data class Asked(val id: String, val name: String)
 
 /** The card an invite arrives on: one to a table that waits now, or those left while we were away. */
 sealed interface InviteCard {
@@ -57,18 +57,11 @@ data class PlayersView(
     val you: PlayerSelf? = null,
     val loaded: Boolean = false,
     val asked: List<Asked> = emptyList(),
-    /** Who said yes: they show at our table, not among the others, for as long as they are at one. */
-    val joined: Set<String> = emptySet(),
     val status: String = "",
     val card: InviteCard? = null,
 ) {
-    /** Those who are here and not already on their way to our table. */
-    val here: List<PlayerEntry>
-        get() = players.filter { player ->
-            player.status != PlayerStatus.AWAY && asked.none { it.id == player.id } &&
-                !(player.status == PlayerStatus.AT_TABLE && player.id in joined)
-        }
-    val recent: List<PlayerEntry> get() = players.filter { it.status == PlayerStatus.AWAY }
+    /** Those who are here first. Whoever sits at our table isn't among them: the server leaves them out. */
+    val inOrder: List<PlayerEntry> get() = players.sortedBy { it.status == PlayerStatus.AWAY }
 }
 
 fun agoWords(seconds: Int): String {
@@ -102,14 +95,12 @@ fun resultWords(result: String, name: String): String? = when (result) {
     "too-many" -> "That's a lot of invites. Try again later."
     "full" -> "Your table is full."
     "no-name" -> "Choose another name first, so they know who is asking."
-    "hidden" -> "Show yourself to other players first, so they can see who is asking."
     "gone" -> "They can't be invited any more."
     else -> null
 }
 
 /** How often the open players screen asks who is here. */
 const val PLAYERS_REFRESH_MS = 15_000L
-private const val INVITE_MS = 45_000L
 private const val SEATS = 4
 
 /** Not thread-safe, like the session: one thread. [show] gets every change. */
@@ -180,15 +171,17 @@ class Players(
     fun tableChanged(model: GameModel) {
         val wasAtTable = atTable
         val newcomer = wasAtTable && model.members.any { it !in this.model.members }
+        val moved = model.members.size != this.model.members.size
         this.model = model
         val playing = model.phase != GamePhase.FINISHED &&
             (model.seatNames != null || model.online || model.search != null)
         if (playing) {
             close()
-            view = view.copy(asked = emptyList(), joined = emptySet())
+            view = view.copy(asked = emptyList())
             return
         }
         if (atTable) {
+            if (moved) refresh() // the list leaves out who sits here
             if (newcomer && view.open) host.chime()
             val waiting = next
             next = emptyList()
@@ -198,7 +191,7 @@ class Players(
                 model.roomName?.let(host::shareTable)
             }
         } else {
-            view = view.copy(asked = emptyList(), joined = emptySet())
+            view = view.copy(asked = emptyList())
             if (wasAtTable && view.open) close()
         }
         showNext()
@@ -214,7 +207,6 @@ class Players(
                 view = view.copy(players = event.players, you = event.you, loaded = true)
                 inviteBack()
             }
-            is PlayerEvent.Listed -> view = view.copy(you = view.you?.copy(listed = event.listed))
             is PlayerEvent.InviteResult -> {
                 if (event.result != "sent") view = view.copy(asked = view.asked.filter { it.id != event.to })
                 val name = view.players.firstOrNull { it.id == event.to }?.name
@@ -227,10 +219,7 @@ class Players(
             }
             is PlayerEvent.InviteAnswer -> {
                 val asked = view.asked.firstOrNull { it.id == event.id }
-                view = view.copy(
-                    asked = view.asked - setOfNotNull(asked),
-                    joined = if (event.answer == "accepted") view.joined + event.id else view.joined,
-                )
+                view = view.copy(asked = view.asked - setOfNotNull(asked))
                 if (asked != null) tell(resultWords(event.answer, asked.name))
                 refresh()
             }
@@ -249,7 +238,7 @@ class Players(
                 left = event.invites
                 showNext()
             }
-            is PlayerEvent.PlayerBlocked -> view = view.copy(players = view.players.filter { it.id != event.id })
+            is PlayerEvent.Listed, is PlayerEvent.PlayerBlocked -> Unit // nothing here asks for these
         }
     }
 
@@ -266,8 +255,7 @@ class Players(
         }
         if (view.asked.size + model.members.size >= SEATS) return tell("Every seat is taken or asked for.")
         if (!host.send(PlayerCommand.InvitePlayer(player.id))) return tell("Still connecting. Try again.")
-        val from = now()
-        view = view.copy(asked = view.asked + Asked(player.id, player.name, from, from + INVITE_MS))
+        view = view.copy(asked = view.asked + Asked(player.id, player.name))
         host.say("${player.name} is asked to your table.")
     }
 
@@ -282,8 +270,6 @@ class Players(
         sharing = true
         if (first) host.openTable()
     }
-
-    fun list(listed: Boolean): Boolean = host.send(PlayerCommand.ListMe(listed))
 
     /** The card's main button, or its other one. */
     fun answer(yes: Boolean) {
@@ -306,17 +292,6 @@ class Players(
             }
         }
         showNext()
-    }
-
-    /** No more invites from whoever sent the card. */
-    fun block() {
-        val id = when (val card = view.card) {
-            is InviteCard.Live -> card.invite.id
-            is InviteCard.Left -> card.invites[0].id
-            null -> return
-        }
-        host.send(PlayerCommand.BlockPlayer(id))
-        answer(false)
     }
 
     /** The player took the seat a notification or a link brought them to: the invites left for them have done their work. */

@@ -524,6 +524,13 @@ export class GameSession {
     });
   }
 
+  // The server moves them across from us, and whoever sat there to the seat they leave.
+  makePartner(targetEmail: string) {
+    const model = this.callbacks.getModel();
+    if (!this.socket || !model.isHost || model.roomName === null) return;
+    this.socket.send({ _tag: "MakePartner", roomName: model.roomName, hostEmail: this.email, targetEmail });
+  }
+
   addBot(seat?: number) {
     const model = this.callbacks.getModel();
     if (!this.socket || !model.isHost || model.roomName === null || model.members.length >= MAX_PLAYERS) return;

@@ -59,8 +59,8 @@ holds copies of some rules, only to show things before or without asking; whatev
   whole page (`#notice`: playing in another tab, no 3D graphics, an error that
   keeps coming back), emote strip + bubbles, help overlay
 - `app/src/ui/PlayersScreen.ts` — who is here, and inviting them: the number on
-  the start screen, the players screen (our own table with the others under it)
-  and the card an invite arrives on. `GameState.watchFromHome` keeps a quiet
+  the start screen, the players screen (who plays with whom at our table, and a list
+  of the others) and the box an invite arrives in. `GameState.watchFromHome` keeps a quiet
   connection on the start screen for a player with a saved name; it says nothing
   when it fails and doesn't take the seat from another tab. Android's copy of the
   decisions is `Players.kt` in `android/core`

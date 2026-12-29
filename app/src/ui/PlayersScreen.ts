@@ -1,5 +1,5 @@
-// Who is here, and inviting them: the players screen, which is the player's own table with the others under it,
-// and the cards an invite arrives on. The server decides who is shown, who can be asked, and when an invite is
+// Who is here, and inviting them: the players screen, with who plays with whom at the player's table and a list of
+// everyone else under it, and the box an invite arrives in. The server decides who is shown, who can be asked, and when an invite is
 // over; this only draws what it says. The table itself is the ordinary friends' table (GameSession, updateLobby).
 
 import type { GameModel } from "../game/GameModel";
@@ -18,6 +18,7 @@ export interface PlayersHost {
   readonly leaveTable: () => void;
   readonly joinTable: (roomName: string) => void;
   readonly startWithBots: () => void;
+  readonly makePartner: (member: string) => void;
   readonly shareTable: (roomName: string) => void;
   // the name our next table will have
   readonly nextTable: () => string;
@@ -25,12 +26,10 @@ export interface PlayersHost {
   readonly say: (text: string) => void;
 }
 
-const TOLD_KEY = "game28-players-told";
 const REFRESH_MS = 15_000;
-// the seats in the order the server fills them, from ours: left, across, right
-const GUEST_VIEWS = [3, 2, 1] as const;
-const SUITS = ["♠", "♥", "♣", "♦"];
-const TURNS = [0, 40, -30, 70, 10, -50];
+// the seats in the order the server gives them to people: our partner's, then the others'
+const GUEST_VIEWS = [2, 3, 1] as const;
+const ROLES = ["", "Opponent", "Partner", "Opponent"] as const;
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
 
@@ -76,8 +75,6 @@ export function resultWords(result: string, name: string): string | null {
       return "Your table is full.";
     case "no-name":
       return "Choose another name first, so they know who is asking.";
-    case "hidden":
-      return "Show yourself to other players first, so they can see who is asking.";
     case "gone":
       return "They can't be invited any more.";
     default:
@@ -85,9 +82,10 @@ export function resultWords(result: string, name: string): string | null {
   }
 }
 
-function accentOf(id: string): string {
+// the same for a name wherever it shows
+function accentOf(name: string): string {
   let hash = 0;
-  for (const character of id) hash = (hash * 31 + character.charCodeAt(0)) >>> 0;
+  for (const character of name) hash = (hash * 31 + character.charCodeAt(0)) >>> 0;
   return ["var(--red)", "var(--indigo)", "var(--green)", "var(--ink)"][hash % 4];
 }
 
@@ -105,27 +103,17 @@ function button(className: string, text: string, press: () => void): HTMLButtonE
   return made;
 }
 
-// A brush ring with their initial in it.
-function ring(id: string, name: string, state: "on" | "off" = "on"): HTMLElement {
-  const made = tag("span", `pl-ring ${state}`, name ? monogram(name) : "");
+// A disc with their initial in it.
+function disc(name: string): HTMLElement {
+  const made = tag("span", "pl-disc", name ? monogram(name) : "");
   made.setAttribute("aria-hidden", "true");
-  made.style.setProperty("--who", accentOf(id));
-  made.style.setProperty("--rot", `${TURNS[(id.charCodeAt(1) || 0) % TURNS.length]}deg`);
+  made.style.setProperty("--who", accentOf(name));
   return made;
-}
-
-// The ring runs down until this moment (Date.now()).
-function runDown(on: HTMLElement, from: number, until: number) {
-  on.classList.add("ask");
-  on.style.animationDuration = `${until - from}ms`;
-  on.style.animationDelay = `${Math.min(0, from - Date.now())}ms`;
 }
 
 interface Asked {
   readonly id: string;
   readonly name: string;
-  readonly from: number;
-  readonly until: number;
 }
 
 type Card =
@@ -135,14 +123,11 @@ type Card =
 export class PlayersScreen {
   private panel = element("players-panel");
   private homeButton = element("players-button");
-  private note = element("players-note");
   private cardLayer = element("invite-card");
   private players: readonly PlayerEntry[] = [];
-  private you: { readonly id: string; readonly name: string | null; readonly listed: boolean } | null = null;
+  private you: { readonly name: string | null } | null = null;
   private loaded = false;
   private asked: Asked[] = [];
-  // who said yes: they show at our table, not among the others, for as long as they are at one
-  private joined = new Set<string>();
   // to invite as soon as our table is open
   private next: PlayerEntry[] = [];
   private model: GameModel | null = null;
@@ -166,16 +151,8 @@ export class PlayersScreen {
       host.shareTable(this.model?.roomName ?? host.nextTable());
       if (!this.atTable()) host.openTable();
     });
-    element("players-listed").addEventListener("click", () => this.list(!(this.you?.listed ?? true)));
-    element("players-note-hide").addEventListener("click", () => {
-      this.list(false);
-      this.told();
-      host.say("Other players can't see you now.");
-    });
-    element("players-note-ok").addEventListener("click", () => this.told());
     element("invite-main").addEventListener("click", () => this.answer(true));
     element("invite-other").addEventListener("click", () => this.answer(false));
-    element("invite-block").addEventListener("click", () => this.block());
     this.drawHome();
   }
 
@@ -199,7 +176,6 @@ export class PlayersScreen {
 
   open() {
     if (!this.host.requireName()) return;
-    this.told();
     this.status("");
     this.panel.classList.remove("hidden");
     this.host.connect();
@@ -221,7 +197,6 @@ export class PlayersScreen {
     this.live = [];
     if (this.card?.kind === "live") this.showCard(null);
     if (this.isOpen()) this.refresh();
-    if (!this.wasTold()) this.note.classList.remove("hidden");
   }
 
   // no connection: nothing we know is still true
@@ -246,6 +221,7 @@ export class PlayersScreen {
       return;
     }
     if (this.atTable()) {
+      if (!wasAtTable || model.members.length !== before.size) this.refresh(); // the list leaves out who sits here
       const newcomer = wasAtTable && model.members.find((member) => !before.has(member));
       if (newcomer && this.isOpen()) this.host.chime();
       const waiting = this.next;
@@ -253,7 +229,6 @@ export class PlayersScreen {
       for (const player of waiting) this.invite(player);
     } else {
       this.asked = [];
-      this.joined.clear();
       if (wasAtTable && this.isOpen()) this.close();
     }
     this.draw();
@@ -274,10 +249,6 @@ export class PlayersScreen {
         this.inviteBack();
         this.draw();
         break;
-      case "Listed":
-        if (this.you) this.you = { ...this.you, listed: event.listed };
-        this.draw();
-        break;
       case "InviteResult": {
         if (event.result !== "sent") this.asked = this.asked.filter((asked) => asked.id !== event.to);
         const player = this.players.find((entry) => entry.id === event.to);
@@ -293,7 +264,6 @@ export class PlayersScreen {
       case "InviteAnswer": {
         const asked = this.asked.find((entry) => entry.id === event.id);
         this.asked = this.asked.filter((entry) => entry.id !== event.id);
-        if (event.answer === "accepted") this.joined.add(event.id);
         if (asked) this.tell(resultWords(event.answer, asked.name));
         this.refresh();
         this.draw();
@@ -313,10 +283,6 @@ export class PlayersScreen {
       case "LeftInvites":
         this.left = event.invites;
         this.showNext();
-        break;
-      case "PlayerBlocked":
-        this.players = this.players.filter((entry) => entry.id !== event.id);
-        this.draw();
         break;
     }
   }
@@ -343,18 +309,13 @@ export class PlayersScreen {
       return this.tell("Every seat is taken or asked for.");
     }
     if (!this.host.send({ _tag: "InvitePlayer", to: player.id })) return this.tell("Still connecting. Try again.");
-    const now = Date.now();
-    this.asked.push({ id: player.id, name: player.name, from: now, until: now + 45_000 });
+    this.asked.push({ id: player.id, name: player.name });
     this.host.say(`${player.name} is asked to your table.`);
     this.draw();
   }
 
   private leave(player: { readonly id: string }) {
     if (!this.host.send({ _tag: "LeaveInvite", to: player.id })) this.tell("Still connecting. Try again.");
-  }
-
-  private list(listed: boolean) {
-    this.host.send({ _tag: "ListMe", listed });
   }
 
   private answer(yes: boolean) {
@@ -375,13 +336,6 @@ export class PlayersScreen {
       return;
     }
     this.showNext();
-  }
-
-  private block() {
-    const { card } = this;
-    const id = card?.kind === "live" ? card.invite.id : card?.invites[0]?.id;
-    if (id) this.host.send({ _tag: "BlockPlayer", id });
-    this.answer(false);
   }
 
   // "Invite Rohan back": to our table when they are here, and otherwise an invite left for them
@@ -405,35 +359,17 @@ export class PlayersScreen {
     if (text) this.status(text);
   }
 
-  private wasTold(): boolean {
-    try {
-      return localStorage.getItem(TOLD_KEY) !== null;
-    } catch {
-      return !this.note.isConnected;
-    }
-  }
-
-  private told() {
-    this.note.classList.add("hidden");
-    try {
-      localStorage.setItem(TOLD_KEY, "1");
-    } catch {
-      // told again next time
-    }
-  }
-
   private drawHome() {
     const some = (this.online ?? 0) > 0;
     this.homeButton.classList.toggle("someone", some);
     element("players-count").textContent = !some
-      ? "See who plays"
+      ? "Invite players"
       : this.online === 1 ? "1 player online" : `${this.online} players online`;
-    element("players-offer").textContent = some ? "Invite someone to your table" : "Invite them, now or for later";
   }
 
   private draw() {
     if (!this.isOpen()) return;
-    const state = JSON.stringify([this.players, this.you, this.asked, [...this.joined], this.loaded, this.model?.members, this.model?.lobbySeats,
+    const state = JSON.stringify([this.players, this.you, this.asked, this.loaded, this.model?.members, this.model?.lobbySeats,
       this.model?.lobbyAway, this.model?.isHost, this.model?.phase, this.next.map((entry) => entry.id)]);
     if (state === this.drawn) return;
     this.drawn = state;
@@ -446,96 +382,87 @@ export class PlayersScreen {
     }
   }
 
+  // Us and our partner, against the other two.
   private drawTable() {
     const { model } = this;
     const members = this.atTable() && model ? model.members : [];
     const seats = members.length > 0 && model ? lobbySeats(members, this.self, model.lobbySeats) : [];
-    const free = GUEST_VIEWS.filter((view) => !seats.some((seat) => seat.view === view && seat.member !== null));
+    const memberAt = (view: number) => seats.find((seat) => seat.view === view)?.member ?? null;
+    const free = GUEST_VIEWS.filter((view) => memberAt(view) === null);
     const waiting = new Map(this.asked.map((asked, index) => [free[index], asked]));
-    const list = element("players-seats");
-    list.replaceChildren(
-      ...[0, 1, 2, 3].map((view) => {
-        const item = tag("li", `pl-seat pl-seat-${view}`);
-        const member = seats.find((seat) => seat.view === view)?.member ?? null;
-        const asked = waiting.get(view as 1 | 2 | 3);
+    element("players-seats").replaceChildren(
+      ...([0, ...GUEST_VIEWS] as const).map((view) => {
+        const item = tag("li", "pl-seat");
+        const add = (mark: HTMLElement, name: string, under: string) =>
+          item.append(mark, tag("b", "pl-name", name), tag("span", "pl-under", under));
+        const member = memberAt(view);
+        const asked = view === 0 ? undefined : waiting.get(view);
         if (view === 0) {
           const name = this.you?.name ?? (members.length > 0 ? playerProfile(this.self, members).displayName : "");
-          item.append(ring("pyou", name || "You"), tag("b", "pl-name", "You"));
+          add(disc(name || "You"), "You", "");
         } else if (member !== null) {
           const profile = playerProfile(member, members);
-          const mark = ring(member, profile.displayName);
+          const mark = disc(profile.displayName);
           if (profile.isBot) mark.textContent = profile.avatar;
-          mark.append(tag("span", "pl-seal", "In"));
           const away = model?.lobbyAway?.includes(member) ?? false;
-          item.append(mark, tag("b", "pl-name", profile.displayName), tag("i", "", away ? "away" : "at your table"));
+          add(mark, profile.displayName, away ? "Away" : ROLES[view]);
+          if (view !== 2 && model?.isHost && model.lobbySeats) {
+            const move = button("pl-link", "Make partner", () => this.host.makePartner(member));
+            move.setAttribute("aria-label", `Make ${profile.displayName} your partner`);
+            item.append(move);
+          }
         } else if (asked) {
-          const mark = ring(asked.id, asked.name);
-          runDown(mark, asked.from, asked.until);
-          item.append(mark, tag("b", "pl-name", asked.name), tag("i", "pl-asked", "asked…"));
+          const mark = disc(asked.name);
+          mark.classList.add("asked");
+          add(mark, asked.name, "Asked…");
         } else {
-          item.append(ring("pempty", "", "off"), tag("i", "", "empty seat"));
+          const mark = disc("");
+          mark.classList.add("empty");
+          item.append(mark, tag("span", "pl-under", ROLES[view]));
+          item.setAttribute("aria-label", `${ROLES[view]}: empty seat`);
         }
         return item;
       })
     );
     const guests = members.length > 1;
     element("players-start").classList.toggle("hidden", !(guests && model?.isHost));
-    element("players-start").textContent = members.length >= 4 ? "Start game" : "Start now, bots fill the rest";
+    element("players-start").textContent = members.length >= 4 ? "Start game" : "Start with bots";
     element("players-share").classList.toggle("hidden", members.length >= 4);
     element("players-share").classList.toggle("pl-quiet", guests);
   }
 
+  // Everyone who isn't at our table: those who are here first, as the server sends them.
   private drawPeople() {
-    const seated = new Set(this.asked.map((asked) => asked.id));
-    const here = this.players.filter((player) => player.status !== "away" && !seated.has(player.id) && !(player.status === "at-table" && this.joined.has(player.id)));
-    const recent = this.players.filter((player) => player.status === "away");
-    const total = this.players.length - recent.length;
-    element("players-here-count").textContent = total > 0 ? `${total} here` : "";
+    const here = this.players.filter((player) => player.status !== "away");
+    const away = this.players.filter((player) => player.status === "away");
     element("players-nobody").textContent = !this.loaded
       ? "Looking around…"
-      : total > 0 ? "" : "Nobody else is online just now. Leave an invite below, or bring a friend.";
-    element("players-here").replaceChildren(
-      ...here.map((player, index) => {
+      : this.players.length > 0 ? "" : "Nobody else is online. Share a link to bring a friend.";
+    element("players-list").replaceChildren(
+      ...[...here, ...away].map((player) => {
+        const isAway = player.status === "away";
         const busy = BUSY[player.status];
-        const item = tag("li", "");
-        const card = button("pl-card", "", () => this.invite(player));
-        card.disabled = busy !== undefined;
-        card.dataset.player = player.id;
-        card.setAttribute("aria-label", busy ? `${player.name}. ${busy}` : `Invite ${player.name}`);
-        const suit = tag("span", `pl-suit${index % 2 ? " red" : ""}`, SUITS[index % 4] + "\uFE0E");
-        card.append(suit, ring(player.id, player.name), tag("b", "pl-name", player.name));
-        card.append(busy ? tag("i", "pl-busy", busy) : tag("span", "pl-do", "Invite"));
-        item.append(card);
-        return item;
-      })
-    );
-    element("players-recent-title").classList.toggle("hidden", recent.length === 0);
-    element("players-recent").replaceChildren(
-      ...recent.map((player) => {
-        const item = tag("li", "pl-row");
+        const asked = this.asked.some((entry) => entry.id === player.id) || this.next.some((entry) => entry.id === player.id);
+        const item = tag("li", `pl-row${isAway ? " away" : ""}`);
         const who = tag("span", "pl-who");
-        who.append(
-          tag("b", "pl-name", player.name),
-          tag("i", "", agoWords(player.ago) + (player.together ? " · Played together" : ""))
-        );
-        item.append(ring(player.id, player.name, "off"), who);
-        if (player.invited) item.append(tag("span", "pl-left", "Invite left"));
-        else {
-          const leave = button("pl-link", "Leave invite", () => this.leave(player));
-          leave.dataset.player = player.id;
-          leave.setAttribute("aria-label", `Leave an invite for ${player.name}`);
-          item.append(leave);
+        const doing = isAway
+          ? player.invited ? "Will see it next time" : `Here ${agoWords(player.ago)}`
+          : busy ?? "Online";
+        who.append(tag("b", "pl-name", player.name), tag("span", `pl-under${isAway || busy ? "" : " online"}`, doing));
+        item.append(disc(player.name), who);
+        if (asked || (isAway && player.invited)) item.append(tag("span", "pl-done", asked ? "Asked…" : "Invited"));
+        else if (!busy) {
+          const ask = button("pl-invite", "Invite", () => (isAway ? this.leave(player) : this.invite(player)));
+          ask.dataset.player = player.id;
+          ask.setAttribute("aria-label", `Invite ${player.name}`);
+          item.append(ask);
         }
         return item;
       })
     );
-    const listed = this.you?.listed ?? true;
-    const toggle = element("players-listed");
-    toggle.setAttribute("aria-checked", String(listed));
-    toggle.textContent = listed ? "Other players can see me: on" : "Other players can see me: off";
   }
 
-  // --- the card an invite arrives on ---
+  // --- the box an invite arrives in ---
 
   // A live invite can come anywhere outside a match. The ones left for us wait for the start screen.
   private showNext() {
@@ -559,9 +486,6 @@ export class PlayersScreen {
     const live = card.kind === "live";
     const first = live ? card.invite : card.invites[0];
     const others = live ? 0 : card.invites.length - 1;
-    const mark = ring(first.id, first.name);
-    if (live) runDown(mark, card.from, card.from + card.invite.seconds * 1000);
-    element("invite-ring").replaceChildren(mark);
     const title = live
       ? `${first.name} invites you`
       : others === 0 ? `${first.name} wanted to play`
@@ -571,10 +495,8 @@ export class PlayersScreen {
       : agoWords(card.invites[0].ago) + (card.invites[0].status === "away" ? "" : " · online now");
     element("invite-title").textContent = title;
     element("invite-detail").textContent = detail;
-    element("invite-main").textContent = live ? "Sit down" : others === 0 ? `Invite ${inSentence(first.name)} back` : "See who's here";
+    element("invite-main").textContent = live ? "Join" : others === 0 ? `Invite ${inSentence(first.name)} back` : "See who's here";
     element("invite-other").textContent = live ? "Not now" : "Close";
-    element("invite-block").textContent = `Stop invites from ${inSentence(first.name)}`;
-    element("invite-block").classList.toggle("hidden", others > 0);
     this.host.chime();
     this.host.say(`${title}. ${detail}.`);
   }

@@ -43,7 +43,7 @@ class InvitePush(private val app: Context, private val store: PrefsStore) {
     val state: InviteNotices
         get() = when {
             !available -> InviteNotices.UNAVAILABLE
-            store.inviteNotices && store.playersTold && allowed -> InviteNotices.ON
+            allowed -> InviteNotices.ON
             else -> InviteNotices.OFF
         }
 

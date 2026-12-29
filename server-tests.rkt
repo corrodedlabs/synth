@@ -290,6 +290,42 @@
      (sleep 0.5)
      (stop))
 
+   (test-case "the first to come is the host's partner, and the host may choose another"
+     (define stop (start-service test-port))
+     (define host (join 'pair-host))
+     (define guest (join 'pair-guest))
+     (define third (join 'pair-third))
+     (define (seats count)
+       (map (λ (email) (car (regexp-match #rx"^(?:pair-)?[a-z]*" (format "~a" email))))
+            (list-ref (until host (λ (m) (and ((tagged 'room-members) m) (= (length m) 5)
+                                              (= (length (caddr m)) count))))
+                      4)))
+     (check-equal? (ask host '(make-room pair-host pair-room)) 'room-created)
+     (send host '(add-bot-to-room pair-room))
+     (check-equal? (seats 2) '("pair-host" "" "" "bot") "a bot leaves the partner's seat free")
+     (check-equal? (ask guest '(join-room pair-room pair-guest)) 'room-joined)
+     (check-equal? (seats 3) '("pair-host" "" "pair-guest" "bot"))
+     (check-equal? (ask third '(join-room pair-room pair-third)) 'room-joined)
+     (check-equal? (seats 4) '("pair-host" "pair-third" "pair-guest" "bot"))
+
+     (define (partner! c who whom) (ask c `(make-partner pair-room ,who ,(public-email whom))))
+     (check-equal? (partner! guest 'pair-guest 'pair-third) '(error not-host))
+     (check-equal? (partner! guest 'pair-host 'pair-third) '(error not-your-player))
+     (check-equal? (ask host '(make-partner pair-room pair-host pair-host)) '(error cannot-partner-host))
+     (check-equal? (partner! host 'pair-host 'nobody) '(error not-a-member))
+     (send host `(make-partner pair-room pair-host ,(public-email 'pair-third)))
+     (check-equal? (seats 4) '("pair-host" "pair-guest" "pair-third" "bot") "the two change places")
+     (send host `(make-partner pair-room pair-host ,(public-email 'pair-third)))
+     (check-equal? (seats 4) '("pair-host" "pair-guest" "pair-third" "bot") "asking again changes nothing")
+     ;; into an empty seat
+     (check-equal? (ask third '(leave-room pair-room pair-third)) 'room-left)
+     (check-equal? (seats 3) '("pair-host" "pair-guest" "" "bot"))
+     (send host `(make-partner pair-room pair-host ,(public-email 'pair-guest)))
+     (check-equal? (seats 3) '("pair-host" "" "pair-guest" "bot"))
+     (for-each ws-close! (list host guest third))
+     (sleep 0.5)
+     (stop))
+
    (test-case "a table that closes takes its seating with it"
      (define stop (start-service test-port))
      (define host (join 'plan-host))
@@ -297,7 +333,7 @@
      (check-equal? (ask host '(make-room plan-host plan-room)) 'room-created)
      (check-equal? (ask guest '(join-room plan-room plan-guest)) 'room-joined)
      (check-equal? (ask host '(leave-room plan-room plan-host)) 'room-left)
-     ;; the guest had seat 3; at a table of their own they are the host, at 0
+     ;; the guest had seat 2; at a table of their own they are the host, at 0
      (check-equal? (ask guest '(make-room plan-guest plan-room)) 'room-created)
      (send guest '(add-bot-to-room plan-room 1))
      (match-define (list _ _ _ _ (list first-seat _ ...))
@@ -853,6 +889,7 @@
        (check-equal? (ask ben '(join-room "Ann's table #p1" "ben-pla2@game.local")) 'room-joined)
        (check-equal? (last (until ann (tagged 'invite-answer))) 'accepted)
        (check-equal? (status cat "Ann") 'at-table)
+       (check-false (hash-has-key? (people ann) "Ben") "he shows at her table, so not on the list too")
        (check-equal? (ask cat '(make-room "cat-pla3@game.local" "Cat's table #p2")) 'room-created)
        (check-equal? (invite cat "Ann") 'busy)
 

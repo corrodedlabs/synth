@@ -448,6 +448,8 @@ describe("encodeCommand", () => {
         targetEmail: "bot-1",
       })
     ).toBe('(kick-from-room "a\'s table" "a@x" "bot-1")');
+    expect(encodeCommand({ _tag: "MakePartner", roomName: "a's table", hostEmail: "a@x", targetEmail: "b@x" }))
+      .toBe('(make-partner "a\'s table" "a@x" "b@x")');
     expect(encodeCommand({ _tag: "GetActiveRooms" })).toBe("(get-active-rooms)");
     expect(encodeCommand({ _tag: "Ping" })).toBe("(ping)");
     expect(encodeCommand({ _tag: "TurnSeen", email: "a@x" })).toBe('(turn-seen "a@x")');

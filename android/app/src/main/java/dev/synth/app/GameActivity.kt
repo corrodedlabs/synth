@@ -9,7 +9,6 @@ import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
-import android.provider.Settings
 import android.util.Log
 import android.view.KeyEvent
 import android.view.View
@@ -312,15 +311,11 @@ class GameActivity : SDLActivity(), LifecycleOwner, SavedStateRegistryOwner {
         if (gpuProblem != null) inviteRoom = table else controller.offerJoin(table)
     }
 
-    /** Android asks once or twice, and from Android 13. After that, and before 13, only its settings can turn them on. */
+    /** Android asks from version 13. Before that its settings alone decide, and notifications are on to begin with. */
     private fun askForNotices() {
-        val permission = Manifest.permission.POST_NOTIFICATIONS
-        if (Build.VERSION.SDK_INT >= 33 && (!controller.noticesAsked || shouldShowRequestPermissionRationale(permission))) {
-            controller.noticesAsked = true
-            requestPermissions(arrayOf(permission), NOTICES_REQUEST)
-        } else {
-            startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
-        }
+        if (Build.VERSION.SDK_INT < 33) return
+        controller.noticesAsked = true
+        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTICES_REQUEST)
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {

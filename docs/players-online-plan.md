@@ -3,8 +3,7 @@
 Written 30 December 2026. Status: **built on `feat/players-online`, not yet live.** Firebase still has to be set up for
 notifications (`deployment.md`, "Invite notifications").
 
-**Design:** open [`reports/players-online-2026-12-30/index.html`](reports/players-online-2026-12-30/index.html)
-in a browser. The first phone is clickable.
+**Design:** [`reports/players-online-built-2026-12-30.html`](reports/players-online-built-2026-12-30.html), with screenshots.
 
 ## Short summary
 
@@ -19,23 +18,9 @@ in a browser. The first phone is clickable.
 
 ## The design
 
-The players screen is your table. Online players are cards, and inviting one deals the card to an empty seat. The
-brush ring round the seat runs down for the 45 seconds the invite lasts.
-
-| Start screen | Who's here | Invite sent |
-|---|---|---|
-| ![Start screen with a 3 players online button](reports/players-online-2026-12-30/shots/home.png) | ![Players as cards under an empty table](reports/players-online-2026-12-30/shots/room.png) | ![One player seated and one asked](reports/players-online-2026-12-30/shots/asked.png) |
-
-| Invite received | Invite left for later | Nobody online |
-|---|---|---|
-| ![An invite as a card with Sit down and Not now](reports/players-online-2026-12-30/shots/call.png) | ![Rohan wanted to play, 2 hours ago](reports/players-online-2026-12-30/shots/away.png) | ![Share on WhatsApp and leave an invite](reports/players-online-2026-12-30/shots/quiet.png) |
-
-Desktop, and phones on their side:
-
-![The table on the left and the players on the right](reports/players-online-2026-12-30/shots/wide.png)
-
-It reuses the game's brush rings, dashed cards, red buttons, colours and Cormorant Garamond. The version on the branch
-is a plain list in a system font.
+The first design, with brush rings and dealt cards, was built and then dropped as hard to use. What is built now is
+plain: your side and the other side at the top, one list of players with an Invite button each, and one button at the
+foot. Screenshots: [`reports/players-online-built-2026-12-30.html`](reports/players-online-built-2026-12-30.html).
 
 ## How it works
 
@@ -44,8 +29,8 @@ is a plain list in a system font.
 2. **Free players** get an Invite button. **Busy players** show "In a match". **Everyone else** shows how long ago they
    were here.
 3. Inviting opens a table for you, if you have none, and sends the invite. It lasts 45 seconds.
-4. The other player taps **Sit down** and joins. If the table fills or closes first, the invite goes away.
-5. **Leave invite** is for people who are away. They see it the next time they open the game, and can invite you back.
+4. The other player taps **Join**. The first to come is your partner; **Make partner** on anyone else swaps the two. If the table fills or closes first, the invite goes away.
+5. **Invite** works for people who are away too. They see it the next time they open the game, and can invite you back.
 
 6. If they have the Android app with notifications on, their phone tells them too. A tap brings them to your table if
    you are still waiting at it.
@@ -56,7 +41,7 @@ is a plain list in a system font.
 |---|---|
 | Who is here, last here, invites, left invites, blocking, limits | `server.rkt`, `storage.rkt` |
 | Notifications: 3 a day for each phone, none from 23:00 to 08:00 | `push.rkt` |
-| Website: the design above. Invites on cards only, no browser notifications | `app/src/ui/PlayersScreen.ts` |
+| Website. Invites show in the game only, no browser notifications | `app/src/ui/PlayersScreen.ts` |
 | Android: the same screens, and notifications | `Players.kt`, `PlayersScreen.kt`, `InvitePush.kt` |
 | Privacy policy | `app/public/privacy/index.html` |
 
@@ -67,8 +52,8 @@ Players on older Android versions show as away, because those versions don't say
 | Risk | What we do |
 |---|---|
 | The list looks empty | Show recent players and WhatsApp sharing. Never show bots as people |
-| Existing players never agreed to be listed (71 have names saved) | List a player only after they open the new version, and tell them once, with a switch to hide |
-| Rude names or pestering | Block, invite limits, and later a word filter on names. Check Google Play's rules on user content before release |
+| Existing players never agreed to be listed (71 have names saved) | List a player only after they open the new version. The privacy policy says so; there is no switch to hide |
+| Rude names or pestering | Invite limits, and later a word filter on names. Blocking is in the server but has no button. Check Google Play's rules on user content before release |
 | Being watched | Rough times only ("18 min ago", "2 days ago"), and nobody listed after 14 days away |
 
 ## How we'll know it works
@@ -83,7 +68,8 @@ The goals are starting guesses. Count invites with no names or player IDs, like 
 
 ## Decisions, 30 December 2026
 
-1. **People are listed by default**, with a one-time notice and a switch to hide.
+1. **People are listed by default.** The one-time notice, the switch to hide and "Stop invites from" were taken out
+   again the same day, to keep the screens simple.
 2. **Everyone can see everyone**, for now.
 3. **Left invites and notifications are in the first release**: a card when the player opens the game, and a push
    notification while they are away.

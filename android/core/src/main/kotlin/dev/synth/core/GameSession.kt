@@ -683,6 +683,14 @@ class GameSession(
         send(ClientCommand.KickFromRoom(room, email, targetEmail))
     }
 
+    /** The server moves them across from us, and whoever sat there to the seat they leave. */
+    fun makePartner(targetEmail: String) {
+        val model = callbacks.getModel()
+        val room = model.roomName
+        if (socket == null || !model.isHost || room == null) return
+        send(ClientCommand.MakePartner(room, email, targetEmail))
+    }
+
     fun addBot(seat: Int? = null) {
         val model = callbacks.getModel()
         val room = model.roomName

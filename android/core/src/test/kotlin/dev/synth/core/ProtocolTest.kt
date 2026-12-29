@@ -295,6 +295,10 @@ class ProtocolTest {
             "(kick-from-room \"a's table\" \"a@x\" \"bot-1\")",
             encodeCommand(ClientCommand.KickFromRoom("a's table", "a@x", "bot-1")),
         )
+        assertEquals(
+            "(make-partner \"a's table\" \"a@x\" \"b@x\")",
+            encodeCommand(ClientCommand.MakePartner("a's table", "a@x", "b@x")),
+        )
         assertEquals("(get-active-rooms)", encodeCommand(ClientCommand.GetActiveRooms))
         assertEquals("(ping)", encodeCommand(ClientCommand.Ping))
         assertEquals("(turn-seen \"a@x\")", encodeCommand(ClientCommand.TurnSeen("a@x")))

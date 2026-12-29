@@ -985,6 +985,7 @@ export type ClientCommand =
       readonly hostEmail: string;
       readonly targetEmail: string;
     }
+  | { readonly _tag: "MakePartner"; readonly roomName: string; readonly hostEmail: string; readonly targetEmail: string }
   | { readonly _tag: "GetActiveRooms" }
   | { readonly _tag: "RoomStatus"; readonly roomName: string }
   | { readonly _tag: "Ping" }
@@ -1046,6 +1047,8 @@ export function encodeCommand(command: ClientCommand): string {
         command.hostEmail,
         command.targetEmail,
       ]);
+    case "MakePartner":
+      return writeSExpr([sym("make-partner"), command.roomName, command.hostEmail, command.targetEmail]);
     case "GetActiveRooms":
       return writeSExpr([sym("get-active-rooms")]);
     case "RoomStatus":

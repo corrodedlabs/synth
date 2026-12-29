@@ -429,7 +429,6 @@ private fun StartScreen(
                             controller.openPlayers(name)
                         }
                     }
-                    if (!controller.playersTold && controller.playersView.online != null && isRealName(name)) PlayersNote(controller, width)
                 }
                 Spacer(Modifier.size(linkGap))
                 Row(
@@ -766,7 +765,7 @@ private fun SearchScreen(controller: GameController, typedName: String, found: B
                     seat.member?.let { playerProfile(it).copy(displayName = name, avatar = initial(name)) }
                         ?: playerProfile(name)
                 }
-                TakenSeat(profile, if (seat.self) "you" else null, false, null, modifier.testTag(if (seat.self) "search-seat-self" else "search-seat-found"))
+                TakenSeat(profile, if (seat.self) "you" else null, false, null, null, modifier.testTag(if (seat.self) "search-seat-self" else "search-seat-found"))
             }
         }
     }
@@ -1289,6 +1288,7 @@ private fun LobbyScreen(controller: GameController, shareInvite: (String) -> Uni
                 listOfNotNull(if (away) "away" else null, role).joinToString(" · ").ifEmpty { null },
                 away,
                 if (model.isHost && member != controller.selfEmail) ({ controller.kick(member) }) else null,
+                if (model.isHost && model.lobbySeats != null && (view == 1 || view == 3)) ({ controller.makePartner(member) }) else null,
                 modifier,
             )
         }
@@ -1360,7 +1360,7 @@ private fun OpenSeat(canFill: Boolean, open: Boolean, waiting: Boolean, modifier
 }
 
 @Composable
-private fun TakenSeat(profile: PlayerProfile, tag: String?, away: Boolean, onKick: (() -> Unit)?, modifier: Modifier) {
+private fun TakenSeat(profile: PlayerProfile, tag: String?, away: Boolean, onKick: (() -> Unit)?, onPartner: (() -> Unit)?, modifier: Modifier) {
     val reduce = LocalReduceMotion.current
     val arrive = remember { Animatable(if (reduce) 1f else 0.2f) }
     LaunchedEffect(Unit) {
@@ -1390,12 +1390,14 @@ private fun TakenSeat(profile: PlayerProfile, tag: String?, away: Boolean, onKic
         NameTxt(profile.displayName, size = 17, least = 12)
         if (tag != null) Txt(tag, size = 14, opacity = 0.6f, maxLines = 1)
         }
-        if (onKick != null) {
+        // One line where a seat is wide, as on a phone's side, and two where it isn't.
+        if (onKick != null) FlowRow(horizontalArrangement = Arrangement.Center, itemVerticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(KICK_HEIGHT).testTag("kick").semantics { contentDescription = "Remove ${profile.displayName}" }.clickable(role = Role.Button, onClick = onKick), contentAlignment = Alignment.Center) {
                 Box(Modifier.size(22.dp).border(1.dp, Red.copy(alpha = 0.4f), CircleShape), contentAlignment = Alignment.Center) {
                     BasicText("✕", Modifier.wordless(), style = TextStyle(color = Red, fontSize = 12.sp))
                 }
             }
+            if (onPartner != null) PartnerButton(profile.displayName, onPartner)
         }
     }
 }

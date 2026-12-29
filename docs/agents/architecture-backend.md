@@ -99,7 +99,8 @@ The section "Who is here, and inviting them" in `server.rkt`, with the lists in 
 - **Here** means that an app has said `(watch-players #t)`: it is open and on screen. Someone connected in the background
   is away. The website and the Android app keep a connection on the start screen for this.
 - **Who is listed:** players with a name who haven't hidden themselves (`list-me`), seen in the last 14 days, 60 at most,
-  and nobody who has blocked the asker or been blocked by them. They are listed by default, and the apps say so once.
+  and nobody who has blocked the asker or been blocked by them. They are listed by default. Whoever sits at the asker's own table is
+  left out. No app has a button for `list-me` or `block-player` any more; the server still answers both.
 - **A live invite** needs a waiting table of the sender's with a seat free and a player who is available. It lasts
   `INVITE-SECONDS`. Its clock runs under `*game-custodian*`. Accepting is an ordinary `join-room`.
 - **A left invite** waits up to 7 days for a player who is away, one from each player to each, 10 a day. The apps show it
@@ -230,6 +231,7 @@ Every message is one s-expression in a WebSocket text frame. `dispatch` checks w
 
 - `<email>` in a request is the sender's own.
 - Seats are 0 to 3 in the order of the member list; 0 and 2 are partners ("evens"), and so are 1 and 3 ("odds").
+  At a friends' table the first person to come sits at 2, as the host's partner; bots leave that seat for last.
 - A field that holds a list, `(members . (a b))` here, goes over the wire as `(members a b)`: that is the same thing.
 - A card is `#s(card jack 7 heart 3)`: name, strength, suit, points. Suits are `club`, `diamond`, `heart` and `spade`.
 - An answer goes to the sender alone. Every request can also be answered `(error not-your-player)` or
@@ -247,6 +249,7 @@ Every message is one s-expression in a WebSocket text frame. `dispatch` checks w
 | `(join-room <name> <email>)` | `room-joined`; errors `no-such-room`, `room-full`, `already-in-match`, `user-not-connected` |
 | `(leave-room <name> <email>)`: a host closes the table | `room-left`; errors `no-such-room`, `not-a-member` |
 | `(kick-from-room <name> <email> <member>)`: host only | `user-kicked`; errors `not-host`, `no-such-room`, `not-a-member`, `cannot-kick-host` |
+| `(make-partner <name> <email> <member>)`: host only; the member and whoever sits across from the host change places | `partner-made`; errors `not-host`, `no-such-room`, `not-a-member`, `cannot-partner-host` |
 | `(add-bot-to-room <name> [<seat>])`: host only | `bot-added`, `(seat-taken)`; errors `room-full`, `not-host` |
 | `(room-status <name>)`: needs no player | `(room-status <name> <state> <seated> <target>)` |
 | `(get-active-rooms)`: needs no player | `(active-rooms (((host . <email>) (name . <name>) (members . (<email> …)) (target . n)) …))`, waiting tables only |

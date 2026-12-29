@@ -216,8 +216,6 @@ class GameController(context: Context) : SessionCallbacks {
     // Who is here, and invites (PlayersScreen.kt).
     var playersView by mutableStateOf(PlayersView())
         private set
-    var playersTold by mutableStateOf(store.playersTold)
-        private set
     var inviteNotices by mutableStateOf(InviteNotices.UNAVAILABLE)
         private set
     // The activity's part: Android's question about notifications or its settings, and sending the table's link.
@@ -385,38 +383,9 @@ class GameController(context: Context) : SessionCallbacks {
         click()
         saveName(name)
         session.rename(name)
-        tell(askNotices = false)
         players.open()
-    }
-
-    /** They know that others can see them. Only then may invites come as notifications, and Android asks about those. */
-    fun tellPlayers(hide: Boolean) {
-        click()
-        if (hide) {
-            players.list(false)
-            say("Other players can't see you now.")
-        }
-        tell(askNotices = !hide)
-    }
-
-    private fun tell(askNotices: Boolean) {
-        if (playersTold) return
-        playersTold = true
-        store.playersTold = true
-        noticesChanged()
-        if (askNotices && inviteNotices == InviteNotices.OFF && !store.noticesAsked) askForNotices?.invoke()
-    }
-
-    fun toggleListed() {
-        click()
-        players.list(!(playersView.you?.listed ?: true))
-    }
-
-    fun toggleInviteNotices() {
-        click()
-        store.inviteNotices = inviteNotices != InviteNotices.ON
-        noticesChanged()
-        if (store.inviteNotices && inviteNotices == InviteNotices.OFF) askForNotices?.invoke()
+        // Once, when invites first matter to them. After that Android's own settings have the switch.
+        if (inviteNotices == InviteNotices.OFF && !store.noticesAsked) askForNotices?.invoke()
     }
 
     /** Whether Android has put its question already: past that only its settings can say yes. */
@@ -633,6 +602,7 @@ class GameController(context: Context) : SessionCallbacks {
     fun leaveTable() { click(); session.leaveRoom() }
     fun leaveMatch() { click(); session.leaveMatch(); watchIn(WATCH_SOON_MS) }
     fun kick(member: String) { click(); session.kick(member) }
+    fun makePartner(member: String) { click(); session.makePartner(member) }
     fun bid(value: Int) { click(); session.bid(value) }
     fun pass() { click(); session.pass() }
     fun chooseTrump(suit: Suit) { click(); session.chooseTrump(suit) }

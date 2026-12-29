@@ -51,25 +51,21 @@ class PlayersTest {
         assertFalse(sent.any { it is PlayerCommand.InvitePlayer })
         table("me")
         assertTrue(PlayerCommand.InvitePlayer("p2") in sent)
-        assertEquals(listOf(Asked("p2", "Rohan", 1_000, 46_000)), view.asked)
-        assertEquals(emptyList(), view.here)
+        assertEquals(listOf(Asked("p2", "Rohan")), view.asked)
         players.handle(PlayerEvent.InviteAnswer("p2", "declined"))
         assertEquals("Rohan can't play just now.", view.status)
-        assertEquals(listOf("Rohan"), view.here.map { it.name })
+        assertEquals(emptyList(), view.asked)
     }
 
     @Test
-    fun `who said yes shows at the table alone`() {
+    fun `the list is asked for again when somebody sits down, and has those who are here first`() {
         players.open()
         table("me")
-        here(rohan)
-        players.invite(rohan)
-        players.handle(PlayerEvent.InviteAnswer("p2", "accepted"))
-        here(rohan.copy(status = PlayerStatus.AT_TABLE))
-        assertEquals(emptyList(), view.here)
-        // they have left our table since, and sit at nobody's
-        here(rohan)
-        assertEquals(1, view.here.size)
+        val before = sent.count { it is PlayerCommand.GetPlayers }
+        table("me", "a")
+        assertEquals(before + 1, sent.count { it is PlayerCommand.GetPlayers })
+        here(priya, rohan)
+        assertEquals(listOf("Rohan", "Priya"), view.inOrder.map { it.name })
     }
 
     @Test
@@ -151,7 +147,7 @@ class PlayersTest {
         here(rohan, priya)
         assertEquals(PlayerCommand.LeaveInvite("p3"), sent.last())
         players.handle(PlayerEvent.InviteResult("p3", "left"))
-        assertTrue(view.recent.single().invited)
+        assertTrue(view.players.single { it.id == "p3" }.invited)
     }
 
     @Test
@@ -197,13 +193,6 @@ class PlayersTest {
         table("me", "a", "b", "c")
         players.tableChanged(initialGameModel.copy(phase = GamePhase.LOBBY, roomName = TABLE, seatNames = listOf("a", "b", "c", "d")))
         assertFalse(view.open)
-    }
-
-    @Test
-    fun `blocking also says no`() {
-        players.handle(invited(7))
-        players.block()
-        assertEquals(listOf(PlayerCommand.BlockPlayer("p2"), PlayerCommand.DeclineInvite(7)), sent)
     }
 
     @Test

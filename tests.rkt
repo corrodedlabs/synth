@@ -143,8 +143,8 @@
     player))
 
 ;; connects four scripted users and seats them at a new table; returns them
-;; in *seat order* — the server seats the newest joiner first and the host
-;; last, so (list seat0 seat1 seat2 host). mute maps email -> muted tags, and
+;; in *seat order*, the order of play from the host's left with the host last:
+;; (list join3 join2 join1 host). The first to join is the host's partner, so join2 joins first. mute maps email -> muted tags, and
 ;; hellos email -> (platform version).
 (define (seat-scripted-table table-name emails
                              #:mute (mute (hash))
@@ -168,11 +168,11 @@
                              ;; the join is complete server-side by then
                              (join-room (cdr joiner) table-name email)
                              joiner))
-                         (list join1 join2 join3))))
-        ;; seats: 0 = last joiner … 3 = host
+                         (list join2 join1 join3))))
+        ;; seats: 0 = the last to join … 3 = host
         (map (λ (pair) (spawn-scripted (car pair) (cdr pair)
                                        #:mute (hash-ref mute (car pair) '())))
-             (reverse (cons host joined)))))))
+             (list (caddr joined) (car joined) (cadr joined) host))))))
 
 (define (close-scripted! player)
   (with-handlers ((exn:fail? void))

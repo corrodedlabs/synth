@@ -63,6 +63,9 @@ and, a little lower, the vote on a player who left. Only our own played card lie
 
 ## Testing
 
+`app/scripts/test-android-players.mjs` checks the players screen the same way: invites both ways, an invite left while the
+app is in the background, changing partners, and a start with bots. It clears the app's data on that device.
+
 `app/scripts/test-android-match.mjs` plays a whole match between the app and a browser through a real
 server, with real taps, including a dropped socket and a trip to the background. With `SCENARIO=online`
 the two meet through Play online instead and play as partners. At the end it gives the phone's screen six sizes, some
@@ -109,8 +112,8 @@ The app is "here" while it is on screen (`GameController.looking`).
 
 An invite that comes while the app is closed is a notification (`InvitePush.kt`), carried by Firebase. That needs
 `android/app/google-services.json`, which only the Firebase project's owner can get (`docs/deployment.md`). Without the
-file the app builds and runs, and the players screen has no switch for notifications. Android's question comes after the
-player presses OK on the note that others can see them, or turns the switch on. To see what a tapped notification does,
+file the app builds and runs, without notifications. Android's question comes once, when the player first opens the
+players screen; after that the switch is in Android's settings. To see what a tapped notification does,
 without Firebase:
 `adb shell am start -n com.respawnfi.twentyeight/dev.synth.app.GameActivity --es kind invite --es table "NAME"`.
 
