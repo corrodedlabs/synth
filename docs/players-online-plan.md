@@ -32,7 +32,7 @@ of people, and **Invite** brings one to a seat at the table drawn above it. It w
    how long ago they were here, up to 2 days. On Android a tick and "Sent" take the button's place once an invite is out;
    the seat at the table stays empty until they sit down.
 3. Inviting opens a table for you, if you have none, and sends the invite. It lasts 45 seconds.
-4. The other player taps **Join**. The first to come is your partner; **Make partner** on anyone else swaps the two. The red cross on an avatar sends that player off the table; only the host has it. If the table fills or closes first, the invite goes away.
+4. The other player taps **Join**. The first to come is your partner; **Make partner** on anyone else swaps the two. The host can **Remove** anyone too. In the app both are on a shelf that a tap on the player brings up. If the table fills or closes first, the invite goes away.
 5. **Invite** works for people who are away too. They see it the next time they open the game, and can invite you back.
 
 6. If they have the Android app with notifications on, their phone tells them too. A tap brings them to your table if

@@ -70,7 +70,7 @@ const tap = async (id) => {
   input("tap", `${node.x}`, `${node.y}`);
 };
 // What lies over something else on the start screen: seats, the cards between them, buttons and the shelf.
-const BUTTONS = ["play-online", "friends-button", "players-start", "players-share", "players-leave", "invite-list", "standings-button", "help-button", "invite-shelf"];
+const BUTTONS = ["play-online", "friends-button", "players-start", "players-share", "players-leave", "invite-list", "standings-button", "help-button", "invite-shelf", "person-shelf"];
 const overlaps = () => {
   const all = nodes();
   const table = all.find((n) => n.id === "home-table")?.box;
@@ -84,12 +84,10 @@ const overlaps = () => {
     ...all.filter((n) => /Empty seat|, (partner|opponent|away)$/.test(n.text.trim())).map((n) => [n.text.trim(), n.box]),
     ...all.filter((n) => BUTTONS.includes(n.id)).map((n) => [n.id, n.box]),
   ];
-  // A cross lies on the corner of its own player's avatar, and on nothing else.
-  things.push(...all.filter((n) => n.id === "kick").map((n) => [n.text.trim(), n.box]));
   const found = [];
   things.forEach(([a, p], i) => things.slice(i + 1).forEach(([b, q]) => {
     const wide = Math.min(p[2], q[2]) - Math.max(p[0], q[0]), high = Math.min(p[3], q[3]) - Math.max(p[1], q[1]);
-    if (wide > 2 && high > 2 && !(b.startsWith("Remove ") && a.startsWith(`${b.slice(7)}, `))) found.push(`${a} / ${b}`);
+    if (wide > 2 && high > 2) found.push(`${a} / ${b}`);
   }));
   if (things.length < 7) found.push(`only ${things.length} things on screen`);
   return found;
@@ -216,6 +214,15 @@ try {
   const other = await guest("Meera");
   await other.evaluate((name) => window.__game.joinTable(name), await page.evaluate(() => window.__game.state().roomName));
   check("the second guest plays against us", await says("Meera, opponent"));
+  const choose = async (name) => {
+    const seat = await find((n) => n.text.trim().startsWith(`${name}, `));
+    input("tap", `${seat.x}`, `${seat.y}`);
+    return (await find((n) => n.id === "person-shelf")) !== undefined;
+  };
+  check("a tap on a guest brings up what can be done", await choose("Meera"));
+  await sleep(600);
+  apart("with a guest's shelf up");
+  shot("7-person");
   await tap("make-partner");
   check("one tap makes them our partner", (await says("Meera, partner")) && (await says("Rohan, opponent")));
   shot("7-two-guests");
@@ -234,12 +241,21 @@ try {
     apart(`with two guests and the shelf ${name}`);
     shot(`8-${wide ?? "phone"}-shelf`);
     await tap("invite-close");
+    if (wide) {
+      await choose("Rohan");
+      await sleep(600);
+      apart(`with a guest's shelf ${name}`);
+      shot(`8-${wide}-person`);
+      await tap("person-close");
+    }
   }
   screenAsBefore();
   await sleep(1_500);
-  const cross = await find((n) => n.id === "kick" && n.text.includes("Remove Meera"));
-  input("tap", `${cross.x}`, `${cross.y}`);
-  check("the cross sends them off the table, and only them",
+  await choose("Meera");
+  check("a partner can't be made one again", !nodes().some((n) => n.id === "make-partner"));
+  shot("8-person-partner");
+  await tap("remove-person");
+  check("Remove sends them off the table, and only them",
     await other.waitForFunction(() => window.__game.state().roomName === null, null, { timeout: 10_000 }).then(() => true, () => false) &&
     (await says("Rohan, ")) && !nodes().some((n) => n.text.trim() === "Meera, partner"));
   shot("8-removed");
