@@ -1,8 +1,9 @@
-// The phone and a browser find each other from the start screen, through a real server: people tapped there sit down
-// at the table drawn on it, an invite turned down, a tapped
+// The phone and a browser find each other from the start screen, through a real server: people invited from its
+// shelf sit down at the table drawn on it, with nothing over anything else at any size, an invite turned down, a tapped
 // notification, an invite left while the phone's app is in the background and shown on the way back, the invite back,
 // another guest made the partner, and a match with bots in the empty seats. The phone is driven with real taps over adb. Needs a debug APK installed,
-// the Vite dev server, and a game server with a new GAME-DB. It clears the app's data on that device:
+// the Vite dev server, and a game server with a new GAME-DB, started while the app isn't running: an app left over from
+// the last run would show there as a second player of the same name. It clears the app's data on that device:
 //   node scripts/test-android-players.mjs "http://localhost:5179/?port=8088"
 // ADB_SERIAL picks the device and PHONE_SERVER is the server's address from the phone's side.
 // Screenshots land in SHOTS, by default /tmp/game-shots-android-players. It exits non-zero on any failure.
@@ -42,6 +43,7 @@ const nodes = () =>
     return {
       id: node.match(/resource-id="([^"]*)"/)?.[1] ?? "",
       text: `${node.match(/ text="([^"]*)"/)?.[1] ?? ""} ${node.match(/content-desc="([^"]*)"/)?.[1] ?? ""}`.replaceAll("&apos;", "'"),
+      box: [left, top, right, bottom],
       x: (left + right) >> 1,
       y: (top + bottom) >> 1,
     };
@@ -66,6 +68,33 @@ const tap = async (id) => {
     throw new Error(`the phone never showed ${id}`);
   }
   input("tap", `${node.x}`, `${node.y}`);
+};
+// What lies over something else on the start screen: seats, the cards between them, buttons and the shelf.
+const BUTTONS = ["play-online", "friends-button", "players-start", "players-share", "players-leave", "invite-list", "standings-button", "help-button", "invite-shelf"];
+const overlaps = () => {
+  const all = nodes();
+  const table = all.find((n) => n.id === "home-table")?.box;
+  if (!table) return ["no table"];
+  const scale = (table[2] - table[0]) / 320;
+  // Our own seat and the cards aren't in the dump: where ui/HomePlayers.kt puts them on its 320 by 200.
+  const at = (l, t, r, b) => [table[0] + l * scale, table[1] + t * scale, table[0] + r * scale, table[1] + b * scale];
+  const things = [
+    ["you", at(137, 149, 183, 195)],
+    ["cards", at(96, 62, 224, 144)],
+    ...all.filter((n) => /Empty seat|, (partner|opponent|asked…|away)$/.test(n.text.trim())).map((n) => [n.text.trim(), n.box]),
+    ...all.filter((n) => BUTTONS.includes(n.id)).map((n) => [n.id, n.box]),
+  ];
+  const found = [];
+  things.forEach(([a, p], i) => things.slice(i + 1).forEach(([b, q]) => {
+    const wide = Math.min(p[2], q[2]) - Math.max(p[0], q[0]), high = Math.min(p[3], q[3]) - Math.max(p[1], q[1]);
+    if (wide > 2 && high > 2) found.push(`${a} / ${b}`);
+  }));
+  if (things.length < 7) found.push(`only ${things.length} things on screen`);
+  return found;
+};
+const apart = (when) => {
+  const found = overlaps();
+  check(`nothing overlaps ${when}${found.length ? `: ${found.join("; ")}` : ""}`, found.length === 0);
 };
 const launch = (...extras) => adb("shell", "am", "start", "-n", ACTIVITY, "--es", "server", PHONE_SERVER, ...extras);
 
@@ -103,8 +132,16 @@ try {
   }
   check(`the phone has a name: ${me}`, me.length > 1);
   input("keyevent", "66");
-  check("the people who are here stand on the start screen", await says("Invite Rohan, online"));
+  check("the start screen says somebody is online", await says("Invite list, players online"));
+  check("and doesn't show who until asked", !nodes().some((n) => n.id === "invite-shelf"));
   shot("1-home");
+  await tap("invite-list");
+  check("Invite list brings up who is here", await says("Invite Rohan, online"));
+  apart("with the shelf up");
+  shot("1-shelf");
+  input("keyevent", "4");
+  await sleep(500);
+  check("Back puts the shelf away, not the app", nodes().some((n) => n.id === "play-online") && !nodes().some((n) => n.id === "invite-shelf"));
 
   const guest = async (name) => {
     const made = await (await browser.newContext({ viewport: { width: 390, height: 844 } })).newPage();
@@ -114,17 +151,21 @@ try {
     return made;
   };
   const dev = await guest("Dev");
+  await tap("invite-list");
   const person = await find((n) => n.text.includes("Invite Dev, online"));
   input("tap", `${person.x}`, `${person.y}`);
   check("a tap asks them to a seat at the table", await says("Dev, asked…"));
+  apart("while they are asked");
   shot("2-tapped");
   await dev.click("#invite-other");
   check("a no is said", await says("Dev can't play just now."));
   check("and the start screen is as it was", (await find((n) => n.id === "play-online")) !== undefined);
   await dev.context().close();
+  await tap("invite-close");
 
   await tap("friends-button");
   await tap("create-button");
+  await tap("invite-list");
   check("the friends' table has the people too", await says("Invite Rohan, online"));
   shot("2-friends-table");
   await tap("leave-table");
@@ -132,6 +173,8 @@ try {
 
   await page.click("#players-button");
   check("the phone shows in the browser", await shows(".pl-row", me));
+  if (await page.evaluate((name) => [...document.querySelectorAll(".pl-row")].filter((row) => row.textContent.includes(name)).length, me) !== 1)
+    throw new Error(`two players are called ${me}: stop the app, then start the server with a new GAME-DB`);
   await page.click(`.pl-invite[aria-label="Invite ${me}"]`);
   check("the invite comes on a card", await says("Rohan invites you"));
   shot("3-invited");
@@ -147,7 +190,8 @@ try {
   adb("shell", "input", "keyevent", "3"); // home
   check("in the background the phone is away", await shows(".pl-row.away", me));
   await page.click(`.pl-invite[aria-label="Invite ${me}"]`);
-  check("an invite is left", await shows(".pl-done", "Invited"));
+  const leftOne = await shows(".pl-done", "Invited");
+  check(`an invite is left${leftOne ? "" : `: ${await page.evaluate(() => `${document.getElementById("players-status")?.textContent} | ${[...document.querySelectorAll(".pl-row")].map((e) => `${e.className} ${e.textContent}`).join(" | ")}`)}`}`, leftOne);
   await page.click("#players-back");
   await shows("#players-button", "online", 2_000);
   launch();
@@ -165,10 +209,22 @@ try {
   await tap("make-partner");
   check("one tap makes them our partner", (await says("Meera, partner")) && (await says("Rohan, opponent")));
   shot("7-two-guests");
-  adb("shell", "wm", "size", "800x360");
-  adb("shell", "wm", "density", "160");
-  await sleep(2_500);
-  shot("8-sideways");
+  // Two seated, one of them just moved, and the shelf up or away.
+  for (const [name, wide] of [["as it is", null], ["on a small phone", "360x640"], ["on a tiny one", "320x480"], ["sideways", "800x360"]]) {
+    if (wide) {
+      adb("shell", "wm", "size", wide);
+      adb("shell", "wm", "density", "160");
+      await sleep(2_000);
+    }
+    apart(`with two guests ${name}`);
+    shot(`8-${wide ?? "phone"}`);
+    if (!nodes().some((n) => n.id === "invite-list")) input("swipe", "160", "400", "160", "100", "300");
+    await tap("invite-list");
+    await sleep(700);
+    apart(`with two guests and the shelf ${name}`);
+    shot(`8-${wide ?? "phone"}-shelf`);
+    await tap("invite-close");
+  }
   screenAsBefore();
   await sleep(1_500);
   await tap("players-start");

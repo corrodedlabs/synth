@@ -58,6 +58,19 @@ class PlayersTest {
     }
 
     @Test
+    fun `news of an invite goes once it is read, and changes nothing else`() {
+        here(rohan, priya)
+        players.invite(rohan)
+        table("me")
+        players.invite(priya)
+        players.handle(PlayerEvent.InviteAnswer("p2", "declined"))
+        val before = view
+        assertTrue(before.status.isNotEmpty())
+        players.forgetNews()
+        assertEquals(before.copy(status = ""), view)
+    }
+
+    @Test
     fun `the list is asked for again when somebody sits down, and has those who are here first`() {
         table("me")
         val before = sent.count { it is PlayerCommand.GetPlayers }

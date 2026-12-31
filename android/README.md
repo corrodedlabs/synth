@@ -63,8 +63,9 @@ and, a little lower, the vote on a player who left. Only our own played card lie
 
 ## Testing
 
-`app/scripts/test-android-players.mjs` checks inviting people the same way: a tap on somebody on the start screen, invites both
-ways, an invite left while the app is in the background, changing partners, and a start with bots. It clears the app's data on that device.
+`app/scripts/test-android-players.mjs` checks inviting people the same way: Invite list and a tap on somebody there, invites both
+ways, an invite left while the app is in the background, changing partners, and a start with bots. At four screen sizes it
+measures that no seat, card, button or shelf lies over another. It clears the app's data on that device.
 
 `app/scripts/test-android-match.mjs` plays a whole match between the app and a browser through a real
 server, with real taps, including a dropped socket and a trip to the background. With `SCENARIO=online`
@@ -108,9 +109,10 @@ path: their GPU claims Vulkan 1.3 without its features, so the check sends them 
 ## Who is online, and invites
 
 `core/Players.kt` decides what shows, as `app/src/ui/PlayersScreen.ts` does on the web, and `ui/HomePlayers.kt` draws it.
-The app has no players screen as the website does. People stand in a row on the start screen, and a tap asks one to a seat
-at the table drawn there. The start screen stays up while that table fills (`PlayersView.open`), and the table is closed
-again if nobody comes. A table opened with Play with friends has the same row on its own screen.
+The app has no players screen as the website does. **Invite list** on the start screen slides a shelf of people up from
+the bottom, and **Invite** there asks one to a seat at the table drawn above it. The shelf takes its room from the menu
+and never lies over it (`WithInviteShelf`). The start screen stays up while that table fills (`PlayersView.open`), and the table is closed
+again if nobody comes. A table opened with Play with friends has the same button and shelf on its own screen.
 The app is "here" while it is on screen (`GameController.looking`).
 
 An invite that comes while the app is closed is a notification (`InvitePush.kt`), carried by Firebase. That needs

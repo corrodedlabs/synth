@@ -20,8 +20,9 @@ notifications (`deployment.md`, "Invite notifications").
 
 The first design, with brush rings and dealt cards, was built and then dropped as hard to use. What is built now is
 plain: your side and the other side at the top, one list of players with an Invite button each, and one button at the
-foot. That is the website. On Android there is no separate screen: people stand on the start screen, and a tap brings
-one to a seat at the table drawn there. Screenshots: [`reports/players-online-built-2026-12-30.html`](reports/players-online-built-2026-12-30.html).
+foot. That is the website. On Android there is no separate screen: **Invite list** on the start screen brings up a shelf
+of people, and **Invite** brings one to a seat at the table drawn above it. It was picked from four designs (A in
+[`reports/android-invite-options-2026-12-30.html`](reports/android-invite-options-2026-12-30.html)). Screenshots: [`reports/players-online-built-2026-12-30.html`](reports/players-online-built-2026-12-30.html).
 
 ## How it works
 
@@ -43,7 +44,7 @@ one to a seat at the table drawn there. Screenshots: [`reports/players-online-bu
 | Who is here, last here, invites, left invites, blocking, limits | `server.rkt`, `storage.rkt` |
 | Notifications: 3 a day for each phone, none from 23:00 to 08:00 | `push.rkt` |
 | Website. Invites show in the game only, no browser notifications | `app/src/ui/PlayersScreen.ts` |
-| Android: people on the start screen, and notifications | `Players.kt`, `HomePlayers.kt`, `InvitePush.kt` |
+| Android: the invite list on the start screen, and notifications | `Players.kt`, `HomePlayers.kt`, `InvitePush.kt` |
 | Privacy policy | `app/public/privacy/index.html` |
 
 Players on older Android versions show as away, because those versions don't say when they are on screen.

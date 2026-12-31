@@ -256,6 +256,11 @@ class Players(
         host.say("${player.name} is asked to your table.")
     }
 
+    /** What we last said about an invite has been read. */
+    fun forgetNews() {
+        view = view.copy(status = "")
+    }
+
     fun leaveInvite(id: String) {
         view = view.copy(status = "")
         if (!host.send(PlayerCommand.LeaveInvite(id))) tell("Still connecting. Try again.")
