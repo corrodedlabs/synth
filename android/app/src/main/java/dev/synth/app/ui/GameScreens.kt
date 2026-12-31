@@ -398,7 +398,7 @@ private fun StartScreen(
             if (seated) {
                 val model = controller.uiModel
                 BigSealButton(
-                    when (model.members.size) { 4 -> "Start game"; 2, 3 -> "Start with bots"; else -> "Play with bots" },
+                    "Start game",
                     Modifier.testTag("players-start").then(buttonModifier),
                     enabled = model.phase == GamePhase.LOBBY,
                     fontSize = buttonFont,

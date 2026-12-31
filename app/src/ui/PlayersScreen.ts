@@ -426,7 +426,6 @@ export class PlayersScreen {
     );
     const guests = members.length > 1;
     element("players-start").classList.toggle("hidden", !(guests && model?.isHost));
-    element("players-start").textContent = members.length >= 4 ? "Start game" : "Start with bots";
     element("players-share").classList.toggle("hidden", members.length >= 4);
     element("players-share").classList.toggle("pl-quiet", guests);
   }
