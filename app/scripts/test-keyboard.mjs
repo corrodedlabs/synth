@@ -150,7 +150,7 @@ await friend.fill("#player-name", "Fred");
 await friend.click("#join-link");
 check("a friend sitting down is said", await until(() => heard(/Fred sat down\. 2 of 4 seats are taken/), 10_000), await said());
 for (const seats of [3, 4]) {
-  await go((at) => /^Add a bot/.test(at.name));
+  await go((at) => /^Fill the seat/.test(at.name));
   await press("Enter");
   await until(async () => (await state()).members.length === seats);
 }

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.absoluteOffset
@@ -34,8 +35,11 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -267,7 +271,7 @@ internal fun InviteListButton(controller: GameController, onClick: () -> Unit) {
 
 /**
  * A menu with the shelf of players under it while [open]. The shelf takes its room from [content] and never lies over
- * it. It makes way for the keyboard. While somebody at the table is [chosen], theirs is there instead. [content] gets the size of the whole window.
+ * it. It makes way for the keyboard. While somebody at the table or in the list is [chosen], theirs is there instead. [content] gets the size of the whole window.
  */
 @Composable
 internal fun WithInviteShelf(controller: GameController, open: Boolean, onClose: () -> Unit, onInvite: (PlayerEntry) -> Unit, chosen: String?, onChosen: (String?) -> Unit, content: @Composable (DpSize) -> Unit) {
@@ -278,15 +282,17 @@ internal fun WithInviteShelf(controller: GameController, open: Boolean, onClose:
             Box(Modifier.weight(1f).fillMaxWidth()) { content(window) }
             val low = window.height < SMALL_SHELF
             // Whoever was tapped may have left since.
-            val person = chosen?.takeIf { it in controller.uiModel.members && canManage(controller) }
-            if (person != null) key(person) { PersonShelf(controller, person, low) { onChosen(null) } }
-            else if (open && !keyboard) InviteShelf(controller, low, onClose, onInvite)
+            val member = chosen?.takeIf { it in controller.uiModel.members && canManage(controller) }
+            val listed = controller.playersView.players.firstOrNull { open && it.id == chosen }
+            if (member != null) key(member) { MemberShelf(controller, member, low) { onChosen(null) } }
+            else if (listed != null) key(listed.id) { ListedShelf(controller, listed, low, { onChosen(null) }) { onInvite(listed); onChosen(null) } }
+            else if (open && !keyboard) InviteShelf(controller, low, onClose, onInvite, onChosen)
         }
     }
 }
 
 @Composable
-private fun InviteShelf(controller: GameController, low: Boolean, onClose: () -> Unit, onInvite: (PlayerEntry) -> Unit) {
+private fun InviteShelf(controller: GameController, low: Boolean, onClose: () -> Unit, onInvite: (PlayerEntry) -> Unit, onPerson: (String) -> Unit) {
     ClosesOnBack(onClose)
     val view = controller.playersView
     LaunchedEffect(Unit) {
@@ -312,52 +318,79 @@ private fun InviteShelf(controller: GameController, low: Boolean, onClose: () ->
                 Modifier.weight(1f).testTag("players-status").semantics { liveRegion = LiveRegionMode.Polite },
                 size = 17, weight = FontWeight.W600, color = ShelfInk, spacing = 0f, align = TextAlign.Start, maxLines = 2,
             )
-            ShelfClose("invite-close", onClose)
+            ShelfLink("Close", "invite-close", onClose)
         }
         if (people.isEmpty()) Box(Modifier.fillMaxWidth().heightIn(min = if (low) 62.dp else 120.dp).padding(horizontal = 24.dp), contentAlignment = Alignment.Center) {
             if (view.loaded) Txt("Send a friend an invite link instead.", size = 17, color = ShelfInk, opacity = 0.85f, spacing = 0f)
         } else Row(
             Modifier.testTag("people").horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(9.dp),
-        ) { people.forEach { person -> key(person.id) { Person(person, low, person.id in asked) { onInvite(person) } } } }
+        ) { people.forEach { person -> key(person.id) { Person(person, low, person.id in asked, { onPerson(person.id) }) { onInvite(person) } } } }
     }
 }
 
 /** Somebody at our table, and what the host can do about them. */
 @Composable
-private fun PersonShelf(controller: GameController, member: String, low: Boolean, onClose: () -> Unit) {
-    ClosesOnBack(onClose)
+private fun MemberShelf(controller: GameController, member: String, low: Boolean, onClose: () -> Unit) {
     val model = controller.uiModel
     val profile = playerProfile(member, model.members, model.names)
-    val seats = TableSeats(controller)
-    val view = seats.members.indexOf(member)
+    val view = TableSeats(controller).members.indexOf(member)
     val doing = when {
         member in model.lobbyAway -> "Away for now"
         view == 2 -> "Your partner"
         view > 0 -> "Your opponent"
         else -> "At your table"
     }
-    Shelf("person-shelf", profile.displayName, low) {
+    PersonShelf(profile.displayName, doing, profile.avatar.takeIf { profile.isBot }, low, onClose, onBlock = if (profile.isBot) null else ({ controller.block(member) })) { each, height ->
+        if ((view == 1 || view == 3) && model.lobbySeats != null) {
+            PlainButton("Make partner", each.testTag("make-partner"), height, 19, fill = Green) { controller.makePartner(member); onClose() }
+            Spacer(Modifier.size(10.dp))
+        }
+        PlainButton("Remove", each.testTag("remove-person"), height, 19, fill = Tile, words = Red) { controller.kick(member); onClose() }
+    }
+}
+
+/** Somebody in the invite list. */
+@Composable
+private fun ListedShelf(controller: GameController, player: PlayerEntry, low: Boolean, onClose: () -> Unit, onInvite: () -> Unit) {
+    val invited = isInvited(player, controller.playersView.asked.any { it.id == player.id })
+    PersonShelf(player.name, doing(player) + if (invited) ", invite sent" else "", null, low, onClose, onBlock = { controller.block(player.id) }) { each, height ->
+        if (!invited && busyWords(player.status) == null) PlainButton("Invite", each.testTag("invite-person"), height, 19, fill = Green, onClick = onInvite)
+    }
+}
+
+/** One person, with [buttons] of the given size and height, and Block, which asks once more. */
+@Composable
+private fun PersonShelf(
+    name: String, doing: String, emoji: String?, low: Boolean, onClose: () -> Unit, onBlock: (() -> Unit)?,
+    buttons: @Composable RowScope.(each: Modifier, height: Dp) -> Unit,
+) {
+    var sure by remember { mutableStateOf(false) }
+    ClosesOnBack { if (sure) sure = false else onClose() }
+    Shelf("person-shelf", name, low) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = if (low) 2.dp else 8.dp), verticalAlignment = Alignment.CenterVertically) {
             val size = if (low) 40.dp else 50.dp
-            if (profile.isBot) Box(Modifier.size(size).background(Tile, CircleShape), contentAlignment = Alignment.Center) {
-                BasicText(profile.avatar, Modifier.wordless(), style = TextStyle(fontSize = (size.value * 0.5f).sp))
-            } else Medallion(profile.displayName, size, accentOf(profile.displayName), Modifier.wordless())
-            Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                Txt(profile.displayName, size = 20, weight = FontWeight.W600, color = ShelfInk, spacing = 0f, align = TextAlign.Start, maxLines = 1)
-                Txt(doing, size = 16, color = ShelfInk, opacity = 0.85f, spacing = 0f, align = TextAlign.Start, maxLines = 1)
+            if (emoji != null) Box(Modifier.size(size).background(Tile, CircleShape), contentAlignment = Alignment.Center) {
+                BasicText(emoji, Modifier.wordless(), style = TextStyle(fontSize = (size.value * 0.5f).sp))
+            } else Medallion(name, size, accentOf(name), Modifier.wordless())
+            Column(Modifier.weight(1f).padding(start = 12.dp, end = if (sure) 12.dp else 0.dp)) {
+                Txt(if (sure) "Block $name?" else name, size = 20, weight = FontWeight.W600, color = ShelfInk, spacing = 0f, align = TextAlign.Start, maxLines = 1)
+                Txt(if (sure) "You won't see or be able to invite each other again." else doing, size = 16, color = ShelfInk, opacity = 0.85f, spacing = 0f, align = TextAlign.Start, maxLines = 2)
             }
-            ShelfClose("person-close", onClose)
+            if (!sure) {
+                if (onBlock != null) ShelfLink("Block", "block-person") { sure = true }
+                ShelfLink("Close", "person-close", onClose)
+            }
         }
         Spacer(Modifier.size(if (low) 6.dp else 14.dp))
         Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), horizontalArrangement = Arrangement.Center) {
             val each = Modifier.weight(1f, fill = false).widthIn(max = 260.dp).fillMaxWidth()
             val height = if (low) 44.dp else 50.dp
-            if ((view == 1 || view == 3) && model.lobbySeats != null) {
-                PlainButton("Make partner", each.testTag("make-partner"), height, 19, fill = Green) { controller.makePartner(member); onClose() }
+            if (sure) {
+                PlainButton("Cancel", each.testTag("block-cancel"), height, 19, fill = Tile, words = Ink) { sure = false }
                 Spacer(Modifier.size(10.dp))
-            }
-            PlainButton("Remove", each.testTag("remove-person"), height, 19, fill = Tile, words = Red) { controller.kick(member); onClose() }
+                PlainButton("Block", each.testTag("block-sure"), height, 19) { onBlock?.invoke(); onClose() }
+            } else buttons(each, height)
         }
         Spacer(Modifier.size(if (low) 2.dp else 8.dp))
     }
@@ -384,12 +417,12 @@ private fun Shelf(tag: String, title: String, low: Boolean, content: @Composable
 }
 
 @Composable
-private fun ShelfClose(tag: String, onClose: () -> Unit) {
+private fun ShelfLink(text: String, tag: String, onClick: () -> Unit) {
     Box(
-        Modifier.testTag(tag).heightIn(min = 44.dp).clickable(role = Role.Button, onClick = onClose).padding(horizontal = 12.dp),
+        Modifier.testTag(tag).heightIn(min = 44.dp).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Txt("Close", Modifier.drawBehind {
+        Txt(text, Modifier.drawBehind {
             drawLine(ShelfInk.copy(alpha = 0.6f), Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx())
         }, size = 17, weight = FontWeight.W600, color = ShelfInk, spacing = 0f)
     }
@@ -404,17 +437,23 @@ private fun Tick() = Canvas(Modifier.size(14.dp)) {
     drawLine(Green, turn, Offset(size.width * 0.94f, size.height * 0.18f), line, StrokeCap.Round)
 }
 
+private fun doing(player: PlayerEntry): String =
+    if (player.status == PlayerStatus.AWAY) "Seen ${agoWords(player.ago)}" else busyWords(player.status) ?: "Online"
+
+/** An invite of ours is on their screen, or waits for them to come back. */
+private fun isInvited(player: PlayerEntry, asked: Boolean) = asked || (player.status == PlayerStatus.AWAY && player.invited)
+
+/** A tap on the person tells more ([onPerson]), and one on the button invites them. */
 @Composable
-private fun Person(player: PlayerEntry, low: Boolean, asked: Boolean, onTap: () -> Unit) {
+private fun Person(player: PlayerEntry, low: Boolean, asked: Boolean, onPerson: () -> Unit, onInvite: () -> Unit) {
     val away = player.status == PlayerStatus.AWAY
     val busy = busyWords(player.status)
-    val under = if (away) "Seen ${agoWords(player.ago)}" else busy ?: "Online"
-    // An invite of ours is on their screen, or waits for them to come back.
-    val invited = asked || (away && player.invited)
+    val under = doing(player)
+    val invited = isInvited(player, asked)
     val free = busy == null && !invited
-    val tile = Modifier.testTag("person").background(Tile, RoundedCornerShape(12.dp))
-        .clickable(enabled = free, role = Role.Button, onClick = onTap)
-        .readAs(if (free) "Invite ${player.name}, $under" else "${player.name}, $under${if (invited) ", invite sent" else ""}")
+    val tile = Modifier.background(Tile, RoundedCornerShape(12.dp))
+    val about = Modifier.testTag("person").clickable(remember { MutableInteractionSource() }, indication = null, onClickLabel = "Choose what to do", role = Role.Button, onClick = onPerson)
+        .readAs("${player.name}, $under${if (invited) ", invite sent" else ""}")
 
     @Composable
     fun face(size: Dp) = Box(Modifier.size(size), contentAlignment = Alignment.Center) {
@@ -436,6 +475,7 @@ private fun Person(player: PlayerEntry, low: Boolean, asked: Boolean, onTap: () 
     @Composable
     fun button(modifier: Modifier, height: Dp) = Box(
         modifier.heightIn(min = height)
+            .then(if (free) Modifier.clickable(role = Role.Button, onClick = onInvite).readAs("Invite ${player.name}, $under") else Modifier.unread())
             .then(if (invited) Modifier.border(1.5.dp, Green, RoundedCornerShape(7.dp)) else Modifier)
             .then(if (free) Modifier.background(GreenEdge, RoundedCornerShape(7.dp)).padding(bottom = 3.dp) else Modifier)
             .background(if (free) Green else if (invited) Color.Transparent else TileOff, RoundedCornerShape(7.dp)),
@@ -448,15 +488,19 @@ private fun Person(player: PlayerEntry, low: Boolean, asked: Boolean, onTap: () 
     }
 
     if (low) Row(tile.padding(8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        face(42.dp)
-        Column(Modifier.width(92.dp)) { words(92.dp, TextAlign.Start) }
-        button(Modifier.widthIn(min = 72.dp), 36.dp)
+        Row(about, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            face(42.dp)
+            Column(Modifier.width(92.dp)) { words(92.dp, TextAlign.Start) }
+        }
+        button(Modifier.widthIn(min = 72.dp), 40.dp)
     } else Column(tile.width(114.dp).padding(start = 7.dp, end = 7.dp, top = 9.dp, bottom = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        face(50.dp)
-        Spacer(Modifier.size(3.dp))
-        words(100.dp, TextAlign.Center)
+        Column(about.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            face(50.dp)
+            Spacer(Modifier.size(3.dp))
+            words(100.dp, TextAlign.Center)
+        }
         Spacer(Modifier.size(6.dp))
-        button(Modifier.fillMaxWidth(), 36.dp)
+        button(Modifier.fillMaxWidth(), 40.dp)
     }
 }
 

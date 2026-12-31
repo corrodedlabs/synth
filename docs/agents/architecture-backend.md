@@ -100,7 +100,9 @@ The section "Who is here, and inviting them" in `server.rkt`, with the lists in 
   is away. The website and the Android app keep a connection on the start screen for this.
 - **Who is listed:** players with a name who haven't hidden themselves (`list-me`), seen in the last 3 days, 60 at most,
   and nobody who has blocked the asker or been blocked by them. They are listed by default. Whoever sits at the asker's own table is
-  left out. No app has a button for `list-me` or `block-player` any more; the server still answers both.
+  left out. The Android app has **Block** on the shelf that a tap on a player brings up; there is no way
+  back yet. `block-player` takes the public id from the list, or somebody at the sender's own table as the sender sees them,
+  and ends any live invite between the two. No app has a button for `list-me`; the server still answers it.
 - **A live invite** needs a waiting table of the sender's with a seat free and a player who is available. It lasts
   `INVITE-SECONDS`. Its clock runs under `*game-custodian*`. Accepting is an ordinary `join-room`.
 - **A left invite** waits up to 7 days for a player who is away, one from each player to each, 10 a day. The apps show it

@@ -3344,7 +3344,7 @@ input {
   #ui-layer:has(#status-line.visible) #lobby-hint {
     display: none;
   }
-  /* The empty seats say "Add a bot" themselves, and a phone this short has no room to say it twice. */
+  /* The empty seats say "Fill seat" themselves, and a phone this short has no room to say it twice. */
   @media (max-height: 340px) {
     #lobby-hint {
       display: none;
@@ -4265,9 +4265,6 @@ html.reduce-motion #trick-outcome {
   margin-bottom: 4px;
   font-size: 26px;
 }
-.pl-disc.asked {
-  opacity: 0.45;
-}
 .pl-disc.empty {
   background: none;
   border: 1.5px dashed rgba(59, 47, 42, 0.4);
@@ -4364,8 +4361,20 @@ html.reduce-motion #trick-outcome {
   flex: none;
   min-width: 84px;
   font-size: 18px;
+  font-weight: 600;
   text-align: center;
-  color: var(--ink-soft);
+  color: var(--green);
+}
+/* a tick */
+.pl-done::before {
+  content: "";
+  display: inline-block;
+  width: 5px;
+  height: 11px;
+  margin: 0 9px 2px 0;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: rotate(42deg);
 }
 #players-foot {
   position: sticky;

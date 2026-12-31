@@ -961,8 +961,8 @@ export class UiOverlay {
             button.addEventListener("click", () => this.seatBot(button));
           }
           offered = true;
-          button.textContent = "Add a bot";
-          button.setAttribute("aria-label", `Add a bot ${SEAT_PLACES[seat.view]}`);
+          button.textContent = "Fill seat";
+          button.setAttribute("aria-label", `Fill the seat ${SEAT_PLACES[seat.view]}`);
           button.classList.remove("hidden");
           button.disabled = false;
           if (seat.seat === undefined) delete button.dataset.seat;

@@ -961,6 +961,14 @@
        (check-equal? (hash-keys (people ben-again)) '("Cat"))
        (check-equal? (last (ask ben-again `(invite-player ,ann-to-ben) (tagged 'invite-result))) 'gone)
 
+       ;; somebody at one's own table is blocked by the address they have there
+       (check-equal? (hash-keys (people cat)) '("Ann" "Ben"))
+       (check-equal? (ask cat '(leave-room "Cat's table #p2" "cat-pla3@game.local")) 'room-left)
+       (check-equal? (ask cat '(join-room "Ann's table #p3" "cat-pla3@game.local")) 'room-joined)
+       (define cat-there (public-email "cat-pla3@game.local"))
+       (check-equal? (ask ann `(block-player ,cat-there) (tagged 'player-blocked)) `(player-blocked ,cat-there))
+       (check-equal? (hash-keys (people cat)) '("Ben"))
+
        (define counts (invite-counts))
        (check-equal? (map (λ (what) (hash-ref counts what 0)) '(sent accepted declined left pushed)) '(4 1 1 1 1))
        (putenv "FCM_SERVICE_ACCOUNT" "")

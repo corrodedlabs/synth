@@ -236,6 +236,7 @@ class GameController(context: Context) : SessionCallbacks {
             session.joinByLink(playerName, roomName)
         }
         override fun shareTable(roomName: String) { shareInvite?.invoke(roomName) }
+        override fun removeFromTable(member: String) = session.kick(member)
         override fun atHome() = current.phase == GamePhase.IDLE && joinTarget == null && !joinChecking && !standingsOpen &&
             returningTo == null && playingElsewhere == null
         override fun chime() = command("sound turn")
@@ -394,6 +395,7 @@ class GameController(context: Context) : SessionCallbacks {
     }
 
     fun shareTable() { click(); players.share() }
+    fun block(whom: String) { click(); players.block(whom) }
 
     /** Whether Android has put its question already: past that only its settings can say yes. */
     var noticesAsked: Boolean by store::noticesAsked

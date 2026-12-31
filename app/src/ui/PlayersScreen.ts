@@ -45,7 +45,7 @@ export function agoWords(seconds: number): string {
 }
 
 const BUSY: Partial<Record<PlayerEntry["status"], string>> = {
-  "in-match": "In a match",
+  "in-match": "Playing",
   searching: "Finding a match",
   "at-table": "At a table",
 };
@@ -389,15 +389,12 @@ export class PlayersScreen {
     const members = this.atTable() && model ? model.members : [];
     const seats = members.length > 0 && model ? lobbySeats(members, this.self, model.lobbySeats) : [];
     const memberAt = (view: number) => seats.find((seat) => seat.view === view)?.member ?? null;
-    const free = GUEST_VIEWS.filter((view) => memberAt(view) === null);
-    const waiting = new Map(this.asked.map((asked, index) => [free[index], asked]));
     element("players-seats").replaceChildren(
       ...([0, ...GUEST_VIEWS] as const).map((view) => {
         const item = tag("li", "pl-seat");
         const add = (mark: HTMLElement, name: string, under: string) =>
           item.append(mark, tag("b", "pl-name", name), tag("span", "pl-under", under));
         const member = memberAt(view);
-        const asked = view === 0 ? undefined : waiting.get(view);
         if (view === 0) {
           const name = this.you?.name ?? (members.length > 0 ? playerProfile(this.self, members).displayName : "");
           add(disc(name || "You"), "You", "");
@@ -417,10 +414,6 @@ export class PlayersScreen {
             remove.setAttribute("aria-label", `Remove ${profile.displayName}`);
             item.append(remove);
           }
-        } else if (asked) {
-          const mark = disc(asked.name);
-          mark.classList.add("asked");
-          add(mark, asked.name, "Asked…");
         } else {
           const mark = disc("");
           mark.classList.add("empty");
@@ -451,11 +444,11 @@ export class PlayersScreen {
         const item = tag("li", `pl-row${isAway ? " away" : ""}`);
         const who = tag("span", "pl-who");
         const doing = isAway
-          ? player.invited ? "Will see it next time" : `Here ${agoWords(player.ago)}`
+          ? player.invited ? "Will see it next time" : `Seen ${agoWords(player.ago)}`
           : busy ?? "Online";
         who.append(tag("b", "pl-name", player.name), tag("span", `pl-under${isAway || busy ? "" : " online"}`, doing));
         item.append(disc(player.name), who);
-        if (asked || (isAway && player.invited)) item.append(tag("span", "pl-done", asked ? "Asked…" : "Invited"));
+        if (asked || (isAway && player.invited)) item.append(tag("span", "pl-done", "Sent"));
         else if (!busy) {
           const ask = button("pl-invite", "Invite", () => (isAway ? this.leave(player) : this.invite(player)));
           ask.dataset.player = player.id;

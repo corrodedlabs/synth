@@ -59,14 +59,14 @@ check("and hears that one has gone", await shows(asha, "#players-count", "2 play
 
 await asha.click("#players-button");
 check("the players who are here", (await shows(asha, ".pl-row", "Rohan")) && (await shows(asha, ".pl-row", "Priya")));
-check("and the one who was", (await shows(asha, ".pl-row", "Dev")) && (await shows(asha, ".pl-row.away", "Here just now")));
+check("and the one who was", (await shows(asha, ".pl-row", "Dev")) && (await shows(asha, ".pl-row.away", "Seen just now")));
 check("nothing past the window's edge", (await inside(asha, "#players-panel :is(.pl-seat, .pl-row, #players-foot button)")).length === 0);
 await shot(asha, "2-players");
 
 await asha.click('.pl-invite[aria-label="Invite Rohan"]');
-check("the invited one is shown at the table", await shows(asha, ".pl-seat", "Asked…"));
+check("the invited one is marked in the list", await shows(asha, ".pl-done", "Sent"));
 const place = (name) => asha.evaluate((n) => [...document.querySelectorAll(".pl-seat")].find((e) => e.textContent.includes(n))?.querySelector(".pl-under").textContent, name);
-check("in the partner's seat", await asha.evaluate(() => [...document.querySelectorAll(".pl-seat")].findIndex((e) => e.textContent.includes("Rohan"))) === 1);
+check("and sits nowhere yet", await asha.evaluate(() => document.querySelectorAll(".pl-disc.empty").length === 3));
 check("their card arrives", await shows(rohan, "#invite-title", "Asha invites you"));
 check("with what is played", await shows(rohan, "#invite-detail", "Quick match · 1 of 4 seated"));
 await shot(asha, "3-asked");
@@ -87,7 +87,7 @@ check("a no is said kindly", await shows(asha, "#players-status", "Priya can't p
 check("the refused card is gone", await until(priya, () => document.getElementById("invite-card").classList.contains("hidden")));
 
 await asha.click('.pl-invite[aria-label="Invite Dev"]');
-check("an invite is left", await shows(asha, ".pl-done", "Invited"));
+check("an invite is left", await shows(asha, ".pl-done", "Sent"));
 await shot(asha, "5-left");
 
 // another comes by the table's link, and the host would rather play with them
@@ -120,7 +120,7 @@ check("and they are partners in the match", await asha.evaluate(() => (window.__
 check("the players screen makes way for it", await asha.evaluate(() => document.getElementById("players-panel").classList.contains("hidden")));
 
 await priya.click("#players-button");
-check("someone in a match can't be asked", (await shows(priya, ".pl-row", "In a match")) && !(await priya.locator('.pl-invite[aria-label="Invite Rohan"]').count()));
+check("someone in a match can't be asked", (await shows(priya, ".pl-row", "Playing")) && !(await priya.locator('.pl-invite[aria-label="Invite Rohan"]').count()));
 await priya.click("#players-back");
 check("the back button can be tapped", await until(priya, () => document.getElementById("players-panel").classList.contains("hidden")));
 await priya.click("#players-button");
@@ -134,7 +134,7 @@ await kavya.goto("about:blank");
 await priya.click("#players-button");
 check("Kavya has left", await shows(priya, ".pl-row.away", "Kavya"), await priya.locator("#players-list").innerText());
 await priya.click('.pl-invite[aria-label="Invite Kavya"]');
-await shows(priya, ".pl-done", "Invited");
+await shows(priya, ".pl-done", "Sent");
 await kavya.goto(URL_);
 check("a left invite is shown when they open the game", await shows(kavya, "#invite-title", "Priya wanted to play"));
 check("and that its sender is here now", await shows(kavya, "#invite-detail", "online now"));

@@ -22,6 +22,7 @@ class PlayersTest {
             override fun leaveTable() { did.add("leave table") }
             override fun joinTable(roomName: String) { did.add("join $roomName") }
             override fun shareTable(roomName: String) { did.add("share $roomName") }
+            override fun removeFromTable(member: String) { did.add("remove $member") }
             override fun atHome() = home
             override fun chime() {}
             override fun say(text: String) {}
@@ -55,6 +56,19 @@ class PlayersTest {
         players.handle(PlayerEvent.InviteAnswer("p2", "declined"))
         assertEquals("Rohan can't play just now.", view.status)
         assertEquals(emptyList(), view.asked)
+    }
+
+    @Test
+    fun `somebody blocked leaves the list, and our table`() {
+        here(rohan, priya)
+        players.block("p2")
+        assertEquals(PlayerCommand.BlockPlayer("p2"), sent.last())
+        players.handle(PlayerEvent.PlayerBlocked("p2"))
+        assertEquals(listOf(priya), view.players)
+        assertFalse(did.any { it.startsWith("remove") })
+        table("me", "guest")
+        players.handle(PlayerEvent.PlayerBlocked("guest"))
+        assertTrue("remove guest" in did)
     }
 
     @Test

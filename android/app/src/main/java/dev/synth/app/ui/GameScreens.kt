@@ -1350,14 +1350,14 @@ private fun LobbyScreen(controller: GameController, shareInvite: (String) -> Uni
 @Composable
 private fun OpenSeat(canFill: Boolean, open: Boolean, waiting: Boolean, modifier: Modifier, onFill: () -> Unit) {
     val body = if (canFill && open) modifier.testTag("add-bot").clickable(role = Role.Button, onClick = onFill) else modifier
-    val words = if (waiting) "Seating a bot" else if (canFill && open) "Empty seat, add a bot" else "Empty seat"
+    val words = if (waiting) "Filling the seat" else if (canFill && open) "Empty seat, fill it" else "Empty seat"
     Column(body.readAs(words), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(72.dp), contentAlignment = Alignment.Center) {
             BrushedEnso(false, Modifier.alpha(0.42f))
             Txt(if (waiting) "…" else "+", size = 30, opacity = 0.6f, spacing = 0f)
         }
-        Txt(if (waiting) "Seating…" else "Empty", size = 17, opacity = 0.7f, maxLines = 1)
-        if (canFill && !waiting) Txt("add a bot", size = 14, opacity = 0.6f, maxLines = 1)
+        Txt(if (waiting) "Filling…" else "Empty", size = 17, opacity = 0.7f, maxLines = 1)
+        if (canFill && !waiting) Txt("fill seat", size = 14, opacity = 0.6f, maxLines = 1)
     }
 }
 

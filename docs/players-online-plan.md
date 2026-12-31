@@ -56,7 +56,7 @@ Players on older Android versions show as away, because those versions don't say
 |---|---|
 | The list looks empty | Show recent players and WhatsApp sharing. Never show bots as people |
 | Existing players never agreed to be listed (71 have names saved) | List a player only after they open the new version. The privacy policy says so; there is no switch to hide |
-| Rude names or pestering | Invite limits, and later a word filter on names. Blocking is in the server but has no button. Check Google Play's rules on user content before release |
+| Rude names or pestering | Invite limits, and Block in the Android app (the shelf that a tap on a player brings up). There is no unblock, no block button on the website, and no way to report a player, which Google Play also asks for. Later a word filter on names |
 | Being watched | Rough times only ("18 min ago", "2 days ago"), and nobody listed after 3 days away |
 
 ## How we'll know it works

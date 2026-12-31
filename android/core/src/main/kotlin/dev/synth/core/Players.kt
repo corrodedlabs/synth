@@ -14,6 +14,7 @@ interface PlayersHost {
     fun leaveTable()
     fun joinTable(roomName: String)
     fun shareTable(roomName: String)
+    fun removeFromTable(member: String)
 
     /** The start screen is up, with nothing over it and no invite link waiting on it. */
     fun atHome(): Boolean
@@ -234,7 +235,15 @@ class Players(
                 left = event.invites
                 showNext()
             }
-            is PlayerEvent.Listed, is PlayerEvent.PlayerBlocked -> Unit // nothing here asks for these
+            is PlayerEvent.PlayerBlocked -> {
+                view = view.copy(players = view.players.filter { it.id != event.id }, asked = view.asked.filter { it.id != event.id })
+                // Somebody at our table: the block is kept, so they can go.
+                if (event.id in model.members && model.isHost) host.removeFromTable(event.id)
+                tell("Blocked. You won't see each other any more.")
+                refresh()
+                giveUpIfAlone()
+            }
+            is PlayerEvent.Listed -> Unit // nothing here asks for it
         }
     }
 
@@ -254,6 +263,11 @@ class Players(
         if (!host.send(PlayerCommand.InvitePlayer(player.id))) return tell("Still connecting. Try again.")
         view = view.copy(asked = view.asked + Asked(player.id, player.name))
         host.say("${player.name} is asked to your table.")
+    }
+
+    /** [whom]: an id from the list, or somebody at our table by their address there. The server's answer does the rest. */
+    fun block(whom: String) {
+        if (!host.send(PlayerCommand.BlockPlayer(whom))) tell("Still connecting. Try again.")
     }
 
     /** What we last said about an invite has been read. */

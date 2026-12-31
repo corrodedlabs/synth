@@ -167,8 +167,27 @@ try {
   check("somebody in a match shows as playing", await says("Dev, Playing", 25_000));
   shot("2-playing");
   await dev.context().close();
-  check("and somebody gone shows when they were last here", await says("Invite Dev, Seen just now", 70_000));
+  check("and somebody gone shows when they were last here", await says("Dev, Seen just now", 70_000));
   shot("2-gone");
+  const tapText = async (text) => {
+    const node = await find((n) => n.text.trim() === text);
+    if (!node) throw new Error(`the phone never showed "${text}"`);
+    input("tap", `${node.x}`, `${node.y}`);
+  };
+  const block = async () => {
+    await tap("block-person");
+    check("blocking asks once more", (await find((n) => n.id === "block-sure")) !== undefined);
+  };
+  await tapText("Dev, Seen just now");
+  await sleep(700);
+  shot("2-person");
+  await block();
+  shot("2-block");
+  await tap("block-cancel");
+  check("and can be thought better of", (await find((n) => n.id === "block-person")) !== undefined);
+  await block();
+  await tap("block-sure");
+  check("somebody blocked leaves the list", (await says("Blocked.")) && !nodes().some((n) => n.text.trim().startsWith("Dev, ")));
   await tap("invite-close");
 
   await tap("friends-button");
@@ -198,7 +217,7 @@ try {
   adb("shell", "input", "keyevent", "3"); // home
   check("in the background the phone is away", await shows(".pl-row.away", me));
   await page.click(`.pl-invite[aria-label="Invite ${me}"]`);
-  const leftOne = await shows(".pl-done", "Invited");
+  const leftOne = await shows(".pl-done", "Sent");
   check(`an invite is left${leftOne ? "" : `: ${await page.evaluate(() => `${document.getElementById("players-status")?.textContent} | ${[...document.querySelectorAll(".pl-row")].map((e) => `${e.className} ${e.textContent}`).join(" | ")}`)}`}`, leftOne);
   await page.click("#players-back");
   await shows("#players-button", "online", 2_000);
@@ -259,6 +278,12 @@ try {
     await other.waitForFunction(() => window.__game.state().roomName === null, null, { timeout: 10_000 }).then(() => true, () => false) &&
     (await says("Rohan, ")) && !nodes().some((n) => n.text.trim() === "Meera, partner"));
   shot("8-removed");
+  await other.evaluate((name) => window.__game.joinTable(name), await page.evaluate(() => window.__game.state().roomName));
+  await choose("Meera");
+  await block();
+  await tap("block-sure");
+  check("blocking a guest sends them off the table too",
+    await other.waitForFunction(() => window.__game.state().roomName === null, null, { timeout: 10_000 }).then(() => true, () => false));
   await tap("players-start");
   check("bots fill the rest and the match starts",
     await page.waitForFunction(() => window.__game.state().hand.length > 0, null, { timeout: 25_000 }).then(() => true, () => false));

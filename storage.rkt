@@ -43,6 +43,7 @@
          online-counts
          block-player!
          leave-invite!
+         block-id!
          left-invites
          forget-left-invite!
          save-push-token!
@@ -782,11 +783,17 @@
   (post! (λ (c)
            (define blocked
              (query-maybe-value c "SELECT player_id FROM directory WHERE public_id = ?1" public-id))
-           (when (and blocked (not (equal? blocked id)))
-             (query-exec c "INSERT OR IGNORE INTO blocks VALUES (?1, ?2)" id blocked)
-             (query-exec c "DELETE FROM left_invites
-                            WHERE (from_id = ?1 AND to_id = ?2) OR (from_id = ?2 AND to_id = ?1)"
-                         id blocked)))))
+           (when blocked (block! c id blocked)))))
+
+;; the same for someone whose player id we know, as at a table
+(define (block-id! id blocked) (post! (λ (c) (block! c id blocked))))
+
+(define (block! c id blocked)
+  (unless (equal? blocked id)
+    (query-exec c "INSERT OR IGNORE INTO blocks VALUES (?1, ?2)" id blocked)
+    (query-exec c "DELETE FROM left_invites
+                   WHERE (from_id = ?1 AND to_id = ?2) OR (from_id = ?2 AND to_id = ?1)"
+                id blocked)))
 
 ;; 'left; 'already when one from the last day is still waiting or was seen;
 ;; 'too-many when this player has left enough today; #f when storage is off

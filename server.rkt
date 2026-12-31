@@ -3495,6 +3495,25 @@
     (count-invite! 'declined)
     (tell-inviter! i 'declined)))
 
+;; whom: a public id from the players list, or someone at the sender's own table
+;; as the sender sees them. No invite between the two stays on a screen.
+(define (block-anyone! connection id whom)
+  (define email (connection-player connection))
+  (define mate
+    (for*/first ((room (rooms-with-member email))
+                 (member (game-room-members room))
+                 #:unless (bot-user? member)
+                 #:when (email=? (email-for email (user-email member)) whom))
+      (email->player-id (user-email member))))
+  (define blocked (or mate (player-behind whom id)))
+  (if mate (block-id! id mate) (block-player! id whom))
+  (for ((i (hash-values *invites*))
+        #:when (or (and (equal? (invite-from i) id) (equal? (invite-to i) blocked))
+                   (and (equal? (invite-from i) blocked) (equal? (invite-to i) id)))
+        #:when (end-invite! i))
+    (tell-player! (invite-to i) `(invite-over ,(invite-number i)))
+    (tell-inviter! i 'closed)))
+
 ;; this player just sat down at a table: if they were invited to it, that's a yes
 (define (accept-invites! id table)
   (for ((i (hash-values *invites*))
@@ -3561,10 +3580,10 @@
     ((list 'leave-invite (? string? to)) `(invite-result ,to ,(leave-invite-for! connection to)))
     ((list 'decline-invite (? exact-integer? number)) (decline-invite! id number) '(done))
     ((list 'seen-left-invite (? string? from)) (forget-left-invite! id from) '(done))
-    ((list 'block-player (? string? public))
-     (block-player! id public)
+    ((list 'block-player (? string? whom))
+     (block-anyone! connection id whom)
      (presence-changed!)
-     `(player-blocked ,public))
+     `(player-blocked ,whom))
     ;; minutes ahead of UTC, for the hours when nothing is sent
     ((list 'push-token (? push-token? token) (? exact-integer? offset))
      (save-push-token! id token (max -840 (min 840 offset)))
