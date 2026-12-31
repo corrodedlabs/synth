@@ -8,6 +8,9 @@ plugins {
 // Invite notifications need Firebase's file for this app. Without it the app builds and runs, and offers none.
 if (file("google-services.json").exists()) apply(plugin = "com.google.gms.google-services")
 
+// A debug build beside the Play Store's app on one phone, with its own ID and name, on a server of ours: see android/README.md.
+val testServer = project.findProperty("synth.testServer") as String?
+
 // Release signing comes from the environment, so keys never enter the repo: see android/README.md.
 val keystore: String? = System.getenv("SYNTH_KEYSTORE")
 
@@ -33,6 +36,7 @@ android {
             }
         }
         buildConfigField("String", "SERVER_URL", "\"wss://twenty-eight-game.fly.dev/test\"")
+        manifestPlaceholders["label"] = "28"
     }
     signingConfigs {
         if (keystore != null) {
@@ -45,6 +49,13 @@ android {
         }
     }
     buildTypes {
+        debug {
+            if (testServer != null) {
+                applicationIdSuffix = ".test"
+                manifestPlaceholders["label"] = "28 Test"
+                buildConfigField("String", "SERVER_URL", "\"$testServer\"")
+            }
+        }
         release {
             isMinifyEnabled = false
             // The native libraries' function names go in the bundle, so Play shows them in crashes.

@@ -23,6 +23,14 @@ cd android
 ./gradlew installDebug -Psynth.abis=x86_64   # an x86_64 emulator
 ```
 
+A phone with the Play Store's app refuses a debug build over it. This installs one beside it, called **28 Test**, on a
+server on this computer. It works while the phone is connected to adb:
+
+```sh
+adb reverse tcp:8095 tcp:8095
+./gradlew installDebug -Psynth.testServer=ws://127.0.0.1:8095/test
+```
+
 The table alone, on desktop (needs `glslc`):
 
 ```sh
