@@ -84,10 +84,12 @@ const overlaps = () => {
     ...all.filter((n) => /Empty seat|, (partner|opponent|away)$/.test(n.text.trim())).map((n) => [n.text.trim(), n.box]),
     ...all.filter((n) => BUTTONS.includes(n.id)).map((n) => [n.id, n.box]),
   ];
+  // A cross lies on the corner of its own player's avatar, and on nothing else.
+  things.push(...all.filter((n) => n.id === "kick").map((n) => [n.text.trim(), n.box]));
   const found = [];
   things.forEach(([a, p], i) => things.slice(i + 1).forEach(([b, q]) => {
     const wide = Math.min(p[2], q[2]) - Math.max(p[0], q[0]), high = Math.min(p[3], q[3]) - Math.max(p[1], q[1]);
-    if (wide > 2 && high > 2) found.push(`${a} / ${b}`);
+    if (wide > 2 && high > 2 && !(b.startsWith("Remove ") && a.startsWith(`${b.slice(7)}, `))) found.push(`${a} / ${b}`);
   }));
   if (things.length < 7) found.push(`only ${things.length} things on screen`);
   return found;
@@ -235,6 +237,12 @@ try {
   }
   screenAsBefore();
   await sleep(1_500);
+  const cross = await find((n) => n.id === "kick" && n.text.includes("Remove Meera"));
+  input("tap", `${cross.x}`, `${cross.y}`);
+  check("the cross sends them off the table, and only them",
+    await other.waitForFunction(() => window.__game.state().roomName === null, null, { timeout: 10_000 }).then(() => true, () => false) &&
+    (await says("Rohan, ")) && !nodes().some((n) => n.text.trim() === "Meera, partner"));
+  shot("8-removed");
   await tap("players-start");
   check("bots fill the rest and the match starts",
     await page.waitForFunction(() => window.__game.state().hand.length > 0, null, { timeout: 25_000 }).then(() => true, () => false));

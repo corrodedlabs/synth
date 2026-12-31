@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -203,11 +204,39 @@ internal fun HomeTable(controller: GameController, name: String) {
                 ring()
                 words(TextAlign.Center)
             }
+            // On the avatar's corner, and off its middle, where a tap swaps partners. The one at the top starts lower: a
+            // touch outside the table's box wouldn't reach it.
+            val top = if (view == 2) -1 else -8
+            if (profile != null && model.isHost && isWaitingTable(model)) RemoveBadge(
+                profile.displayName,
+                Modifier.absoluteOffset((x - 26 + 28).dp, (y - 26 + top).dp).size(34.dp),
+                Modifier.padding(top = (-1 - top).dp),
+            ) { controller.kick(member!!) }
         }
         seat(2, 160, 27)
         seat(3, 44, 88)
         seat(1, 276, 88)
         seat(0, 160, 172)
+    }
+}
+
+/** The host's, on the corner of somebody's avatar: a red cross that sends them off the table. [mark] places the cross in it. */
+@Composable
+internal fun RemoveBadge(name: String, modifier: Modifier, mark: Modifier = Modifier, onClick: () -> Unit) {
+    Box(
+        modifier.testTag("kick").clickable(remember { MutableInteractionSource() }, indication = null, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = "Remove $name" },
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        Canvas(mark.size(20.dp)) {
+            // A rim of paper keeps it apart from an avatar of any colour.
+            drawCircle(PaperLight)
+            drawCircle(Red, size.minDimension / 2 - 1.5.dp.toPx())
+            val near = size.width * 0.35f
+            val far = size.width - near
+            drawLine(PaperLight, Offset(near, near), Offset(far, far), 1.8.dp.toPx(), StrokeCap.Round)
+            drawLine(PaperLight, Offset(near, far), Offset(far, near), 1.8.dp.toPx(), StrokeCap.Round)
+        }
     }
 }
 

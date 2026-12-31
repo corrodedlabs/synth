@@ -218,6 +218,7 @@ export class GameState {
       joinTable: (roomName) => this.sitWith(roomName),
       startWithBots: () => this.startWithBots(),
       makePartner: (member) => this.session?.makePartner(member),
+      kick: (member) => this.session?.kick(member),
       shareTable: (roomName) => void window.open(whatsAppInvite(roomName), "_blank", "noopener"),
       nextTable: () => this.session?.roomName ?? "",
       chime: () => this.sound.yourTurn(),

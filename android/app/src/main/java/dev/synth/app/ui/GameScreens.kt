@@ -133,7 +133,7 @@ private val SEATS_IN_ROW = 540.dp      // a window shorter than this has no room
 private val SEATS_TIGHT = 420.dp       // and one shorter than this has to squeeze a row of them to fit
 private val SEAT_WIDTH = 140.dp        // the longest name fits in it, a little smaller
 private val SEAT_HEIGHT = 110.dp       // the ring, the name and the line under it
-private val KICK_HEIGHT = 40.dp        // the host's button to remove a player, under the seat
+private val KICK_HEIGHT = 40.dp        // the host's Make partner, under the seat
 private val SEARCH_REST = 310.dp       // the search screen's title, clock and buttons, beside its ring of seats in portrait
 private val STANDINGS_LOWEST = 300.dp  // less than this, left by the keyboard, has no room for a list under the name box
 private val STANDINGS_TABS = listOf("This Week" to "standings-tab-week", "All Time" to "standings-tab-all")  // in StandingsWindow's order
@@ -1366,7 +1366,8 @@ private fun TakenSeat(profile: PlayerProfile, tag: String?, away: Boolean, onKic
             arrive.animateTo(1f, tween(130))
         }
     }
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+    Box(modifier) {
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         val words = listOfNotNull(profile.displayName, tag?.replace(" · ", ", ")).joinToString(", ")
         Column(Modifier.fillMaxWidth().readAs(words), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
@@ -1387,15 +1388,10 @@ private fun TakenSeat(profile: PlayerProfile, tag: String?, away: Boolean, onKic
         NameTxt(profile.displayName, size = 17, least = 12)
         if (tag != null) Txt(tag, size = 14, opacity = 0.6f, maxLines = 1)
         }
-        // One line where a seat is wide, as on a phone's side, and two where it isn't.
-        if (onKick != null) FlowRow(horizontalArrangement = Arrangement.Center, itemVerticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(KICK_HEIGHT).testTag("kick").semantics { contentDescription = "Remove ${profile.displayName}" }.clickable(role = Role.Button, onClick = onKick), contentAlignment = Alignment.Center) {
-                Box(Modifier.size(22.dp).border(1.dp, Red.copy(alpha = 0.4f), CircleShape), contentAlignment = Alignment.Center) {
-                    BasicText("✕", Modifier.wordless(), style = TextStyle(color = Red, fontSize = 12.sp))
-                }
-            }
-            if (onPartner != null) PartnerButton(profile.displayName, onPartner)
+        if (onPartner != null) PartnerButton(profile.displayName, onPartner)
         }
+        // The ring is in the middle of the seat, 72 wide: this is its corner.
+        if (onKick != null) RemoveBadge(profile.displayName, Modifier.align(Alignment.TopCenter).absoluteOffset(x = 28.dp).size(40.dp), Modifier.padding(top = 2.dp), onKick)
     }
 }
 

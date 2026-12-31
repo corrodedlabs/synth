@@ -97,6 +97,12 @@ await meera.evaluate((name) => window.__game.joinTable(name), await asha.evaluat
 check("and isn't on the list any more", await until(asha, () => ![...document.querySelectorAll(".pl-row")].some((e) => e.textContent.includes("Meera"))));
 check("the second to come plays against the host", (await shows(asha, ".pl-seat .pl-name", "Meera")) && (await place("Meera")) === "Opponent");
 await shot(asha, "6-two-guests");
+check("only the host can remove anyone", (await rohan.locator(".pl-kick, .kick-button").count()) === 0);
+await asha.click('.pl-kick[aria-label="Remove Meera"]');
+check("the cross sends them off the table", (await until(asha, () => window.__game.state().members.length === 2)) &&
+  (await until(meera, () => window.__game.state().roomName === null)) && (await place("Rohan")) === "Partner");
+await meera.evaluate((name) => window.__game.joinTable(name), await asha.evaluate(() => window.__game.state().roomName));
+await shows(asha, ".pl-seat .pl-name", "Meera");
 check("only the host can change that", (await rohan.locator(".partner-button").count()) === 0);
 await asha.click('.pl-seat button[aria-label="Make Meera your partner"]');
 check("one tap makes them partners",

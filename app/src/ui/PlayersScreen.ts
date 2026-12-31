@@ -19,6 +19,7 @@ export interface PlayersHost {
   readonly joinTable: (roomName: string) => void;
   readonly startWithBots: () => void;
   readonly makePartner: (member: string) => void;
+  readonly kick: (member: string) => void;
   readonly shareTable: (roomName: string) => void;
   // the name our next table will have
   readonly nextTable: () => string;
@@ -406,6 +407,11 @@ export class PlayersScreen {
           if (profile.isBot) mark.textContent = profile.avatar;
           const away = model?.lobbyAway?.includes(member) ?? false;
           add(mark, profile.displayName, away ? "Away" : ROLES[view]);
+          if (model?.isHost) {
+            const remove = button("pl-kick", "", () => this.host.kick(member));
+            remove.setAttribute("aria-label", `Remove ${profile.displayName}`);
+            item.append(remove);
+          }
           if (view !== 2 && model?.isHost && model.lobbySeats) {
             const move = button("pl-link", "Make partner", () => this.host.makePartner(member));
             move.setAttribute("aria-label", `Make ${profile.displayName} your partner`);
