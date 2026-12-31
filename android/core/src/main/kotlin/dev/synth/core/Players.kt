@@ -80,7 +80,7 @@ fun agoWords(seconds: Int): String {
 
 /** Why someone who is here can't be asked, or null when they can. */
 fun busyWords(status: PlayerStatus): String? = when (status) {
-    PlayerStatus.IN_MATCH -> "In a match"
+    PlayerStatus.IN_MATCH -> "Playing"
     PlayerStatus.SEARCHING -> "Finding a match"
     PlayerStatus.AT_TABLE -> "At a table"
     else -> null
@@ -314,11 +314,8 @@ class Players(
         back = emptyList()
         for (one in wanted) {
             val player = view.players.firstOrNull { it.id == one.id }
-            when {
-                player == null -> tell(resultWords("gone", one.name))
-                player.status == PlayerStatus.AVAILABLE -> invite(player)
-                else -> leaveInvite(player.id)
-            }
+            // Someone away too long to be in the list can still be left one. The server says if they can't.
+            if (player?.status == PlayerStatus.AVAILABLE) invite(player) else leaveInvite(one.id)
         }
     }
 

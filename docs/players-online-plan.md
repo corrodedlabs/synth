@@ -28,8 +28,9 @@ of people, and **Invite** brings one to a seat at the table drawn above it. It w
 
 1. While the start screen is open, the app stays connected, so the server knows who is online. In the background it
    disconnects, and the time is saved as "last here".
-2. **Free players** get an Invite button. **Busy players** show "In a match". **Everyone else** shows how long ago they
-   were here.
+2. **Free players** get an Invite button. **Busy players** show what they are doing, such as playing. **Everyone else** shows
+   how long ago they were here, up to 2 days. On Android a tick and "Sent" take the button's place once an invite is out;
+   the seat at the table stays empty until they sit down.
 3. Inviting opens a table for you, if you have none, and sends the invite. It lasts 45 seconds.
 4. The other player taps **Join**. The first to come is your partner; **Make partner** on anyone else swaps the two. If the table fills or closes first, the invite goes away.
 5. **Invite** works for people who are away too. They see it the next time they open the game, and can invite you back.
@@ -56,7 +57,7 @@ Players on older Android versions show as away, because those versions don't say
 | The list looks empty | Show recent players and WhatsApp sharing. Never show bots as people |
 | Existing players never agreed to be listed (71 have names saved) | List a player only after they open the new version. The privacy policy says so; there is no switch to hide |
 | Rude names or pestering | Invite limits, and later a word filter on names. Blocking is in the server but has no button. Check Google Play's rules on user content before release |
-| Being watched | Rough times only ("18 min ago", "2 days ago"), and nobody listed after 14 days away |
+| Being watched | Rough times only ("18 min ago", "2 days ago"), and nobody listed after 3 days away |
 
 ## How we'll know it works
 

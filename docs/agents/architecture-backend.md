@@ -98,7 +98,7 @@ The section "Who is here, and inviting them" in `server.rkt`, with the lists in 
   to each other by a `public_id` (`p` and 16 hex digits) that says nothing about their id.
 - **Here** means that an app has said `(watch-players #t)`: it is open and on screen. Someone connected in the background
   is away. The website and the Android app keep a connection on the start screen for this.
-- **Who is listed:** players with a name who haven't hidden themselves (`list-me`), seen in the last 14 days, 60 at most,
+- **Who is listed:** players with a name who haven't hidden themselves (`list-me`), seen in the last 3 days, 60 at most,
   and nobody who has blocked the asker or been blocked by them. They are listed by default. Whoever sits at the asker's own table is
   left out. No app has a button for `list-me` or `block-player` any more; the server still answers both.
 - **A live invite** needs a waiting table of the sender's with a seat free and a player who is available. It lasts

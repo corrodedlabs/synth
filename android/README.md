@@ -119,7 +119,8 @@ path: their GPU claims Vulkan 1.3 without its features, so the check sends them 
 `core/Players.kt` decides what shows, as `app/src/ui/PlayersScreen.ts` does on the web, and `ui/HomePlayers.kt` draws it.
 The app has no players screen as the website does. **Invite list** on the start screen slides a shelf of people up from
 the bottom, and **Invite** there asks one to a seat at the table drawn above it. The shelf takes its room from the menu
-and never lies over it (`WithInviteShelf`). The start screen stays up while that table fills (`PlayersView.open`), and the table is closed
+and never lies over it (`WithInviteShelf`). A tick
+and "Sent" show on whoever has been asked, and the seat stays empty until they come. The start screen stays up while that table fills (`PlayersView.open`), and the table is closed
 again if nobody comes. A table opened with Play with friends has the same button and shelf on its own screen.
 The app is "here" while it is on screen (`GameController.looking`).
 

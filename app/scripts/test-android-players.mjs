@@ -81,7 +81,7 @@ const overlaps = () => {
   const things = [
     ["you", at(137, 149, 183, 195)],
     ["cards", at(96, 62, 224, 144)],
-    ...all.filter((n) => /Empty seat|, (partner|opponent|asked…|away)$/.test(n.text.trim())).map((n) => [n.text.trim(), n.box]),
+    ...all.filter((n) => /Empty seat|, (partner|opponent|away)$/.test(n.text.trim())).map((n) => [n.text.trim(), n.box]),
     ...all.filter((n) => BUTTONS.includes(n.id)).map((n) => [n.id, n.box]),
   ];
   const found = [];
@@ -136,7 +136,7 @@ try {
   check("and doesn't show who until asked", !nodes().some((n) => n.id === "invite-shelf"));
   shot("1-home");
   await tap("invite-list");
-  check("Invite list brings up who is here", await says("Invite Rohan, online"));
+  check("Invite list brings up who is here", await says("Invite Rohan, Online"));
   apart("with the shelf up");
   shot("1-shelf");
   input("keyevent", "4");
@@ -152,21 +152,29 @@ try {
   };
   const dev = await guest("Dev");
   await tap("invite-list");
-  const person = await find((n) => n.text.includes("Invite Dev, online"));
+  const person = await find((n) => n.text.includes("Invite Dev, Online"));
   input("tap", `${person.x}`, `${person.y}`);
-  check("a tap asks them to a seat at the table", await says("Dev, asked…"));
+  check("a tap marks them as asked", await says("Dev, Online, invite sent"));
+  check("and nobody sits at the table yet", nodes().filter((n) => n.text.trim() === "Empty seat").length === 3);
   apart("while they are asked");
   shot("2-tapped");
   await dev.click("#invite-other");
   check("a no is said", await says("Dev can't play just now."));
   check("and the start screen is as it was", (await find((n) => n.id === "play-online")) !== undefined);
+  await dev.evaluate(() => { window.__game.playOnline("Dev"); });
+  await dev.waitForTimeout(500);
+  await dev.evaluate(() => window.__game.playBotsNow());
+  check("somebody in a match shows as playing", await says("Dev, Playing", 25_000));
+  shot("2-playing");
   await dev.context().close();
+  check("and somebody gone shows when they were last here", await says("Invite Dev, Seen just now", 70_000));
+  shot("2-gone");
   await tap("invite-close");
 
   await tap("friends-button");
   await tap("create-button");
   await tap("invite-list");
-  check("the friends' table has the people too", await says("Invite Rohan, online"));
+  check("the friends' table has the people too", await says("Invite Rohan, Online"));
   shot("2-friends-table");
   await tap("leave-table");
   check("leaving it leads back", (await find((n) => n.id === "play-online")) !== undefined);

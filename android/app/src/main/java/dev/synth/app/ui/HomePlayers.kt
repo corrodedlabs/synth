@@ -2,6 +2,7 @@ package dev.synth.app.ui
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -40,6 +41,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
@@ -60,7 +62,6 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.synth.app.GameController
-import dev.synth.core.Asked
 import dev.synth.core.InviteCard
 import dev.synth.core.PLAYERS_REFRESH_MS
 import dev.synth.core.PlayerEntry
@@ -81,13 +82,13 @@ internal val HOME_TABLE_HEIGHT = 200.dp
 private val ButtonShape = RoundedCornerShape(9.dp)
 private const val MOST_SHOWN = 20
 
-// The seats in the order the server gives them to people: our partner's, then the others'.
-private val GUEST_VIEWS = listOf(2, 3, 1)
 private val ROLES = listOf("you", "opponent", "partner", "opponent")
 
 private val Plum = Color(0xFF7A3B63)
 private val GreenEdge = Color(0xFF1F4425)
 private val OnlineGreen = Color(0xFF37A24A)
+private val BusyAmber = Color(0xFFD9902F)
+private val AwayGrey = Color(0xFF9A8E84)
 private val ShelfWood = Color(0xFF3A2720)
 private val ShelfEdge = Color(0xFF5B4033)
 private val ShelfInk = Color(0xFFFBF1E2)
@@ -108,19 +109,18 @@ private fun Medallion(name: String, size: Dp, color: Color, modifier: Modifier =
     }
 }
 
-/** Who has which seat, going round from ours, and who is asked to the ones that are free. */
+/** Who has which seat, going round from ours. */
 internal class TableSeats(controller: GameController) {
     private val model = controller.uiModel
     private val alone = listOf(controller.selfEmail, null, null, null)
     private val seats = if (isWaitingTable(model)) model.lobbySeats ?: alone else alone
     private val me = seats.indexOf(controller.selfEmail).coerceAtLeast(0)
     val members: List<String?> = List(4) { seats[(me + it) % 4] }
-    val asked: Map<Int, Asked> = GUEST_VIEWS.filter { members[it] == null }.zip(controller.playersView.asked).toMap()
 }
 
 /**
- * Four seats around a small fan of real cards. Yours has your initial in it. The others wait for whoever you invite
- * from the shelf, and a tap on an opponent makes them your partner.
+ * Four seats around a small fan of real cards. Yours has your initial in it. The others stay empty until
+ * somebody sits down, and a tap on an opponent makes them your partner.
  */
 @Composable
 internal fun HomeTable(controller: GameController, name: String) {
@@ -161,10 +161,9 @@ internal fun HomeTable(controller: GameController, name: String) {
         @Composable
         fun seat(view: Int, x: Int, y: Int) {
             val member = seats.members[view]
-            val asked = seats.asked[view]
             val profile = member?.takeIf { view != 0 }?.let { playerProfile(it, model.members, model.names) }
-            val called = profile?.displayName ?: asked?.name
-            val role = if (asked != null) "asked…" else if (member in model.lobbyAway) "away" else ROLES[view]
+            val called = profile?.displayName
+            val role = if (member in model.lobbyAway) "away" else ROLES[view]
             val swap = profile != null && view != 2 && model.isHost && model.lobbySeats != null
             val ring = @Composable {
                 Box(Modifier.size(52.dp), contentAlignment = Alignment.Center) {
@@ -172,11 +171,7 @@ internal fun HomeTable(controller: GameController, name: String) {
                         view == 0 -> Medallion(name, 46.dp, Red)
                         called != null -> key(called) {
                             Arriving {
-                                // The brush goes round in red while they make up their mind, as it does for whoever's turn it is.
-                                if (asked != null) {
-                                    BrushedEnso(true)
-                                    Medallion(called, 34.dp, accentOf(called), Modifier.alpha(0.6f))
-                                } else if (profile?.isBot == true) {
+                                if (profile?.isBot == true) {
                                     BrushedEnso(false)
                                     BasicText(profile.avatar, style = TextStyle(fontSize = 22.sp))
                                 } else Medallion(called, 46.dp, accentOf(called))
@@ -189,7 +184,7 @@ internal fun HomeTable(controller: GameController, name: String) {
             val words = @Composable { align: TextAlign ->
                 if (called != null) {
                     Txt(called, size = sizeToFit(called, if (view == 2) 90.dp else 86.dp, 16, least = 11, weight = FontWeight.W600, spacing = 0f), weight = FontWeight.W600, spacing = 0f, align = align, maxLines = 1)
-                    Txt(role, size = 13, color = if (asked != null) Red else Ink, opacity = 0.8f, spacing = 0f, align = align, maxLines = 1)
+                    Txt(role, size = 13, opacity = 0.8f, spacing = 0f, align = align, maxLines = 1)
                 }
             }
             val said = when {
@@ -228,7 +223,7 @@ private fun Arriving(content: @Composable () -> Unit) {
     Box(Modifier.fillMaxSize().graphicsLayer { scaleX = size.value; scaleY = size.value }, contentAlignment = Alignment.Center) { content() }
 }
 
-/** What became of the last invite, for a while. */
+/** What became of the last invite, for a while, or else whom we wait for. */
 @Composable
 internal fun inviteNews(controller: GameController): String {
     val news = controller.playersView.status
@@ -238,7 +233,8 @@ internal fun inviteNews(controller: GameController): String {
             controller.players.forgetNews()
         }
     }
-    return news
+    val asked = controller.playersView.asked
+    return news.ifEmpty { if (asked.isEmpty()) "" else "Invite sent to ${asked.joinToString(" and ") { it.name }}" }
 }
 
 /** An opponent of ours could be our partner instead: a tap on them at the table swaps the two. */
@@ -290,7 +286,7 @@ private fun InviteShelf(controller: GameController, low: Boolean, onClose: () ->
         }
     }
     val asked = view.asked.map { it.id }.toSet()
-    val people = view.inOrder.filter { it.id !in asked }.take(MOST_SHOWN)
+    val people = view.inOrder.take(MOST_SHOWN)
     val hint = when {
         view.status.isNotEmpty() -> view.status
         canSwap(controller) -> "Tap an opponent to swap partners"
@@ -333,25 +329,37 @@ private fun InviteShelf(controller: GameController, low: Boolean, onClose: () ->
         } else Row(
             Modifier.testTag("people").horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(9.dp),
-        ) { people.forEach { person -> key(person.id) { Person(person, low) { onInvite(person) } } } }
+        ) { people.forEach { person -> key(person.id) { Person(person, low, person.id in asked) { onInvite(person) } } } }
     }
 }
 
+/** Drawn, as the game's typeface has none. */
 @Composable
-private fun Person(player: PlayerEntry, low: Boolean, onTap: () -> Unit) {
+private fun Tick() = Canvas(Modifier.size(14.dp)) {
+    val line = 2.4.dp.toPx()
+    val turn = Offset(size.width * 0.38f, size.height * 0.82f)
+    drawLine(Green, Offset(size.width * 0.06f, size.height * 0.52f), turn, line, StrokeCap.Round)
+    drawLine(Green, turn, Offset(size.width * 0.94f, size.height * 0.18f), line, StrokeCap.Round)
+}
+
+@Composable
+private fun Person(player: PlayerEntry, low: Boolean, asked: Boolean, onTap: () -> Unit) {
     val away = player.status == PlayerStatus.AWAY
     val busy = busyWords(player.status)
-    val under = if (away) agoWords(player.ago) else busy?.lowercase() ?: "online"
-    val invited = away && player.invited
+    val under = if (away) "Seen ${agoWords(player.ago)}" else busy ?: "Online"
+    // An invite of ours is on their screen, or waits for them to come back.
+    val invited = asked || (away && player.invited)
     val free = busy == null && !invited
     val tile = Modifier.testTag("person").background(Tile, RoundedCornerShape(12.dp))
         .clickable(enabled = free, role = Role.Button, onClick = onTap)
-        .readAs(if (free) "Invite ${player.name}, $under" else "${player.name}, ${if (invited) "invited" else under}")
+        .readAs(if (free) "Invite ${player.name}, $under" else "${player.name}, $under${if (invited) ", invite sent" else ""}")
 
     @Composable
     fun face(size: Dp) = Box(Modifier.size(size), contentAlignment = Alignment.Center) {
-        Medallion(player.name, size, accentOf(player.name), Modifier.alpha(if (free && !away) 1f else 0.55f))
-        if (!away && busy == null) Box(Modifier.align(Alignment.BottomEnd).size(13.dp).background(Tile, CircleShape).padding(2.dp).background(OnlineGreen, CircleShape))
+        Medallion(player.name, size, accentOf(player.name), Modifier.alpha(if (away) 0.55f else 1f))
+        // Green for free, amber for busy, grey for away.
+        val dot = if (away) AwayGrey else if (busy != null) BusyAmber else OnlineGreen
+        Box(Modifier.align(Alignment.BottomEnd).size(14.dp).background(Tile, CircleShape).padding(2.dp).background(dot, CircleShape))
     }
 
     @Composable
@@ -366,21 +374,25 @@ private fun Person(player: PlayerEntry, low: Boolean, onTap: () -> Unit) {
     @Composable
     fun button(modifier: Modifier, height: Dp) = Box(
         modifier.heightIn(min = height)
+            .then(if (invited) Modifier.border(1.5.dp, Green, RoundedCornerShape(7.dp)) else Modifier)
             .then(if (free) Modifier.background(GreenEdge, RoundedCornerShape(7.dp)).padding(bottom = 3.dp) else Modifier)
-            .background(if (free) Green else TileOff, RoundedCornerShape(7.dp)),
+            .background(if (free) Green else if (invited) Color.Transparent else TileOff, RoundedCornerShape(7.dp)),
         contentAlignment = Alignment.Center,
     ) {
-        Txt(if (free) "Invite" else if (invited) "Invited" else "Busy", Modifier.padding(horizontal = 10.dp, vertical = 2.dp), size = 17, weight = FontWeight.W600, color = if (free) PaperLight else Ink, opacity = if (free) 1f else 0.75f, spacing = 0f, maxLines = 1)
+        if (invited) Row(Modifier.padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Tick()
+            Txt("Sent", size = 17, weight = FontWeight.W600, color = Green, spacing = 0f, maxLines = 1)
+        } else Txt(if (free) "Invite" else "Busy", Modifier.padding(horizontal = 10.dp, vertical = 2.dp), size = 17, weight = FontWeight.W600, color = if (free) PaperLight else Ink, opacity = if (free) 1f else 0.75f, spacing = 0f, maxLines = 1)
     }
 
     if (low) Row(tile.padding(8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         face(42.dp)
-        Column(Modifier.width(76.dp)) { words(76.dp, TextAlign.Start) }
-        button(Modifier, 36.dp)
-    } else Column(tile.width(102.dp).padding(start = 7.dp, end = 7.dp, top = 9.dp, bottom = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.width(92.dp)) { words(92.dp, TextAlign.Start) }
+        button(Modifier.widthIn(min = 72.dp), 36.dp)
+    } else Column(tile.width(114.dp).padding(start = 7.dp, end = 7.dp, top = 9.dp, bottom = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         face(50.dp)
         Spacer(Modifier.size(3.dp))
-        words(88.dp, TextAlign.Center)
+        words(100.dp, TextAlign.Center)
         Spacer(Modifier.size(6.dp))
         button(Modifier.fillMaxWidth(), 36.dp)
     }

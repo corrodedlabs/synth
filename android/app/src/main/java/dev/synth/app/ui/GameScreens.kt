@@ -1249,7 +1249,6 @@ private fun LobbyScreen(controller: GameController, shareInvite: (String) -> Uni
     val me = table.indexOf(controller.selfEmail).coerceAtLeast(0)
     val around = List(4) { table[(me + it) % 4] }
     val host = model.members.lastOrNull()
-    val invited = TableSeats(controller).asked
     // A tap shows at once, and asks only once, however slow the answer is.
     var asked by remember { mutableStateOf(emptySet<Int>()) }
     LaunchedEffect(model.members.size) { asked = emptySet() }
@@ -1259,7 +1258,7 @@ private fun LobbyScreen(controller: GameController, shareInvite: (String) -> Uni
         val member = around[view]
         if (member == null) {
             val number = (me + view) % 4
-            OpenSeat(model.isHost, !full, number in asked, invited[view]?.name, modifier) {
+            OpenSeat(model.isHost, !full, number in asked, modifier) {
                 if (number !in asked) {
                     asked = asked + number
                     controller.addBot(number)
@@ -1344,15 +1343,7 @@ private fun LobbyScreen(controller: GameController, shareInvite: (String) -> Uni
 }
 
 @Composable
-private fun OpenSeat(canFill: Boolean, open: Boolean, waiting: Boolean, invited: String?, modifier: Modifier, onFill: () -> Unit) {
-    if (invited != null) return Column(modifier.readAs("$invited, asked…"), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(72.dp), contentAlignment = Alignment.Center) {
-            BrushedEnso(true)
-            Initial(initial(invited), 72.dp, size = 26, color = Red)
-        }
-        NameTxt(invited, size = 17, least = 12)
-        Txt("asked…", size = 14, color = Red, maxLines = 1)
-    }
+private fun OpenSeat(canFill: Boolean, open: Boolean, waiting: Boolean, modifier: Modifier, onFill: () -> Unit) {
     val body = if (canFill && open) modifier.testTag("add-bot").clickable(role = Role.Button, onClick = onFill) else modifier
     val words = if (waiting) "Seating a bot" else if (canFill && open) "Empty seat, add a bot" else "Empty seat"
     Column(body.readAs(words), horizontalAlignment = Alignment.CenterHorizontally) {

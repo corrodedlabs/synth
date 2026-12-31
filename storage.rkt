@@ -668,7 +668,7 @@
 ;; The queries say ?1 and not $1: SQLite counts $1, $2 in the order they appear,
 ;; whatever their numbers.
 
-(define +listed-days+ 14)      ; away longer than this: not shown any more
+(define +listed-days+ 3)       ; away this long: not shown any more, so "2 days ago" is the oldest
 (define +players-shown+ 60)
 (define +invite-days+ 7)       ; an invite waits this long
 (define +invites-a-day+ 10)    ; that one player may leave
@@ -1634,7 +1634,7 @@
     (define (public id) (first (player-card id)))
     (define (names viewer here)
       (map (λ (entry) (cdr (assq 'name (cdr entry)))) (players-for viewer here)))
-    (for ((id '("dira" "dirb" "dirc" "dird" "dire")) (name '("Ann" "Ben" "Cat" "Dan" "Eve")) (ago '(0 60 30 90 1300000)))
+    (for ((id '("dira" "dirb" "dirc" "dird" "dire")) (name '("Ann" "Ben" "Cat" "Dan" "Eve")) (ago (list 0 60 30 90 (+ 60 (* 3 86400)))))
       (save-player-name! id name)
       (player-seen! id #:at (- now ago)))
     (player-seen! "dirx") ; has no name

@@ -344,9 +344,9 @@ export class PlayersScreen {
     if (!back) return;
     this.back = null;
     const player = this.players.find((entry) => entry.id === back.id);
-    if (!player) return this.tell(resultWords("gone", back.name));
-    if (player.status === "available") this.invite(player);
-    else this.leave(player);
+    // Someone away too long to be in the list can still be left one. The server says if they can't.
+    if (player?.status === "available") this.invite(player);
+    else this.leave(back);
   }
 
   // --- drawing ---
