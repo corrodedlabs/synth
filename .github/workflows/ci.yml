@@ -68,7 +68,7 @@ jobs:
       - name: Server restart, limits and health tests
         run: raco test -t server-tests.rkt
       - name: A frozen server is started again
-        run: sh keep-running-test.sh
+        run: bash keep-running-test.sh
 
   image:
     name: Server image
@@ -91,6 +91,9 @@ jobs:
           docker logs game
           echo "::error::The server image doesn't start, or can't make a table"
           exit 1
+      # A server that never heard of GAME-DB works too, but forgets everybody at the next deploy.
+      - name: In the image, the server saves where GAME-DB says
+        run: docker exec game sh -c 'test -s /tmp/game.db && test ! -e /app/game.db'
       - name: In the image, a frozen server is started again
         run: |
           docker exec game sh -c 'for p in /proc/[0-9]*; do [ "$(cat $p/comm)" = racket ] && kill -STOP ${p#/proc/}; done; true'
