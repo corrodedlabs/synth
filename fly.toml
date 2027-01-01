@@ -31,6 +31,8 @@ primary_region = "sin"
 # Asks the server to make a table and take it down again (server.rkt,
 # "health check"). Top-level on purpose: a failing check is reported, and
 # doesn't cut off the players this one machine is serving.
+# fly.io only reports it: keep-running.sh, in the image, asks too and starts a
+# frozen server again.
 [checks]
   [checks.table]
     type = "http"

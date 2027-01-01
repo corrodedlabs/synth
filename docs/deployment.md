@@ -115,6 +115,13 @@ Notes:
   `https://<app>.fly.dev/health` answers `ok` once a table can be made, and
   503 with the reason when it can't. fly.io asks it every minute (`[checks]` in
   `fly.toml`): `fly checks list -a <app>`.
+- **A frozen server is started again by itself**, after about 3 to 4 minutes. `keep-running.sh` starts the server and
+  asks `/health` every 30 seconds. A new server has 3 minutes for its first answer; after that, five times in a row without one, or without a table, and it logs what the
+  server was doing and replaces it. Matches come back as after a deploy. To see whether it happened, and the evidence:
+  `fly logs -a <app> --no-tail | grep keep-running`. That shows recent logs only. By hand:
+  `fly machine restart <machine id> -a <app>`.
+  It was made after the freeze of 1 January 2027 (03:10 to 05:21 UTC), whose cause isn't known: the process slept, its
+  timers still ran, and 156 connections waited at the door without being let in. Memory and disk were fine.
 - The in-process bots dial back into the server via `GAME-PORT`, which the
   `--port` flag sets automatically — nothing to configure.
 - Clients ping when a connection has been quiet for 25 s (the website for 10 s in a match), so fly's proxy will not cull
