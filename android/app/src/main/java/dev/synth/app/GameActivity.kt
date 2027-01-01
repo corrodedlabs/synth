@@ -2,6 +2,7 @@ package dev.synth.app
 
 import android.animation.AnimatorSet
 import android.animation.ObjectAnimator
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.res.Configuration
@@ -37,6 +38,8 @@ import dev.synth.core.AppLink
 import dev.synth.core.readAppLink
 import org.json.JSONObject
 import org.libsdl.app.SDLActivity
+
+private const val NOTICES_REQUEST = 2828
 
 /**
  * SDL draws the table on its surface; Compose lays menus and panels over it. A touch that no panel
@@ -186,6 +189,8 @@ class GameActivity : SDLActivity(), LifecycleOwner, SavedStateRegistryOwner {
 
         if (BuildConfig.DEBUG) intent.getStringExtra("server")?.let(controller::useServer)
         controller.resync()
+        controller.askForNotices = ::askForNotices
+        controller.shareInvite = ::shareInvite
         handleLink(intent)
         controller.start()
         updates.start()
@@ -218,6 +223,7 @@ class GameActivity : SDLActivity(), LifecycleOwner, SavedStateRegistryOwner {
         }
         super.onStart()
         registry.handleLifecycleEvent(Lifecycle.Event.ON_START)
+        if (gpuProblem == null) controller.looking(true)
     }
 
     override fun onResume() {
@@ -236,6 +242,7 @@ class GameActivity : SDLActivity(), LifecycleOwner, SavedStateRegistryOwner {
     }
 
     override fun onStop() {
+        if (gpuProblem == null) controller.looking(false)
         registry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
         super.onStop()
         TableBridge.away = true
@@ -251,6 +258,8 @@ class GameActivity : SDLActivity(), LifecycleOwner, SavedStateRegistryOwner {
             controller.onMatchFinished = null
             controller.requestReview = null
             controller.onSay = null
+            controller.askForNotices = null
+            controller.shareInvite = null
             reviews.stop()
             updates.stop()
         }
@@ -288,8 +297,37 @@ class GameActivity : SDLActivity(), LifecycleOwner, SavedStateRegistryOwner {
                 val old = intent!!.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
                 if (!old) openWebUrl(this, link.url)
             }
-            null -> Unit
+            null -> openedByNotice(intent)
         }
+    }
+
+    /** A tapped notification brings what push.rkt sent with it. A reminder shows who is here. An invite without a table
+     * has a card that says the rest. */
+    private fun openedByNotice(intent: Intent?) {
+        val kind = intent?.getStringExtra("kind") ?: return
+        if (kind == "reminder") {
+            intent.removeExtra("kind")
+            if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) controller.showPeople = true
+            return
+        }
+        if (kind != "invite") return
+        val table = intent.getStringExtra("table")?.takeIf { it.isNotBlank() } ?: return
+        // Once only: Android brings the same intent along with a rebuilt screen, or from the recent apps.
+        intent.removeExtra("table")
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        if (gpuProblem != null) inviteRoom = table else controller.offerJoin(table)
+    }
+
+    /** Android asks from version 13. Before that its settings alone decide, and notifications are on to begin with. */
+    private fun askForNotices() {
+        if (Build.VERSION.SDK_INT < 33) return
+        controller.noticesAsked = true
+        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTICES_REQUEST)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        if (requestCode == NOTICES_REQUEST) controller.noticesChanged()
+        else super.onRequestPermissionsResult(requestCode, permissions, grantResults)
     }
 
     private fun composeView(content: @Composable () -> Unit) = ComposeView(this).apply {

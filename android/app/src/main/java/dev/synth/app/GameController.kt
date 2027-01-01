@@ -32,7 +32,14 @@ import dev.synth.core.StandingsData
 import dev.synth.core.StandingsWindow
 import dev.synth.core.MatchSide
 import dev.synth.core.PendingRequest
+import dev.synth.core.PlayerEntry
+import dev.synth.core.PlayerStatus
+import dev.synth.core.PlayerCommand
+import dev.synth.core.PlayerEvent
 import dev.synth.core.PlayerIndex
+import dev.synth.core.Players
+import dev.synth.core.PlayersHost
+import dev.synth.core.PlayersView
 import dev.synth.core.SessionCallbacks
 import dev.synth.core.SessionPlace
 import dev.synth.core.Suit
@@ -66,6 +73,10 @@ const val STANDINGS_WAIT_MS = 15_000L
 // The last seconds of our turn show beside "Your turn"; before then the clock stays out of the way.
 // The countdown to a deal the server will do itself starts to show at the same point.
 const val TURN_CLOCK_SECONDS = 10
+// The start screen's own connection, which shows who is here: how long before it is tried again after it drops.
+private const val WATCH_AGAIN_MS = 30_000L
+// After leaving a table, once the old connection has closed.
+private const val WATCH_SOON_MS = 800L
 
 /** A short table message, such as "You take 4". */
 data class TableMoment(val title: String, val detail: String = "")
@@ -73,6 +84,8 @@ data class BidNote(val seat: Int, val text: String)
 data class EmoteNote(val seat: Int, val glyph: String, val key: Long)
 data class TrumpReveal(val suit: Suit, val shownBy: String)
 data class TrickWin(val seat: Int, val key: Long)
+
+private const val NAME_SETTLES_MS = 1_500L
 
 /**
  * Owns the session and the model, as GameState.ts does on the web: every action updates the model, then
@@ -204,6 +217,34 @@ class GameController(context: Context) : SessionCallbacks {
     private var trickKey = 0L
     private var emoteKey = 0L
 
+    // Who is here, and invites (HomePlayers.kt).
+    var playersView by mutableStateOf(PlayersView())
+        private set
+    var inviteNotices by mutableStateOf(InviteNotices.UNAVAILABLE)
+        private set
+    // The activity's part: Android's question about notifications or its settings, and sending the table's link.
+    var askForNotices: (() -> Unit)? = null
+    var shareInvite: ((String) -> Unit)? = null
+    private val push = InvitePush(app, store)
+    private var onScreen = false
+    private var bringBots = false // the table starts as soon as they are seated
+    val players = Players(object : PlayersHost {
+        override fun send(command: PlayerCommand) = session.sendAboutPlayers(command)
+        override fun connect() = session.warmStandings(playerName)
+        override fun openTable() = session.createTable(playerName, 2)
+        override fun leaveTable() = session.leaveRoom()
+        override fun joinTable(roomName: String) {
+            session.standUp()
+            session.joinByLink(playerName, roomName)
+        }
+        override fun shareTable(roomName: String) { shareInvite?.invoke(roomName) }
+        override fun removeFromTable(member: String) = session.kick(member)
+        override fun atHome() = current.phase == GamePhase.IDLE && joinTarget == null && !joinChecking && !standingsOpen &&
+            returningTo == null && playingElsewhere == null
+        override fun chime() = command("sound turn")
+        override fun say(text: String) = this@GameController.say(text)
+    }) { playersView = it }
+
     var savedPlayerName by mutableStateOf(
         store.playerName?.trim()?.takeIf(::isRealName).orEmpty()
     )
@@ -216,6 +257,7 @@ class GameController(context: Context) : SessionCallbacks {
     fun updatePlayerName(name: String) {
         savedPlayerName = name.trim()
         saveName(name)
+        watchIn(NAME_SETTLES_MS) // once they stop typing, the others see who is here
     }
     val isActingHost: Boolean get() = actingHostEmail(uiModel.members) == session.email
     val canExpose: Boolean get() = canExposeTrump(uiModel)
@@ -296,6 +338,108 @@ class GameController(context: Context) : SessionCallbacks {
         }
     }
 
+    // --- who is here ---
+
+    /** The app came on screen or left it. Invites on a card are for those who are looking. */
+    fun looking(here: Boolean) {
+        onScreen = here
+        session.sendAboutPlayers(PlayerCommand.WatchPlayers(here))
+        if (here) {
+            noticesChanged() // the phone's settings may have been changed meanwhile
+            watchFromHome()
+            players.refresh()
+        }
+    }
+
+    // The start screen says how many others are here, so it keeps a connection, without a word when it can't.
+    private fun watchFromHome() {
+        if (!onScreen || current.phase != GamePhase.IDLE || returningTo != null || playingElsewhere != null) return
+        if (session.storedActiveMatch() != null || session.storedLobby() != null) return
+        session.warmStandings(playerName)
+    }
+    private val watchAgain = Runnable { watchFromHome() }
+    private fun watchIn(milliseconds: Long) {
+        handler.removeCallbacks(watchAgain)
+        handler.postDelayed(watchAgain, milliseconds)
+    }
+
+    override fun connected() {
+        session.sendAboutPlayers(PlayerCommand.WatchPlayers(onScreen))
+        players.connected()
+        push.sync(session::sendAboutPlayers)
+    }
+
+    override fun offline() {
+        players.offline()
+        watchIn(WATCH_AGAIN_MS)
+    }
+
+    override fun players(event: PlayerEvent) {
+        val names = when (event) {
+            is PlayerEvent.Players -> event.players.map { it.name }
+            is PlayerEvent.Invited -> listOf(event.name)
+            is PlayerEvent.LeftInvites -> event.invites.map { it.name }
+            else -> emptyList()
+        }
+        if (names.isNotEmpty()) keepOutOfReports(names)
+        players.handle(event)
+    }
+
+    /** To our table when they are here, and otherwise an invite that waits for them. [name]: ours, from the start screen. */
+    fun invite(player: PlayerEntry, name: String = playerName) {
+        click()
+        if (current.phase == GamePhase.IDLE) {
+            saveName(name)
+            session.rename(name)
+        }
+        if (player.status == PlayerStatus.AWAY) players.leaveInvite(player.id) else players.invite(player)
+        askAboutNotices()
+    }
+
+    fun shareTable() { click(); players.share() }
+    fun block(whom: String) { click(); players.block(whom) }
+
+    /** Whether Android has put its question already: past that only its settings can say yes. */
+    var noticesAsked: Boolean by store::noticesAsked
+
+    /** Once, at the first invite or back home from the first match. After that Android's own settings have the switch. */
+    private fun askAboutNotices() {
+        if (inviteNotices == InviteNotices.OFF && !store.noticesAsked) askForNotices?.invoke()
+    }
+
+    /** A tapped reminder brought them here: the start screen opens the invite list, and sets this back. */
+    var showPeople by mutableStateOf(false)
+
+    fun noticesChanged() {
+        inviteNotices = push.state
+        push.sync(session::sendAboutPlayers)
+    }
+
+    /** Whoever is at the table plays, with bots in the empty seats. */
+    fun startWithBots() {
+        click()
+        val seated = current.members.size
+        if (!current.isHost || current.phase != GamePhase.LOBBY) return
+        if (seated >= 4) return session.startGame()
+        bringBots = true
+        repeat(4 - seated) { session.addBot() }
+    }
+
+    private fun tableChanged() {
+        players.tableChanged(current)
+        if (current.phase != GamePhase.LOBBY) {
+            bringBots = false
+        } else if (bringBots && current.members.size >= 4) {
+            bringBots = false
+            session.startGame()
+        }
+    }
+
+    // A crash report mustn't hold any of them.
+    private fun keepOutOfReports(names: Collection<String>) {
+        CrashReports.names = (CrashReports.names + names.filter(::isRealName)).distinct().takeLast(100)
+    }
+
     /** The native table is new (or newly listening): tell it everything. */
     fun resync() {
         sendMute()
@@ -330,6 +474,7 @@ class GameController(context: Context) : SessionCallbacks {
         joinTarget = null
         tableNote = null
         saveName(name)
+        players.answeredElsewhere()
         session.joinByLink(name, room)
     }
 
@@ -410,6 +555,7 @@ class GameController(context: Context) : SessionCallbacks {
         joinChecking = false
         joinTarget = null
         tableNote = null
+        players.showNext()
     }
 
     // A table with a seat free gets its join button (back); any other says why not. refused: a join was just
@@ -426,6 +572,7 @@ class GameController(context: Context) : SessionCallbacks {
                 else -> joinStatus = null
             }
             tableNote?.let(::say)
+            players.showNext()
         }
     }
 
@@ -466,20 +613,22 @@ class GameController(context: Context) : SessionCallbacks {
         standingsLoading = false
         standingsFailed = false
         standingsWindow = StandingsWindow.WEEK
+        players.showNext()
         // Keep the warmed socket and standingsCache alive so reopening Standings or starting a match is instant.
     }
     fun addBot(seat: Int? = null) { click(); session.addBot(seat) }
     fun startGame() { click(); session.startGame() }
     fun leaveTable() { click(); session.leaveRoom() }
-    fun leaveMatch() { click(); session.leaveMatch() }
+    fun leaveMatch() { click(); session.leaveMatch(); watchIn(WATCH_SOON_MS) }
     fun kick(member: String) { click(); session.kick(member) }
+    fun makePartner(member: String) { click(); session.makePartner(member) }
     fun bid(value: Int) { click(); session.bid(value) }
     fun pass() { click(); session.pass() }
     fun chooseTrump(suit: Suit) { click(); session.chooseTrump(suit) }
     fun exposeTrump() { click(); session.exposeTrump() }
     fun nextHand() { click(); session.nextHand() }
     fun resolveAbandon(choice: AbandonChoice) { click(); abandonedName = null; session.resolveAbandon(choice) }
-    fun stopReturning() { click(); session.stopReturning() }
+    fun stopReturning() { click(); session.stopReturning(); watchIn(WATCH_SOON_MS) }
     fun playHere() {
         val place = playingElsewhere ?: return
         click()
@@ -487,7 +636,14 @@ class GameController(context: Context) : SessionCallbacks {
         session.playHere(playerName, place)
     }
     fun sendEmote(id: String) { session.sendEmote(id) }
-    fun goHome() { click(); statusText = ""; session.goHome() }
+    fun goHome() {
+        click()
+        val played = current.phase == GamePhase.FINISHED
+        statusText = ""
+        session.goHome()
+        watchIn(WATCH_SOON_MS)
+        if (played) askAboutNotices()
+    }
     fun playAgain() {
         click()
         statusText = ""
@@ -650,6 +806,7 @@ class GameController(context: Context) : SessionCallbacks {
         present(action, before)
         narrator.tell(action, before, current)?.let(::say)
         settleHeldInvite()
+        tableChanged()
     }
 
     private fun forgetClocks() {
@@ -689,8 +846,7 @@ class GameController(context: Context) : SessionCallbacks {
                 }
             }
             is GameAction.RoomLeft -> clearTable()
-            // A crash report mustn't hold any of them.
-            is GameAction.NamesChanged -> CrashReports.names = (CrashReports.names + action.names.values.filter(::isRealName)).distinct().takeLast(40)
+            is GameAction.NamesChanged -> keepOutOfReports(action.names.values)
             is GameAction.SearchStarted, is GameAction.SearchUpdated -> searchHeardAt = SystemClock.uptimeMillis()
             is GameAction.HandDealt -> {
                 shuffling = false
@@ -856,7 +1012,7 @@ class GameController(context: Context) : SessionCallbacks {
             "played=${m.playedCards.size} active=${m.activePlayer} pending=${m.pendingRequest?.javaClass?.simpleName} " +
             "minBid=${(m.pendingRequest as? PendingRequest.Bid)?.minBid} updateRequired=$updateRequiredVersion " +
             "match=${m.matchUs}-${m.matchThem} winner=${m.matchWinner} online=${m.online} found=${m.search?.found} seats=${m.seatMembers?.joinToString(",")} " +
-            "reconnecting=${returningTo != null} elsewhere=$playingElsewhere status='$statusText'")
+            "reconnecting=${returningTo != null} elsewhere=$playingElsewhere players=${playersView.online} card=${playersView.card?.title} status='$statusText'")
     }
 }
 

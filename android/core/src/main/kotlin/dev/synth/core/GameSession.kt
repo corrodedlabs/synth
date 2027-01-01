@@ -139,6 +139,15 @@ interface SessionCallbacks {
 
     // a table we asked to join turned us away (gone or full since the link was opened)
     fun joinRefused(roomName: String) {}
+
+    // who is here, and invites, which never wait for the table's pacing
+    fun players(event: PlayerEvent) {}
+
+    // the server knows who we are, and hears from us from now on
+    fun connected() {}
+
+    // the connection we had, or were trying for, is gone
+    fun offline() {}
 }
 
 data class TableStatus(val state: TableState, val seated: Int)
@@ -291,6 +300,8 @@ class GameSession(
     private var pendingIntent: SessionIntent = SessionIntent.STANDINGS
     private var pendingJoinRoom: String? = null
     private var silentStandings = false
+    // the server has said that it knows us, on this connection
+    private var known = false
 
     // what the players of this connection go by, as player-names told it, and ourselves from the start
     private var names: Map<String, String> = emptyMap()
@@ -424,7 +435,12 @@ class GameSession(
     // Background warm-up on the start screen: connects quietly and fetches standings without
     // showing errors or leaving IDLE if offline.
     fun warmStandings(playerName: String, window: StandingsWindow = StandingsWindow.WEEK) {
-        if (live || inRoom || searching || reconnecting != null) return
+        if (inRoom || searching || reconnecting != null) return
+        if (live) {
+            // They may have typed their name since this connection was made, and without one nobody sees them.
+            if (isRealName(playerName)) rename(playerName)
+            return
+        }
         startSession(playerName, SessionIntent.STANDINGS, standingsWindow = window, silent = true)
     }
 
@@ -479,6 +495,7 @@ class GameSession(
 
         retryJob?.cancel()
         live = true
+        known = false
         myServerIndex = 0
         seatNow = null
         betweenHands = false
@@ -554,7 +571,9 @@ class GameSession(
     }
 
     private fun teardown() {
+        if (live) callbacks.offline()
         live = false
+        known = false
         searching = false
         tableWaits?.cancel()
         sessionJob?.cancel()
@@ -643,6 +662,18 @@ class GameSession(
         callbacks.status("Joining the table…")
     }
 
+    /** Up from a waiting table to sit down at another. The server frees the old seat as it gives us the new one. */
+    fun standUp() {
+        if (inRoom && callbacks.getModel().phase == GamePhase.LOBBY) exitRoom("")
+    }
+
+    /** Whether it went: false until the server knows us. */
+    fun sendAboutPlayers(command: PlayerCommand): Boolean {
+        if (!known || socket?.isOpen != true) return false
+        send(command)
+        return true
+    }
+
     fun leaveRoom() {
         val room = callbacks.getModel().roomName
         if (socket == null || !inRoom || room == null) return
@@ -655,6 +686,14 @@ class GameSession(
         if (socket == null || !model.isHost || room == null) return
         if (targetEmail == email) return
         send(ClientCommand.KickFromRoom(room, email, targetEmail))
+    }
+
+    /** The server moves them across from us, and whoever sat there to the seat they leave. */
+    fun makePartner(targetEmail: String) {
+        val model = callbacks.getModel()
+        val room = model.roomName
+        if (socket == null || !model.isHost || room == null) return
+        send(ClientCommand.MakePartner(room, email, targetEmail))
     }
 
     fun addBot(seat: Int? = null) {
@@ -865,6 +904,11 @@ class GameSession(
             is ServerEvent.TurnTimer -> startTurnClock(event.seat, event.seconds)
             is ServerEvent.NameSet -> nameAnswered(event.name)
             is ServerEvent.PlayerNames -> learnNames(event.names)
+            is PlayerEvent -> callbacks.players(event)
+            ServerEvent.UserConnected -> if (!known) {
+                known = true
+                callbacks.connected()
+            }
             else -> {
                 when (event) {
                     is ServerEvent.RoomMembers -> seatNow = event.members.indexOf(email).takeIf { it >= 0 }
@@ -1550,7 +1594,7 @@ class GameSession(
             // The start screen lists no tables now (an invite link names its table), and the standings took the
             // leaderboard's place.
             is ServerEvent.ActiveRooms, is ServerEvent.Leaderboard, is ServerEvent.ProtocolOk, ServerEvent.RoomJoined, ServerEvent.UserConnected,
-            ServerEvent.LeaveAnswered, is ServerEvent.Ignored -> {}
+            ServerEvent.LeaveAnswered, is PlayerEvent, is ServerEvent.Ignored -> {}
         }
         return false
     }

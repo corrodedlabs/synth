@@ -1,6 +1,6 @@
 // Match play across hands: host + guest at one table with two bots.
 // Hand 1 runs to the between-hands panel (the host gets the deal button,
-// the guest a waiting note, match scores mirror); a guest's nextHand() is
+// the guest a waiting note, and as partners both see the same match score); a guest's nextHand() is
 // inert; the host's click deals hand 2 (table resets, match HUD and seat
 // names persist, hand number bumps, a menu someone has open stays open); after hand 2 the match score has
 // accumulated; the guest then leaves with the corner button (two-step
@@ -140,8 +140,8 @@ check("leave button is offered during a match", await visible(host, "leave-match
 const total = (points) => points.reduce((a, b) => a + b, 0);
 check("both views agree on the hand's card points", total(host1.points) === total(guest1.points));
 check(
-  "match scores mirror between host and guest",
-  host1.matchUs === guest1.matchThem && host1.matchThem === guest1.matchUs
+  "host and guest are partners, with the same match score",
+  host1.matchUs === guest1.matchUs && host1.matchThem === guest1.matchThem
 );
 check(
   "one team scored ±1/±2 game points",
@@ -205,8 +205,8 @@ await host.screenshot({ path: `${SHOTS}/04-hand2-host-panel.png` });
 
 check("hand number is 2 on both pages", host2.handNumber === 2 && guest2.handNumber === 2);
 check(
-  "match scores still mirror",
-  host2.matchUs === guest2.matchThem && host2.matchThem === guest2.matchUs
+  "their match scores still agree",
+  host2.matchUs === guest2.matchUs && host2.matchThem === guest2.matchThem
 );
 check(
   "hand 2 moved exactly one team's score",

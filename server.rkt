@@ -840,6 +840,7 @@
            add-user-to-game-room
            add-bot-to-game-room
            seat-order
+           seat-as-partner!
            room-remove-member!
            room-set-target!
            close-room!
@@ -1065,9 +1066,9 @@
                    members))))))])))
 
 ;; where each member of a room sits: room name -> (email -> seat). A member keeps
-  ;; the seat they took, and anyone who didn't pick one gets the next free seat going
-  ;; round from the host, who sits at 0: 3, then 2, then 1. Started with no choices,
-  ;; that's the order the table has always been seated in.
+  ;; the seat they took. Of those who didn't pick one, the first person to come is the
+  ;; host's partner, across at 2 from the host at 0. A bot leaves that seat to a person
+  ;; for as long as another is free.
   (define *seat-plans* (make-hash))
 
   (define (plan-for name) (hash-ref! *seat-plans* name make-hash))
@@ -1088,13 +1089,36 @@
                     (else #t))))
               arrivals))
     (for ((member unseated))
-      (let ((free (for/first ((seat '(0 3 2 1))
+      (let ((free (for/first ((seat (if (bot-user? member) '(0 3 1 2) '(0 2 3 1)))
                               #:unless (vector-ref seats seat))
                     seat)))
         (when free
           (vector-set! seats free member)
           (hash-set! plan (seat-key member) free))))
     seats)
+
+  ;; member sits across from the host, and whoever sat there takes the seat they leave.
+  ;; Returns the room as it is now, or #f when they are no longer at it.
+  (define (seat-as-partner! room member)
+    (call-with-semaphore
+     *join-lock*
+     (λ ()
+       (let* ((current (hash-ref *game-rooms* (user-email (game-room-host room)) #f))
+              (name (game-room-name room))
+              (members (if (and current (equal? (game-room-name current) name))
+                           (game-room-members current)
+                           '())))
+         (and (memq member members)
+              (let* ((seats (room-seats name members))
+                     (from (for/first ((seat +table-seats+)
+                                       #:when (eq? (vector-ref seats seat) member))
+                             seat))
+                     (partner (vector-ref seats 2))
+                     (plan (plan-for name)))
+                (hash-set! plan (seat-key member) 2)
+                (when (and partner (not (eq? partner member)))
+                  (hash-set! plan (seat-key partner) from))
+                current))))))
 
   ;; for the room-members broadcast: "" marks an empty seat
   (define (room-seat-emails name members)
@@ -2705,6 +2729,8 @@
 (require "./listener.rkt")
 (require "./names.rkt")
 (require "./storage.rkt")
+(require "./push.rkt")
+(require (only-in "./reminders.rkt" start-reminders!))
 
 (define (find-member room email)
   (match room
@@ -2838,12 +2864,38 @@
              (else '(error not-a-member))))))))
     (_ '(error invalid-message))))
 
+;; The host chooses who plays with them, before the match starts.
+(define (make-partner message)
+  (match message
+    ((list _ room-name requester-email target-email)
+     (with-seating-lock
+      (λ ()
+        (match (find-room-by-name room-name)
+          (#f '(error no-such-room))
+          ((and room (game-room host name members _))
+           (cond
+             ((not (email=? (user-email host) requester-email)) '(error not-host))
+             ((email=? requester-email target-email) '(error cannot-partner-host))
+             ;; the host names the target as the host sees them
+             ((findf (λ (m) (email=? (email-for requester-email (user-email m))
+                                     target-email))
+                     members)
+              => (λ (target)
+                   (match (seat-as-partner! room target)
+                     ((game-room _ _ now-at target-points)
+                      (announce-members! name now-at target-points)
+                      'partner-made)
+                     (_ '(error not-a-member)))))
+             (else '(error not-a-member))))))))
+    (_ '(error invalid-message))))
+
 ;; A websocket dropped. Users seated in a running match keep their seat —
 ;; the match gives them a grace window to reconnect (the same email rebinds
 ;; the seat, so a user already rebound to a newer socket is not matched
 ;; here), and end-match! forgets them if they never come back. Those waiting at
 ;; a table keep theirs for LOBBY-HOLD-SECONDS. Everyone else is forgotten.
 (define (handle-disconnect connection)
+  (stop-watching! connection)
   (hash-remove! *connection-platforms* connection)
   (hash-remove! *connection-protocols* connection)
   (hash-remove! *connection-players* connection)
@@ -3217,6 +3269,330 @@
        ;; too late (the clock already started it) or never searching
        (else 'not-searching)))))
 
+;; Who is here, and inviting them
+;;
+;; An app that can show the list sends (watch-players #t) when it opens or comes
+;; back to the front, and (watch-players #f) when it goes to the back. That is
+;; also what puts its player in the list (storage.rkt). Players are named to each
+;; other by a public id; the player who asks is always the connection's own.
+;;
+;; An invite is to the waiting table its sender sits at. It is on the other's
+;; screen for (invite-seconds), and accepting it is an ordinary join-room.
+;; Whoever is away can be left one instead, which waits for them (left-invites)
+;; and goes to their phone as a notification (push.rkt).
+
+(define (invite-seconds) (env-number "INVITE-SECONDS" 45))
+;; how long before the same player can be asked again, by the same one
+(define (invite-again-seconds) (env-number "INVITE-AGAIN-SECONDS" 60))
+(define (invite-declined-seconds) (env-number "INVITE-DECLINED-SECONDS" 600))
+(define +invites-a-minute+ 6) ; from one player
+(define +presence-pause+ 1)   ; seconds between two counts sent out
+
+;; connection -> 'here or 'back (open, but behind something else)
+(define *watchers* (make-weak-hasheq))
+;; connection -> the last count it was sent
+(define *counts-sent* (make-weak-hasheq))
+
+(define (connection-player-id connection)
+  (define player (connection-player connection))
+  (and player (email->player-id player)))
+
+;; the open connections of apps that can show the list, with their player's id
+(define (watching)
+  (for*/list ((connection (hash-keys *watchers*))
+              (id (in-value (connection-player-id connection)))
+              #:when (and id
+                          (not (ws-conn-closed? connection))
+                          (not (connection-replaced? connection (connection-player connection)))))
+    (cons connection id)))
+
+(define (tell-player! id datum)
+  (for ((entry (watching)) #:when (equal? (cdr entry) id))
+    (send-as-seen! (car entry) (connection-player (car entry)) datum)))
+
+;; Someone alone at a table is waiting for company, and as good as free.
+(define (activity email)
+  (cond
+    ((in-a-match? email) 'in-match)
+    ((find-searcher email) 'searching)
+    ((for/or ((room (rooms-with-member email)))
+       (> (count (negate bot-user?) (game-room-members room)) 1))
+     'at-table)
+    (else 'available)))
+
+;; id -> available, at-table, searching or in-match
+(define (players-here)
+  (for/hash ((entry (watching)) #:when (eq? (hash-ref *watchers* (car entry) #f) 'here))
+    (values (cdr entry) (activity (connection-player (car entry))))))
+
+;; Someone came or went: everyone who watches is sent how many they can see, when
+;; that changed. Several changes at once make one round.
+(define *presence-changing* (box #f))
+
+(define (presence-changed!)
+  (when (box-cas! *presence-changing* #f #t)
+    (detached
+     (λ ()
+       (sleep +presence-pause+)
+       (set-box! *presence-changing* #f)
+       (define watchers (watching))
+       (define counts
+         (online-counts (remove-duplicates (map cdr watchers)) (hash-keys (players-here))))
+       (for ((entry watchers))
+         (define n (hash-ref counts (cdr entry) 0))
+         (unless (eqv? n (hash-ref *counts-sent* (car entry) #f))
+           (hash-set! *counts-sent* (car entry) n)
+           (send-message! (car entry) `(players-online ,n))))))
+    (void)))
+
+(define (watch-players! connection here?)
+  (define id (connection-player-id connection))
+  (define before (hash-ref *watchers* connection #f))
+  (when (or here? (eq? before 'here)) (player-seen! id))
+  (hash-set! *watchers* connection (if here? 'here 'back))
+  (hash-remove! *counts-sent* connection) ; it is told the count again
+  (presence-changed!)
+  (when here? (show-left-invites! id)))
+
+(define (stop-watching! connection)
+  (define id (connection-player-id connection))
+  (when (and id (eq? (hash-ref *watchers* connection #f) 'here)) (player-seen! id))
+  (when (hash-has-key? *watchers* connection)
+    (hash-remove! *watchers* connection)
+    (presence-changed!)))
+
+;; Whoever sits at this player's own table shows there, so the list leaves them out.
+(define (players-list id email)
+  (define here (players-here))
+  (define table-mates
+    (for*/list ((room (rooms-with-member email)) (mate (game-room-members room)))
+      (email->player-id (user-email mate))))
+  (match (player-card id)
+    ((list public name listed?)
+     `(players ((you . ((id . ,public) (name . ,name) (listed . ,listed?)))
+                (players . ,(for/list ((entry (players-for id here))
+                                       #:unless (member (car entry) table-mates))
+                              (cdr entry))))))
+    ;; they never watched, or there is no database
+    (_ '(players ((you . #f) (players . ()))))))
+
+;; one that is on somebody's screen. table: the name of the sender's
+(struct invite (number from from-public to to-public table until))
+
+(define *invites* (make-hasheqv)) ; number -> invite
+(define *invite-number* 0)
+(define *may-ask-again* (make-hash)) ; (cons from to) -> when, in now-ms
+(define *asked-lately* (make-hash))  ; from -> when, in now-ms, the newest first
+(define *invites-lock* (make-semaphore 1)) ; nothing is taken or sent while holding it
+(define (with-invites-lock thunk) (call-with-semaphore *invites-lock* thunk))
+
+;; the new invite, or why not: wait or too-many
+(define (new-invite! from from-public to to-public table)
+  (with-invites-lock
+   (λ ()
+     (define now (now-ms))
+     (for (((pair until) (hash-copy *may-ask-again*)) #:when (< until now))
+       (hash-remove! *may-ask-again* pair))
+     (for (((id times) (hash-copy *asked-lately*)) #:when (< (car times) (- now 60000)))
+       (hash-remove! *asked-lately* id))
+     (define lately
+       (filter (λ (at) (> at (- now 60000))) (hash-ref *asked-lately* from '())))
+     (cond
+       ((hash-has-key? *may-ask-again* (cons from to)) 'wait)
+       ((>= (length lately) +invites-a-minute+) 'too-many)
+       (else
+        (set! *invite-number* (add1 *invite-number*))
+        (define new (invite *invite-number* from from-public to to-public table
+                            (+ now (* 1000 (invite-seconds)))))
+        (hash-set! *may-ask-again* (cons from to) (+ now (* 1000 (invite-again-seconds))))
+        (hash-set! *asked-lately* from (cons now lately))
+        (hash-set! *invites* *invite-number* new)
+        new)))))
+
+;; #t for the one who ends it: an answer and the clock may come together
+(define (end-invite! i #:not-again-for (seconds #f))
+  (with-invites-lock
+   (λ ()
+     (begin0 (hash-has-key? *invites* (invite-number i))
+             (hash-remove! *invites* (invite-number i))
+             (when seconds
+               (hash-set! *may-ask-again* (cons (invite-from i) (invite-to i))
+                          (+ (now-ms) (* 1000 seconds))))))))
+
+(define (tell-inviter! i answer)
+  (tell-player! (invite-from i) `(invite-answer ,(invite-to-public i) ,answer)))
+
+;; Takes an invite off the screen when its time is up, or when there is no seat
+;; to offer any more. It looks, rather than being told: a table can close, fill,
+;; start or lose the one who invited in many ways.
+(define (watch-invite! i)
+  (define (open?)
+    (define room (find-room-by-name (invite-table i)))
+    (and room
+         (< (length (game-room-members room)) 4)
+         (for/or ((u (game-room-members room)))
+           (equal? (email->player-id (user-email u)) (invite-from i)))))
+  (detached
+   (λ ()
+     (let loop ()
+       (sleep 0.5)
+       (when (hash-has-key? *invites* (invite-number i))
+         (define late? (> (now-ms) (invite-until i)))
+         (cond
+           ((and (not late?) (open?)) (loop))
+           ((end-invite! i)
+            (tell-player! (invite-to i) `(invite-over ,(invite-number i)))
+            (tell-inviter! i (if late? 'no-answer 'closed))))))))
+  (void))
+
+;; the waiting table this player sits at, or #f
+(define (table-of email)
+  (match (rooms-with-member email) ((cons room _) room) (_ #f)))
+
+;; What stops this player from inviting, or their public id and name. Whoever
+;; hides can't: the other could neither see nor answer them.
+(define (inviter id)
+  (match (player-card id)
+    ((list _ #f _) 'no-name)
+    ((list _ _ #f) 'hidden)
+    ((list public name _) (cons public name))
+    (_ 'gone)))
+
+;; sent, or why not
+(define (invite-player! connection to-public)
+  (define id (connection-player-id connection))
+  (define to (player-behind to-public id))
+  (define room (table-of (connection-player connection)))
+  (match (inviter id)
+    ((? symbol? why) why)
+    ((cons public name)
+     (cond
+       ((not to) 'gone)
+       ((not room) 'no-table)
+       ((>= (length (game-room-members room)) 4) 'full)
+       (else
+        (case (hash-ref (players-here) to 'away)
+          ((away) 'away)
+          ((available)
+           (match (new-invite! id public to to-public (game-room-name room))
+             ((? symbol? why) why)
+             (i
+              (count-invite! 'sent)
+              (tell-player! to `(invited ((invite . ,(invite-number i))
+                                          (id . ,public)
+                                          (name . ,name)
+                                          (table . ,(invite-table i))
+                                          (seated . ,(length (game-room-members room)))
+                                          (target . ,(game-room-target room))
+                                          (seconds . ,(seconds-until (invite-until i))))))
+              (watch-invite! i)
+              'sent)))
+          (else 'busy)))))))
+
+(define (decline-invite! id number)
+  (define i (hash-ref *invites* number #f))
+  (when (and i (equal? (invite-to i) id)
+             (end-invite! i #:not-again-for (invite-declined-seconds)))
+    (count-invite! 'declined)
+    (tell-inviter! i 'declined)))
+
+;; whom: a public id from the players list, or someone at the sender's own table
+;; as the sender sees them. No invite between the two stays on a screen.
+(define (block-anyone! connection id whom)
+  (define email (connection-player connection))
+  (define mate
+    (for*/first ((room (rooms-with-member email))
+                 (member (game-room-members room))
+                 #:unless (bot-user? member)
+                 #:when (email=? (email-for email (user-email member)) whom))
+      (email->player-id (user-email member))))
+  (define blocked (or mate (player-behind whom id)))
+  (if mate (block-id! id mate) (block-player! id whom))
+  (for ((i (hash-values *invites*))
+        #:when (or (and (equal? (invite-from i) id) (equal? (invite-to i) blocked))
+                   (and (equal? (invite-from i) blocked) (equal? (invite-to i) id)))
+        #:when (end-invite! i))
+    (tell-player! (invite-to i) `(invite-over ,(invite-number i)))
+    (tell-inviter! i 'closed)))
+
+;; this player just sat down at a table: if they were invited to it, that's a yes
+(define (accept-invites! id table)
+  (for ((i (hash-values *invites*))
+        #:when (and (equal? (invite-to i) id) (equal? (invite-table i) table)))
+    (when (end-invite! i)
+      (count-invite! 'accepted)
+      (tell-inviter! i 'accepted))))
+
+;; left, or why not
+(define (leave-invite-for! connection to-public)
+  (define id (connection-player-id connection))
+  (define to (player-behind to-public id))
+  (match (inviter id)
+    ((? symbol? why) why)
+    ((cons _ name)
+     (define result (if to (or (leave-invite! id to) 'gone) 'gone))
+     (when (eq? result 'left)
+       (count-invite! 'left)
+       (case (hash-ref (players-here) to 'away)
+         ((away) (notify-phones! to name (table-of (connection-player connection))))
+         ;; in a match they are shown it afterwards
+         ((in-match) (void))
+         (else (show-left-invites! to))))
+     result)))
+
+(define (show-left-invites! id)
+  (define waiting (left-invites id (players-here)))
+  (unless (null? waiting) (tell-player! id `(left-invites ,waiting))))
+
+;; room: where the sender is waiting, or #f
+(define (notify-phones! id name room)
+  (when (push-on?)
+    (for ((token (take-push-tokens! id)))
+      (count-invite! 'pushed)
+      (push! token
+             (format "~a wants to play 28" name)
+             (if room "There's a seat for you at their table." "Open the game to invite them back.")
+             #:data (if room
+                        (hasheq 'kind "invite" 'table (format "~a" (game-room-name room)))
+                        (hasheq 'kind "invite"))
+             #:gone (λ () (forget-push-token! token))))))
+
+(define +token-length+ 1000)
+(define (push-token? datum)
+  (and (string? datum) (<= 1 (string-length datum) +token-length+)))
+
+;; the messages about players, whose sender is the connection's player
+(define (player-message? message)
+  (and (memq (car message)
+             '(watch-players get-players list-me invite-player decline-invite leave-invite
+               seen-left-invite block-player push-token forget-push-token))
+       #t))
+
+(define (answer-player-message connection message)
+  (define id (connection-player-id connection))
+  (match message
+    ((list 'watch-players (? boolean? here?)) (watch-players! connection here?) '(done))
+    ((list 'get-players) (players-list id (connection-player connection)))
+    ((list 'list-me (? boolean? listed?))
+     (list-player! id listed?)
+     (presence-changed!)
+     `(listed ,listed?))
+    ((list 'invite-player (? string? to)) `(invite-result ,to ,(invite-player! connection to)))
+    ((list 'leave-invite (? string? to)) `(invite-result ,to ,(leave-invite-for! connection to)))
+    ((list 'decline-invite (? exact-integer? number)) (decline-invite! id number) '(done))
+    ((list 'seen-left-invite (? string? from)) (forget-left-invite! id from) '(done))
+    ((list 'block-player (? string? whom))
+     (block-anyone! connection id whom)
+     (presence-changed!)
+     `(player-blocked ,whom))
+    ;; minutes ahead of UTC, for the hours when nothing is sent
+    ;; and which kinds the phone takes: invites, reminders
+    ((list 'push-token (? push-token? token) (? exact-integer? offset) (? boolean? invites?) (? boolean? reminders?))
+     (save-push-token! id token (max -840 (min 840 offset)) #:invites? invites? #:reminders? reminders?)
+     '(done))
+    ((list 'forget-push-token (? push-token? token)) (forget-push-token! token id) '(done))
+    (_ '(error invalid-message))))
+
 ;; Every message the server takes and sends is described in
 ;; docs/agents/architecture-backend.md, "Message Protocol". answer-message below
 ;; is where each one is answered.
@@ -3238,7 +3614,7 @@
     ((make-room find-match cancel-search play-bots-now rejoin leave-game emote
       put-bid selected-trump card-played turn-seen next-hand replace-with-bot close-game)
      (cadr message))
-    ((join-room leave-room kick-from-room) (caddr message))
+    ((join-room leave-room kick-from-room make-partner) (caddr message))
     (else #f)))
 
 ;; the error for a message this connection may not send, or #f to go ahead
@@ -3257,6 +3633,8 @@
               ((not player) '(error user-not-connected))
               ((not (email=? sender player)) '(error not-your-player))
               (else #f))))
+      ((player-message? message)
+       (if (and player (not (bot-email? player))) #f '(error user-not-connected)))
       ((and known (not player) (memq (car message) '(start-game add-bot-to-room set-name)))
        '(error user-not-connected))
       ((and (memq (car message) '(start-game add-bot-to-room))
@@ -3511,7 +3889,7 @@
 ;; table, and someone leaving the one they sit at.
 (define (name-table connection message)
   (match message
-    ((list-rest (and type (or 'start-game 'add-bot-to-room 'leave-room 'kick-from-room 'join-room))
+    ((list-rest (and type (or 'start-game 'add-bot-to-room 'leave-room 'kick-from-room 'make-partner 'join-room))
                 name others)
      (define player (or (connection-player connection) ""))
      (define (host? room) (email=? (user-email (game-room-host room)) player))
@@ -3617,9 +3995,14 @@
   ;; room messages — each change pushes the fresh table list to every
   ;; connected browser-screen user, so "open tables" stays live
   ((make-room) (then-push-rooms (make-room message)))
-  ((join-room) (then-push-rooms (join-room message)))
+  ((join-room)
+   (define joined (join-room message))
+   (when (eq? joined 'room-joined)
+     (accept-invites! (connection-player-id connection) (cadr message)))
+   (then-push-rooms joined))
   ((leave-room) (then-push-rooms (leave-room message)))
   ((kick-from-room) (then-push-rooms (kick-from-room message)))
+  ((make-partner) (make-partner message))
   ;; tagged so clients can tell the reply apart from other lists
   ((get-active-rooms) `(active-rooms ,(get-active-rooms)))
   ;; needs no user: an invite link asks before its join button shows
@@ -3705,8 +4088,10 @@
      `(standings ,(standings (if (same-player? connection email) email "")
                              window 20))))
 
-  ;; catch all
-  (else 'invalid-request)))
+  ;; who is here, and invites
+  (else (if (player-message? message)
+            (answer-player-message connection message)
+            'invalid-request))))
 
 ;; does this email carry the id of the connection's own player? The name in
 ;; front may differ: that's how a rename arrives.
@@ -3737,6 +4122,8 @@
   ;; auto-rejoin within the grace window)
   (storage-start! (or (getenv "GAME-DB") "game.db"))
   (define stop-service (start-and-restore!))
+  (start-reminders! (string->number (or (getenv "REMINDERS-PORT") ""))
+                    (λ () (map email->player-id (get-connected-users-email))))
   (printf "Server running. Hit enter to stop service.\n")
   (let ((line (read-line)))
     ;; under a container/supervisor there is no stdin: serve forever

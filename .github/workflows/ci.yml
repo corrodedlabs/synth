@@ -46,6 +46,10 @@ jobs:
         run: raco test client.rkt
       - name: Player name unit tests
         run: raco test names.rkt
+      - name: Notification sender unit tests
+        run: raco test push.rkt
+      - name: Reminders
+        run: raco test reminders.rkt
       - name: Storage unit tests
         run: raco test storage.rkt
       # rows.sh runs on it, here as on fly.io
@@ -63,6 +67,8 @@ jobs:
         run: raco test -t tests.rkt
       - name: Server restart, limits and health tests
         run: raco test -t server-tests.rkt
+      - name: A frozen server is started again
+        run: sh keep-running-test.sh
 
   image:
     name: Server image
@@ -75,7 +81,7 @@ jobs:
         run: docker build -t game-28 .
       - name: The image starts, and can make a table
         run: |
-          docker run -d --name game -p 8080:8080 -e GAME-DB=/tmp/game.db game-28
+          docker run -d --name game -p 8080:8080 -e GAME-DB=/tmp/game.db -e CHECK_SECONDS=2 -e CHECK_FAILURES=3 -e CHECK_PATIENCE=3 game-28
           for i in $(seq 1 30); do
             answer=$(curl -sS --max-time 10 -w ' (HTTP %{http_code})' http://localhost:8080/health || true)
             if [ "$answer" = "ok (HTTP 200)" ]; then echo "a table can be made"; exit 0; fi
@@ -84,6 +90,19 @@ jobs:
           done
           docker logs game
           echo "::error::The server image doesn't start, or can't make a table"
+          exit 1
+      - name: In the image, a frozen server is started again
+        run: |
+          docker exec game sh -c 'for p in /proc/[0-9]*; do [ "$(cat $p/comm)" = racket ] && kill -STOP ${p#/proc/}; done; true'
+          for i in $(seq 1 30); do
+            if docker logs game 2>&1 | grep -q "starting it again" &&
+               [ "$(curl -sS --max-time 10 http://localhost:8080/health || true)" = ok ]; then
+              docker logs game 2>&1 | grep keep-running; exit 0
+            fi
+            sleep 2
+          done
+          docker logs game
+          echo "::error::The image doesn't start a frozen server again"
           exit 1
 
   frontend:
@@ -197,6 +216,12 @@ jobs:
           (cd .. && exec env GAME-DB=/tmp/play-online.db SEARCH-WAIT-ALONE=20 racket server.rkt --port 8087 > /tmp/play-online-server.log 2>&1) &
           for i in $(seq 1 60); do nc -z localhost 8087 && break; sleep 1; done
           node scripts/test-play-online.mjs "http://localhost:5179/?port=8087"
+      - name: test-players
+        working-directory: app
+        run: |
+          (cd .. && exec env GAME-DB=/tmp/players.db racket server.rkt --port 8088 > /tmp/players-server.log 2>&1) &
+          for i in $(seq 1 60); do nc -z localhost 8088 && break; sleep 1; done
+          node scripts/test-players.mjs "http://localhost:5179/?port=8088"
       - name: test-arrange
         working-directory: app
         run: node scripts/test-arrange.mjs "http://localhost:5179/?port=8082"
@@ -238,5 +263,6 @@ jobs:
             /tmp/names-server.log
             /tmp/keyboard-server.log
             /tmp/play-online-server.log
+            /tmp/players-server.log
             /tmp/vite.log
             /tmp/preview.log

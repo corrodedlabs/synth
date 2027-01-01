@@ -1086,9 +1086,28 @@
               invite on WhatsApp
             </button>
             <button id="share-invite" type="button">share invite link</button>
+            <button id="lobby-players" type="button">who's online</button>
             <button id="leave-table" type="button">Leave table</button>
           </div>
-          <button id="add-bot" type="button" class="hidden">Add a bot</button>
+          <button id="add-bot" type="button" class="hidden">Fill seat</button>
+        </div>
+      </div>
+
+      <!-- Who is here, under our own table (ui/PlayersScreen.ts). -->
+      <div id="players-panel" class="hidden" role="group" aria-labelledby="players-title">
+        <button id="players-back" class="round-button" type="button" aria-label="Back">
+          <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="m12.5 4-6 6 6 6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <div id="players-title" role="heading" aria-level="2" tabindex="-1">Invite players</div>
+        <ul id="players-seats" role="list" aria-label="Your table"></ul>
+        <div id="players-people">
+          <p id="players-status" role="status"></p>
+          <ul id="players-list" role="list"></ul>
+          <p id="players-nobody"></p>
+        </div>
+        <div id="players-foot">
+          <button id="players-start" class="hidden" type="button">Start game</button>
+          <button id="players-share" type="button">Share link on WhatsApp</button>
         </div>
       </div>
 
@@ -1143,6 +1162,10 @@
             <button id="create-button" type="button">Open a table</button>
             <button id="friends-back" type="button">Back</button>
           </div>
+          <button id="players-button" type="button">
+            <span class="players-words"><b id="players-count">See who plays</b></span>
+            <svg viewBox="0 0 12 20" fill="none" aria-hidden="true"><path d="m2 2 8 8-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
           <div id="start-actions">
             <button id="standings-button" type="button">Standings</button>
           </div>
@@ -1214,6 +1237,15 @@
           }
         }, true);
       </script>
+
+      <div id="invite-card" class="hidden" role="alertdialog" aria-modal="true" aria-labelledby="invite-title" aria-describedby="invite-detail">
+        <div id="invite-paper">
+          <div id="invite-title"></div>
+          <div id="invite-detail"></div>
+          <button id="invite-main" type="button"></button>
+          <button id="invite-other" type="button"></button>
+        </div>
+      </div>
 
       <div id="notice" class="hidden" role="alertdialog" aria-modal="true" aria-labelledby="notice-title" aria-describedby="notice-text">
         <div class="panel">

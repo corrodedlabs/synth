@@ -20,12 +20,13 @@ import {
 import { Announcer } from "../ui/Announcer";
 import { HandButtons } from "../ui/HandButtons";
 import { fitNames } from "../ui/fitName";
+import { PlayersScreen } from "../ui/PlayersScreen";
 import { inSentence } from "../ui/nameText";
 import { playerProfile } from "../ui/PlayerProfile";
 import { contractWords, handCardName, newsOf, tableWords, whyNot } from "../ui/spoken";
 import { ScoreHud, suitGlyph } from "../ui/ScoreHud";
 import type { HudTrump } from "../ui/ScoreHud";
-import { CHOOSE_TRUMP, createPlayerIdentity, SEAT_NAMES, trumpRevealCaption, UiOverlay, YOUR_BID } from "../ui/UiOverlay";
+import { CHOOSE_TRUMP, createPlayerIdentity, SEAT_NAMES, trumpRevealCaption, UiOverlay, whatsAppInvite, YOUR_BID } from "../ui/UiOverlay";
 import { Card } from "./Card";
 import { DealerDeck } from "./DealerDeck";
 import { arrangedCardIds } from "./CardArrangement";
@@ -67,6 +68,14 @@ const RETURN_MS = 3_000;
 // An error that keeps coming back must not have us starting over for ever.
 const MAX_REPAIRS = 3;
 const REPAIR_WINDOW_MS = 5 * 60_000;
+
+// The start screen's own connection: how long before it is tried again.
+const WATCH_AGAIN_MS = 30_000;
+// what changes who sits at our table, or whether we have one
+const TABLE_ACTIONS: ReadonlySet<GameAction["_tag"]> = new Set<GameAction["_tag"]>([
+  "RoomEntered", "RoomLeft", "MembersChanged", "NamesChanged", "SeatNamesSet", "HandDealt", "SearchStarted", "SearchEnded",
+  "PhaseChanged",
+]);
 
 // The browser usually gives a lost picture back within a second or two.
 const PICTURE_WAIT_MS = 4_000;
@@ -135,6 +144,9 @@ export class GameState {
   );
   private handButtons: HandButtons;
   private clockSaid = false; // for this turn
+  private players: PlayersScreen;
+  private bringBots = false; // the table starts as soon as they are seated
+  private nextWatch = 0; // when to connect again for the start screen (Date.now())
 
   constructor(sceneManager: SceneManager) {
     this.sceneManager = sceneManager;
@@ -191,7 +203,38 @@ export class GameState {
       }
     );
 
+    this.players = new PlayersScreen({
+      send: (command) => this.session?.sendAboutPlayers(command) ?? false,
+      requireName: () => this.model.phase === "lobby" || this.ui.requirePlayerName(),
+      connect: () => void this.sessionFor(this.ui.currentPlayerName() || this.session?.displayName || "Player"),
+      openTable: () => {
+        if (!this.tableCanShow(() => this.players.open())) return;
+        const session = this.sessionFor(this.ui.currentPlayerName());
+        if (!session.canSitDown()) return;
+        session.tableTarget = 2;
+        session.createRoom();
+      },
+      leaveTable: () => this.session?.leaveRoom(),
+      joinTable: (roomName) => this.sitWith(roomName),
+      startWithBots: () => this.startWithBots(),
+      makePartner: (member) => this.session?.makePartner(member),
+      kick: (member) => this.session?.kick(member),
+      shareTable: (roomName) => void window.open(whatsAppInvite(roomName), "_blank", "noopener"),
+      nextTable: () => this.session?.roomName ?? "",
+      chime: () => this.sound.yourTurn(),
+      say: (text) => this.say(text),
+    });
     this.ui = new UiOverlay({
+      onEscape: () => {
+        if (this.players.declineCard()) return true;
+        if (!this.players.isOpen()) return false;
+        this.players.goBack();
+        return true;
+      },
+      onHome: () => {
+        this.players.home();
+        window.setTimeout(() => this.watchFromHome(), 800);
+      },
       onCreate: (name, target) => this.createTable(name, target),
       onPlayOnline: (name) => this.playOnline(name),
       onCancelSearch: () => this.session?.cancelSearch(),
@@ -208,6 +251,7 @@ export class GameState {
       onStartGame: () => this.session?.startGame(),
       onLeave: () => this.session?.leaveRoom(),
       onKick: (member) => this.session?.kick(member),
+      onPartner: (member) => this.session?.makePartner(member),
       onBid: (bid) => this.session?.submitBid(bid),
       onPass: () => this.session?.submitBid("pass"),
       onTrump: (suit, cards) => this.chooseTrump(suit, cards),
@@ -837,6 +881,11 @@ export class GameState {
           this.ui.showAbandonPanel(name);
           this.say("Replace them with a bot, or end the match?");
         },
+        players: (event) => this.players.handle(event),
+        connected: () => {
+          this.session?.watchPlayers(!document.hidden);
+          this.players.connected();
+        },
         joinRefused: (roomName) => void this.explainTable(roomName, true),
         seatResolved: () => {
           this.ui.hideAbandonPanel();
@@ -1141,6 +1190,48 @@ export class GameState {
   private endSession() {
     this.session?.destroy();
     this.session = null;
+    this.players.offline();
+  }
+
+  // The start screen shows a player who has been here before how many others are online. So it connects, without a
+  // word, and a failure just leaves the number out.
+  private watchFromHome() {
+    const name = this.ui.homeName();
+    if (this.session || this.mockMode || document.hidden || !name || !storedPlayerName()) return;
+    if (this.returnTimer !== null || Date.now() < this.nextWatch) return;
+    this.nextWatch = Date.now() + WATCH_AGAIN_MS;
+    this.sessionFor(name);
+  }
+
+  // The page went to the back, or came to the front.
+  public looking(here: boolean) {
+    this.session?.watchPlayers(here);
+    if (here) this.watchFromHome();
+  }
+
+  // An invite says yes to a table: we get up from our own first.
+  private sitWith(roomName: string) {
+    this.session?.standUp();
+    this.joinTable(this.ui.currentPlayerName() || this.session?.displayName || "Player", roomName);
+  }
+
+  private startWithBots() {
+    if (!this.session || !this.model.isHost) return;
+    if (this.model.members.length >= 4) return this.session.startGame();
+    this.bringBots = true;
+    for (let seat = this.model.members.length; seat < 4; seat++) this.session.addBot();
+  }
+
+  // What the players screen shows of our table, and what waits for it to change.
+  private tableChanged() {
+    const { phase, members, seatNames } = this.model;
+    const playing = seatNames !== null || (this.model.online ?? false) || this.model.search !== null;
+    this.players.tableChanged(this.model, this.session?.email ?? "", playing && phase !== "finished");
+    if (phase !== "lobby") this.bringBots = false;
+    else if (this.bringBots && members.length >= 4) {
+      this.bringBots = false;
+      this.session?.startGame();
+    }
   }
 
   private comeBack() {
@@ -1492,6 +1583,7 @@ export class GameState {
     this.renderHandButtons();
     this.renderTableWords();
     if (action._tag === "RequestReceived") this.ui.focus.toHand();
+    if (TABLE_ACTIONS.has(action._tag)) this.tableChanged();
   }
 
   private renderAction(action: GameAction) {
@@ -1515,7 +1607,7 @@ export class GameState {
             // our seat is still there — hold the player on a screen with no
             // create/join actions, and keep trying to get back to it
             this.ui.showWaiting(back);
-          } else {
+          } else if (!this.ui.atHome()) {
             this.ui.showStartScreen();
           }
         }

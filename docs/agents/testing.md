@@ -43,6 +43,7 @@ tests (`android/README.md`) and its own workflow (`android.yml`).
    HEADED=1 node scripts/test-lobby-controls.mjs "http://localhost:5179/?port=8082"
    HEADED=1 node scripts/test-multi-tables.mjs   "http://localhost:5179/?port=8082"
    HEADED=1 node scripts/test-play-online.mjs    "http://localhost:5179/?port=8082"  # server with SEARCH-WAIT-ALONE=20
+   HEADED=1 node scripts/test-players.mjs        "http://localhost:5179/?port=8088"  # a new GAME-DB each run
    HEADED=1 node scripts/test-mobile.mjs         "http://localhost:5179/?port=8082"
    HEADED=1 node scripts/test-prompt-clearance.mjs "http://localhost:5179/?port=8082"  # CI: a few sizes
    HEADED=1 node scripts/test-text-clearance.mjs "http://localhost:5179/?port=8082"  # local only
@@ -91,6 +92,11 @@ tests (`android/README.md`) and its own workflow (`android.yml`).
      `LOBBY-HOLD-SECONDS=10`, also checks that it closes after that.
    - `test-multi-tables.mjs` — two concurrent tables; the guest joins table B
      by its invite link (there is no room browser any more).
+   - `test-players.mjs` — four to five players, each in a browser of their own: the
+     number online, an invite accepted and one refused, one left for a player who
+     is away and shown when they return, starting with bots, hiding and blocking.
+     Everyone the server has seen is listed, so give it a new `GAME-DB` each run.
+     `SIZE=844x390` checks a phone on its side.
    - `test-play-online.mjs` — two pages search together and become partners
      (seats 0 and 2) with two bots; when one leaves, a bot takes the seat with
      no vote; a lone phone-sized page cancels, searches again and presses

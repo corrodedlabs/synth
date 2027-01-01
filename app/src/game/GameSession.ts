@@ -4,6 +4,9 @@ import {
   decodeServerEvent,
   encodeCommand,
   HandsWon,
+  isPlayerEvent,
+  PlayerCommand,
+  PlayerEvent,
   ServerEvent,
   StandingsData,
   StandingsWindow,
@@ -77,6 +80,10 @@ export interface SessionCallbacks {
   ) => void;
   // a table we asked to join turned us away (gone or full since the link was opened)
   readonly joinRefused?: (roomName: string) => void;
+  // who is here, and invites, which never wait for the table's pacing
+  readonly players?: (event: PlayerEvent) => void;
+  // the server knows who we are, and hears from us from now on
+  readonly connected?: () => void;
 }
 
 // Where a session has its player.
@@ -356,7 +363,7 @@ export class GameSession {
       this.program().pipe(
         Effect.catchAll((error) =>
           Effect.sync(() => {
-            this.callbacks.status(error.message);
+            if (!this.onlyWatching()) this.callbacks.status(error.message);
             this.callbacks.dispatch({ _tag: "PhaseChanged", phase: "idle" });
           })
         ),
@@ -407,6 +414,28 @@ export class GameSession {
     this.want({ kind: "join", room: roomName, back: true });
   }
 
+  // Up from a waiting table to sit down at another. The server frees the old seat as it gives us the new one.
+  standUp() {
+    if (this.inRoom && this.callbacks.getModel().phase === "lobby") this.exitRoom("");
+  }
+
+  // Whether the page is being looked at. Invites come to those who are here.
+  watchPlayers(here: boolean) {
+    this.sendAboutPlayers({ _tag: "WatchPlayers", here });
+  }
+
+  sendAboutPlayers(command: PlayerCommand): boolean {
+    if (!this.ready || this.leaving || !this.socket?.isOpen()) return false;
+    this.socket.send(command);
+    return true;
+  }
+
+  // Connected for the start screen alone, to show who is here: nobody has asked for anything, so nothing is said
+  // about connecting, or about failing to.
+  private onlyWatching(): boolean {
+    return !this.wanted && !this.asked && !this.searching && !this.standingsWanted && !this.inRoom;
+  }
+
   // Back to a running match.
   rejoin() {
     this.want({ kind: "rejoin" });
@@ -425,6 +454,7 @@ export class GameSession {
     }
     this.leaveTries = 0;
     this.wanted = request;
+    if (this.ready) claimPlaying();
     if (this.ready && this.naming === 0) this.ask();
   }
 
@@ -492,6 +522,13 @@ export class GameSession {
       hostEmail: this.email,
       targetEmail,
     });
+  }
+
+  // The server moves them across from us, and whoever sat there to the seat they leave.
+  makePartner(targetEmail: string) {
+    const model = this.callbacks.getModel();
+    if (!this.socket || !model.isHost || model.roomName === null) return;
+    this.socket.send({ _tag: "MakePartner", roomName: model.roomName, hostEmail: this.email, targetEmail });
   }
 
   addBot(seat?: number) {
@@ -698,6 +735,10 @@ export class GameSession {
       }
       return true;
     }
+    if (isPlayerEvent(event)) {
+      this.callbacks.players?.(event);
+      return true;
+    }
     switch (event._tag) {
       case "NameSet":
         this.nameAnswered(event.name);
@@ -790,21 +831,25 @@ export class GameSession {
 
   private program(): Effect.Effect<void, SocketError> {
     return Effect.gen(this, function* () {
-      if (!this.searching) this.callbacks.dispatch({ _tag: "PhaseChanged", phase: "connecting" });
-      this.callbacks.status("Connecting…");
+      if (!this.onlyWatching()) {
+        if (!this.searching) this.callbacks.dispatch({ _tag: "PhaseChanged", phase: "connecting" });
+        this.callbacks.status("Connecting…");
+      }
 
       const socket = yield* this.connectPatiently();
       this.socket = socket;
       this.ready = true;
-      claimPlaying();
+      const watching = this.onlyWatching();
+      if (!watching) claimPlaying();
       yield* Effect.fork(this.heartbeat(socket)); // dies with this fiber when the session ends
 
-      this.callbacks.status("");
+      if (!watching) this.callbacks.status("");
       if (this.renamed) {
         this.naming++;
         socket.send({ _tag: "SetName", name: this.typedName });
       }
       if (this.standingsWanted) this.requestStandings();
+      this.callbacks.connected?.();
       if (this.naming === 0) this.ask();
 
       for (;;) {
@@ -843,7 +888,7 @@ export class GameSession {
         if (refusal !== null && refusal.includes("wrong-player-key")) forgetPlayerId();
         const returning = this.wanted?.kind === "rejoin" || (this.wanted?.kind === "join" && this.wanted.back);
         if (refusal !== null || returning || tries >= CONNECT_TRIES) return yield* Effect.fail(attempt.left);
-        this.callbacks.status("Still connecting…");
+        if (!this.onlyWatching()) this.callbacks.status("Still connecting…");
         yield* Effect.sleep("1 second");
       }
     });

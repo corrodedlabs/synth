@@ -173,6 +173,48 @@ enum class TableState(val wire: String) {
     OPEN("open"), FULL("full"), PLAYING("playing"), FINISHED("finished"), CLOSED("closed"), GONE("gone"),
 }
 
+/** What a player shown to others is doing, as far as an invite goes. */
+enum class PlayerStatus(val wire: String) {
+    AVAILABLE("available"), AT_TABLE("at-table"), SEARCHING("searching"), IN_MATCH("in-match"), AWAY("away"),
+}
+
+/** [ago]: seconds since they were last here. [invited]: an invite of ours is waiting for them. */
+data class PlayerEntry(
+    val id: String,
+    val name: String,
+    val status: PlayerStatus,
+    val ago: Int,
+    val together: Boolean,
+    val invited: Boolean,
+)
+
+/** Ourselves, as the others see us: [name] is null when there is none to show. */
+data class PlayerSelf(val id: String, val name: String?, val listed: Boolean)
+
+/** An invite left for us while we were away. */
+data class WaitingInvite(val id: String, val name: String, val status: PlayerStatus, val ago: Int)
+
+/** Who is here, and invites. They never wait for the table's pacing. */
+sealed interface PlayerEvent : ServerEvent {
+    data class PlayersOnline(val count: Int) : PlayerEvent
+    data class Players(val you: PlayerSelf?, val players: List<PlayerEntry>) : PlayerEvent
+    data class Listed(val listed: Boolean) : PlayerEvent
+    data class InviteResult(val to: String, val result: String) : PlayerEvent
+    data class InviteAnswer(val id: String, val answer: String) : PlayerEvent
+    data class Invited(
+        val invite: Int,
+        val id: String,
+        val name: String,
+        val table: String,
+        val seated: Int,
+        val target: Int,
+        val seconds: Int,
+    ) : PlayerEvent
+    data class InviteOver(val invite: Int) : PlayerEvent
+    data class LeftInvites(val invites: List<WaitingInvite>) : PlayerEvent
+    data class PlayerBlocked(val id: String) : PlayerEvent
+}
+
 sealed interface ServerEvent {
     /** A newer connection of ours, on another device, has taken over, and this one may no longer play. */
     data object SessionReplaced : ServerEvent
@@ -560,6 +602,9 @@ fun decodeServerExpr(expr: SExpr, trimmed: String = writeSExpr(expr)): ServerEve
 
         "search-cancelled" -> return ServerEvent.SearchCancelled
 
+        "players-online", "players", "listed", "invite-result", "invite-answer", "invited", "invite-over",
+        "left-invites", "player-blocked" -> return decodePlayerEvent(head.name, rest) ?: ignored
+
         "error" -> return ServerEvent.ServerError(writeSExpr(rest.getOrNull(0) ?: sym("unknown")))
 
         "protocol-ok" -> return ServerEvent.ProtocolOk(asInt(rest.getOrNull(0)) ?: return ignored)
@@ -567,6 +612,61 @@ fun decodeServerExpr(expr: SExpr, trimmed: String = writeSExpr(expr)): ServerEve
         "update-required" -> return ServerEvent.UpdateRequired(asInt(rest.getOrNull(0)) ?: return ignored)
 
         else -> return ignored
+    }
+}
+
+private fun isTrue(expr: SExpr?): Boolean = (expr as? SBool)?.value == true
+
+private fun decodeStatus(expr: SExpr?): PlayerStatus =
+    PlayerStatus.entries.firstOrNull { it.wire == (expr as? Sym)?.name } ?: PlayerStatus.AWAY
+
+private fun decodePlayerEvent(head: String, rest: List<SExpr>): PlayerEvent? {
+    val first = rest.getOrNull(0)
+    val text = (first as? SStr)?.value
+    fun word() = (rest.getOrNull(1) as? Sym)?.name
+    fun string(body: SExpr?, key: String) = (assocValue(body, key) as? SStr)?.value
+    return when (head) {
+        "players-online" -> asInt(first)?.let(PlayerEvent::PlayersOnline)
+        "players" -> {
+            val players = assocValue(first, "players") as? SList ?: return null
+            val you = assocValue(first, "you")
+            PlayerEvent.Players(
+                string(you, "id")?.let { PlayerSelf(it, string(you, "name"), isTrue(assocValue(you, "listed"))) },
+                players.items.mapNotNull { entry ->
+                    PlayerEntry(
+                        id = string(entry, "id") ?: return@mapNotNull null,
+                        name = string(entry, "name") ?: return@mapNotNull null,
+                        status = decodeStatus(assocValue(entry, "status")),
+                        ago = asInt(assocValue(entry, "ago")) ?: 0,
+                        together = isTrue(assocValue(entry, "together")),
+                        invited = isTrue(assocValue(entry, "invited")),
+                    )
+                },
+            )
+        }
+        "listed" -> PlayerEvent.Listed(isTrue(first))
+        "invite-result" -> PlayerEvent.InviteResult(text ?: return null, word() ?: return null)
+        "invite-answer" -> PlayerEvent.InviteAnswer(text ?: return null, word() ?: return null)
+        "invited" -> PlayerEvent.Invited(
+            invite = asInt(assocValue(first, "invite")) ?: return null,
+            id = string(first, "id") ?: return null,
+            name = string(first, "name") ?: return null,
+            table = string(first, "table") ?: return null,
+            seated = asInt(assocValue(first, "seated")) ?: 1,
+            target = asInt(assocValue(first, "target")) ?: 6,
+            seconds = asInt(assocValue(first, "seconds")) ?: return null,
+        )
+        "invite-over" -> asInt(first)?.let(PlayerEvent::InviteOver)
+        "left-invites" -> PlayerEvent.LeftInvites((first as? SList ?: return null).items.mapNotNull { entry ->
+            WaitingInvite(
+                id = string(entry, "id") ?: return@mapNotNull null,
+                name = string(entry, "name") ?: return@mapNotNull null,
+                status = decodeStatus(assocValue(entry, "status")),
+                ago = asInt(assocValue(entry, "ago")) ?: 0,
+            )
+        })
+        "player-blocked" -> text?.let(PlayerEvent::PlayerBlocked)
+        else -> null
     }
 }
 
@@ -720,6 +820,7 @@ sealed interface ClientCommand {
     data class JoinRoom(val roomName: String, val email: String) : ClientCommand
     data class LeaveRoom(val roomName: String, val email: String) : ClientCommand
     data class KickFromRoom(val roomName: String, val hostEmail: String, val targetEmail: String) : ClientCommand
+    data class MakePartner(val roomName: String, val hostEmail: String, val targetEmail: String) : ClientCommand
     data object GetActiveRooms : ClientCommand
     /** Asked with no user behind it, before an invite link offers to join its table. */
     data class RoomStatus(val roomName: String) : ClientCommand
@@ -749,6 +850,22 @@ sealed interface ClientCommand {
     data class Diagnostics(val report: String) : ClientCommand
 }
 
+/** Who is here, and inviting them. The server knows who asks by the connection. */
+sealed interface PlayerCommand : ClientCommand {
+    /** Whether the app is on screen: invites on a card come only to those who are looking. */
+    data class WatchPlayers(val here: Boolean) : PlayerCommand
+    data object GetPlayers : PlayerCommand
+    data class ListMe(val listed: Boolean) : PlayerCommand
+    data class InvitePlayer(val to: String) : PlayerCommand
+    data class LeaveInvite(val to: String) : PlayerCommand
+    data class DeclineInvite(val invite: Int) : PlayerCommand
+    data class SeenLeftInvite(val from: String) : PlayerCommand
+    data class BlockPlayer(val id: String) : PlayerCommand
+    /** Where this phone's notifications go, and its clock's distance from UTC, so none comes at night. */
+    data class PushToken(val token: String, val utcOffsetMinutes: Int, val invites: Boolean, val reminders: Boolean) : PlayerCommand
+    data class ForgetPushToken(val token: String) : PlayerCommand
+}
+
 private fun message(head: String, vararg args: SExpr): String =
     writeSExpr(SList(listOf<SExpr>(sym(head)) + args))
 
@@ -760,6 +877,8 @@ fun encodeCommand(command: ClientCommand): String = when (command) {
         message("make-room", SStr(command.hostEmail), SStr(command.roomName), SNum(command.target))
     is ClientCommand.JoinRoom -> message("join-room", SStr(command.roomName), SStr(command.email))
     is ClientCommand.LeaveRoom -> message("leave-room", SStr(command.roomName), SStr(command.email))
+    is ClientCommand.MakePartner ->
+        message("make-partner", SStr(command.roomName), SStr(command.hostEmail), SStr(command.targetEmail))
     is ClientCommand.KickFromRoom ->
         message("kick-from-room", SStr(command.roomName), SStr(command.hostEmail), SStr(command.targetEmail))
     ClientCommand.GetActiveRooms -> message("get-active-rooms")
@@ -796,4 +915,14 @@ fun encodeCommand(command: ClientCommand): String = when (command) {
     is ClientCommand.CancelSearch -> message("cancel-search", SStr(command.email))
     is ClientCommand.PlayBotsNow -> message("play-bots-now", SStr(command.email))
     is ClientCommand.Diagnostics -> message("diagnostics", SStr(command.report))
+    is PlayerCommand.WatchPlayers -> message("watch-players", SBool(command.here))
+    PlayerCommand.GetPlayers -> message("get-players")
+    is PlayerCommand.ListMe -> message("list-me", SBool(command.listed))
+    is PlayerCommand.InvitePlayer -> message("invite-player", SStr(command.to))
+    is PlayerCommand.LeaveInvite -> message("leave-invite", SStr(command.to))
+    is PlayerCommand.DeclineInvite -> message("decline-invite", SNum(command.invite))
+    is PlayerCommand.SeenLeftInvite -> message("seen-left-invite", SStr(command.from))
+    is PlayerCommand.BlockPlayer -> message("block-player", SStr(command.id))
+    is PlayerCommand.PushToken -> message("push-token", SStr(command.token), SNum(command.utcOffsetMinutes), SBool(command.invites), SBool(command.reminders))
+    is PlayerCommand.ForgetPushToken -> message("forget-push-token", SStr(command.token))
 }

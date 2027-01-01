@@ -12,6 +12,7 @@ interface Panel {
 // The one on top first.
 const PANELS: readonly Panel[] = [
   { id: "notice", first: "#notice-main", dialog: true },
+  { id: "invite-card", first: "#invite-main", dialog: true },
   { id: "help-panel", first: "#help-title", dialog: true },
   { id: "leaderboard-panel", first: "#standings-title", dialog: true },
   { id: "abandon-panel", first: "#abandon-text" },
@@ -20,6 +21,7 @@ const PANELS: readonly Panel[] = [
   { id: "bid-panel", first: '#bid-chips [aria-pressed="true"]' },
   { id: "trump-panel", first: "[data-suit]" },
   { id: "search-panel", first: "#search-title" },
+  { id: "players-panel", first: "#players-title" },
   { id: "lobby-panel", first: "#lobby-title" },
   { id: "start-screen", first: "#play-online, #create-button" },
 ];

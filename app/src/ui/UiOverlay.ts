@@ -17,6 +17,10 @@ import { suitGlyph } from "./ScoreHud";
 export { memberDisplayName } from "./PlayerProfile";
 
 export interface UiCallbacks {
+  // Escape was pressed; true when it closed something of the caller's
+  readonly onEscape: () => boolean;
+  // the start screen has come up
+  readonly onHome: () => void;
   readonly onCreate: (playerName: string, target: number) => void;
   // the big button: the server finds people searching now, bots fill the rest
   readonly onPlayOnline: (playerName: string) => void;
@@ -33,6 +37,7 @@ export interface UiCallbacks {
   readonly onStartGame: () => void;
   readonly onLeave: () => void;
   readonly onKick: (member: string) => void;
+  readonly onPartner: (member: string) => void;
   readonly onBid: (bid: number) => void;
   readonly onPass: () => void;
   readonly onTrump: (suit: Suit, cards: ReadonlyArray<{ suit: Suit; box: DOMRect }>) => void;
@@ -574,6 +579,7 @@ export class UiOverlay {
     const showing = (id: string) => !element(id).classList.contains("hidden");
     if (!this.noticeLayer.classList.contains("hidden")) return;
     if (showing("help-panel")) return element("help-close").click();
+    if (this.callbacks.onEscape()) return;
     if (showing("leaderboard-panel")) return element("leaderboard-close").click();
     if ([this.menuPanel, this.emoteStrip, this.arrangePanel].some((panel) => !panel.classList.contains("hidden"))) {
       this.disarmLeaveMatch();
@@ -633,7 +639,16 @@ export class UiOverlay {
     this.hide(this.nameError);
   }
 
-  private requirePlayerName(): boolean {
+  // Who to be on the start screen: the name in its field, while it shows.
+  homeName(): string | null {
+    return this.atHome() ? this.currentPlayerName() || null : null;
+  }
+
+  atHome(): boolean {
+    return !this.startScreen.classList.contains("hidden");
+  }
+
+  requirePlayerName(): boolean {
     if (this.playerNameInput.value.trim().length > 0) {
       this.clearNameError();
       savePlayerName(this.playerNameInput.value);
@@ -861,6 +876,7 @@ export class UiOverlay {
     this.refreshHomeAvatar();
     this.clearJoinNote();
     this.show(this.startScreen);
+    this.callbacks.onHome();
   }
 
   // A holding screen, deliberately NOT the start screen, whose create and join actions could fork a second game
@@ -945,8 +961,8 @@ export class UiOverlay {
             button.addEventListener("click", () => this.seatBot(button));
           }
           offered = true;
-          button.textContent = "Add a bot";
-          button.setAttribute("aria-label", `Add a bot ${SEAT_PLACES[seat.view]}`);
+          button.textContent = "Fill seat";
+          button.setAttribute("aria-label", `Fill the seat ${SEAT_PLACES[seat.view]}`);
           button.classList.remove("hidden");
           button.disabled = false;
           if (seat.seat === undefined) delete button.dataset.seat;
@@ -972,7 +988,17 @@ export class UiOverlay {
         const label = document.createElement("span");
         label.className = "seat-label";
         label.textContent = tags.join(" · ");
-        item.append(identity, label);
+        item.append(identity);
+        if (tags.length > 0) item.append(label);
+        if (model.isHost && seat.seat !== undefined && (seat.view === 1 || seat.view === 3)) {
+          const partner = document.createElement("button");
+          partner.type = "button";
+          partner.className = "partner-button";
+          partner.textContent = "Make partner";
+          partner.setAttribute("aria-label", `Make ${profile.displayName} your partner`);
+          partner.addEventListener("click", () => this.callbacks.onPartner(member));
+          item.append(partner);
+        }
         // host can remove anyone but themselves
         if (model.isHost && member !== selfEmail) {
           const kick = document.createElement("button");
@@ -1010,7 +1036,7 @@ export class UiOverlay {
     fitNames(this.seatList);
     // the button pressed went with the old list
     if (wasInList) {
-      const next = this.seatList.querySelector<HTMLElement>("button:not(.kick-button):not(:disabled)");
+      const next = this.seatList.querySelector<HTMLElement>("button:not(.kick-button, .partner-button):not(:disabled)");
       (next ?? (full && model.isHost ? this.startGameButton : this.lobbyTitle)).focus({ preventScroll: true });
     }
   }

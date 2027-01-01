@@ -23,6 +23,14 @@ cd android
 ./gradlew installDebug -Psynth.abis=x86_64   # an x86_64 emulator
 ```
 
+A phone with the Play Store's app refuses a debug build over it. This installs one beside it, called **28 Test**, on a
+server on this computer. It works while the phone is connected to adb:
+
+```sh
+adb reverse tcp:8095 tcp:8095
+./gradlew installDebug -Psynth.testServer=ws://127.0.0.1:8095/test
+```
+
 The table alone, on desktop (needs `glslc`):
 
 ```sh
@@ -63,6 +71,10 @@ and, a little lower, the vote on a player who left. Only our own played card lie
 
 ## Testing
 
+`app/scripts/test-android-players.mjs` checks inviting people the same way: Invite list and a tap on somebody there, invites both
+ways, an invite left while the app is in the background, changing partners, and a start with bots. At four screen sizes it
+measures that no seat, card, button or shelf lies over another. It clears the app's data on that device.
+
 `app/scripts/test-android-match.mjs` plays a whole match between the app and a browser through a real
 server, with real taps, including a dropped socket and a trip to the background. With `SCENARIO=online`
 the two meet through Play online instead and play as partners. At the end it gives the phone's screen six sizes, some
@@ -101,6 +113,24 @@ To test either way:
 Set them back to 0 afterwards. The emulator images for Android 13 and older can't run the table on either
 path: their GPU claims Vulkan 1.3 without its features, so the check sends them to the browser. Use Android
 14 or later. `logcat -s apsis` shows which path a run took, on the `GPU path:` line.
+
+## Who is online, and invites
+
+`core/Players.kt` decides what shows, as `app/src/ui/PlayersScreen.ts` does on the web, and `ui/HomePlayers.kt` draws it.
+The app has no players screen as the website does. **Invite list** on the start screen slides a shelf of people up from
+the bottom, and **Invite** there asks one to a seat at the table drawn above it. The shelf takes its room from the menu
+and never lies over it (`WithInviteShelf`). A tick
+and "Sent" show on whoever has been asked, and the seat stays empty until they come. The start screen stays up while that table fills (`PlayersView.open`), and the table is closed
+again if nobody comes. A table opened with Play with friends has the same button and shelf on its own screen.
+The app is "here" while it is on screen (`GameController.looking`).
+
+An invite that comes while the app is closed is a notification (`InvitePush.kt`), carried by Firebase. That needs
+`android/app/google-services.json`, which only the Firebase project's owner can get (`docs/deployment.md`). Without the
+file the app builds and runs, without notifications. Android's question comes once, when the player first invites
+somebody or goes home from their first match; after that the switches are in Android's settings: one for invites and
+one for reminders (`reminders.rkt` on the server). A tapped reminder opens the invite list (`--es kind reminder`). To see what a tapped notification does,
+without Firebase:
+`adb shell am start -n com.respawnfi.twentyeight/dev.synth.app.GameActivity --es kind invite --es table "NAME"`.
 
 ## Diagnostics
 

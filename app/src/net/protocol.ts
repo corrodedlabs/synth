@@ -263,11 +263,127 @@ export type ServerEvent =
       readonly secondsLeft: number; // until bots fill the empty seats
     }
   | { readonly _tag: "SearchCancelled" }
+  | PlayerEvent
   | { readonly _tag: "ServerError"; readonly message: string }
   | { readonly _tag: "Disconnected" }
   // a frame that couldn't be read or shown as it arrived (raised by the socket, like Disconnected)
   | { readonly _tag: "Broken"; readonly error: unknown }
   | { readonly _tag: "Ignored"; readonly raw: string };
+
+// Who is here, and invites. Players go by a public id in these, never by their email.
+export type PlayerStatus = "available" | "at-table" | "searching" | "in-match" | "away";
+const PLAYER_STATUSES: readonly PlayerStatus[] = ["available", "at-table", "searching", "in-match", "away"];
+
+export interface PlayerEntry {
+  readonly id: string;
+  readonly name: string;
+  readonly status: PlayerStatus;
+  readonly ago: number; // seconds since they were here; 0 for someone who is
+  readonly together: boolean; // we have played a match with them
+  readonly invited: boolean; // an invite of ours from the last day is waiting for them
+}
+
+export type WaitingInvite = Pick<PlayerEntry, "id" | "name" | "status" | "ago">;
+
+export type PlayerEvent =
+  | { readonly _tag: "PlayersOnline"; readonly count: number } // the others we can see
+  | {
+      readonly _tag: "Players";
+      readonly you: { readonly id: string; readonly name: string | null; readonly listed: boolean } | null;
+      readonly players: readonly PlayerEntry[];
+    }
+  | { readonly _tag: "Listed"; readonly listed: boolean }
+  // what became of our invite-player or leave-invite: sent, left, or why not
+  | { readonly _tag: "InviteResult"; readonly to: string; readonly result: string }
+  // and later: accepted, declined, no-answer or closed
+  | { readonly _tag: "InviteAnswer"; readonly id: string; readonly answer: string }
+  | {
+      readonly _tag: "Invited";
+      readonly invite: number;
+      readonly id: string; // who asks
+      readonly name: string;
+      readonly table: string;
+      readonly seated: number;
+      readonly target: number;
+      readonly seconds: number; // how long it stands
+    }
+  | { readonly _tag: "InviteOver"; readonly invite: number }
+  | { readonly _tag: "LeftInvites"; readonly invites: readonly WaitingInvite[] }
+  | { readonly _tag: "PlayerBlocked"; readonly id: string };
+
+const PLAYER_EVENTS: ReadonlySet<string> = new Set<PlayerEvent["_tag"]>([
+  "PlayersOnline", "Players", "Listed", "InviteResult", "InviteAnswer", "Invited", "InviteOver", "LeftInvites", "PlayerBlocked",
+]);
+
+export function isPlayerEvent(event: ServerEvent): event is PlayerEvent {
+  return PLAYER_EVENTS.has(event._tag);
+}
+
+function waitingInvite(expr: SExpr): WaitingInvite[] {
+  const id = assocValue(expr, "id");
+  const name = assocValue(expr, "name");
+  const status = assocValue(expr, "status");
+  const ago = assocValue(expr, "ago");
+  if (typeof id !== "string" || typeof name !== "string") return [];
+  const known = PLAYER_STATUSES.find((one) => status !== undefined && isSym(status, one)) ?? "away";
+  return [{ id, name, status: known, ago: typeof ago === "number" ? ago : 0 }];
+}
+
+function decodePlayerEvent(head: string, rest: readonly SExpr[]): PlayerEvent | null {
+  const [first, second] = rest;
+  const field = (name: string) => (first === undefined ? undefined : assocValue(first, name));
+  switch (head) {
+    case "players-online":
+      return typeof first === "number" ? { _tag: "PlayersOnline", count: first } : null;
+    case "players": {
+      const you = field("you");
+      const players = field("players");
+      if (!Array.isArray(players)) return null;
+      const id = you === undefined ? undefined : assocValue(you, "id");
+      const name = you === undefined ? undefined : assocValue(you, "name");
+      return {
+        _tag: "Players",
+        you: typeof id !== "string" || you === undefined ? null : {
+          id,
+          name: typeof name === "string" ? name : null,
+          listed: assocValue(you, "listed") === true,
+        },
+        players: players.flatMap((entry) =>
+          waitingInvite(entry).map((player) => ({
+            ...player,
+            together: assocValue(entry, "together") === true,
+            invited: assocValue(entry, "invited") === true,
+          }))
+        ),
+      };
+    }
+    case "listed":
+      return typeof first === "boolean" ? { _tag: "Listed", listed: first } : null;
+    case "invite-result":
+      return typeof first === "string" && second instanceof Sym
+        ? { _tag: "InviteResult", to: first, result: second.name } : null;
+    case "invite-answer":
+      return typeof first === "string" && second instanceof Sym
+        ? { _tag: "InviteAnswer", id: first, answer: second.name } : null;
+    case "invited": {
+      const [invite, id, name, table, seated, target, seconds] =
+        ["invite", "id", "name", "table", "seated", "target", "seconds"].map(field);
+      if (
+        typeof invite !== "number" || typeof id !== "string" || typeof name !== "string" || typeof table !== "string" ||
+        typeof seated !== "number" || typeof target !== "number" || typeof seconds !== "number"
+      ) return null;
+      return { _tag: "Invited", invite, id, name, table, seated, target, seconds };
+    }
+    case "invite-over":
+      return typeof first === "number" ? { _tag: "InviteOver", invite: first } : null;
+    case "left-invites":
+      return Array.isArray(first) ? { _tag: "LeftInvites", invites: first.flatMap(waitingInvite) } : null;
+    case "player-blocked":
+      return typeof first === "string" ? { _tag: "PlayerBlocked", id: first } : null;
+    default:
+      return null;
+  }
+}
 
 function memberName(expr: SExpr): string {
   if (typeof expr === "string") return expr;
@@ -302,6 +418,8 @@ export function decodeServerExpr(expr: SExpr, trimmed = writeSExpr(expr)): Serve
   }
 
   const [head, ...rest] = expr;
+  const aboutPlayers = decodePlayerEvent((head as Sym).name, rest);
+  if (aboutPlayers) return aboutPlayers;
   switch ((head as Sym).name) {
     case "session-replaced":
       return { _tag: "SessionReplaced" };
@@ -836,7 +954,20 @@ function decodeStandings(body: SExpr | undefined): StandingsData | null {
 
 // --- client commands ---
 
+// about players; none says who sends it: the server goes by the connection
+export type PlayerCommand =
+  // here: the page is being looked at. It also puts us in the list, and asks for invites left for us
+  | { readonly _tag: "WatchPlayers"; readonly here: boolean }
+  | { readonly _tag: "GetPlayers" }
+  | { readonly _tag: "ListMe"; readonly listed: boolean }
+  | { readonly _tag: "InvitePlayer"; readonly to: string }
+  | { readonly _tag: "DeclineInvite"; readonly invite: number }
+  | { readonly _tag: "LeaveInvite"; readonly to: string }
+  | { readonly _tag: "SeenLeftInvite"; readonly from: string }
+  | { readonly _tag: "BlockPlayer"; readonly id: string };
+
 export type ClientCommand =
+  | PlayerCommand
   | { readonly _tag: "ClientHello"; readonly platform: "web"; readonly version: number }
   | { readonly _tag: "SetName"; readonly name: string }
   | { readonly _tag: "ConnectUser"; readonly email: string; readonly picUrl: string; readonly key: string }
@@ -854,6 +985,7 @@ export type ClientCommand =
       readonly hostEmail: string;
       readonly targetEmail: string;
     }
+  | { readonly _tag: "MakePartner"; readonly roomName: string; readonly hostEmail: string; readonly targetEmail: string }
   | { readonly _tag: "GetActiveRooms" }
   | { readonly _tag: "RoomStatus"; readonly roomName: string }
   | { readonly _tag: "Ping" }
@@ -880,6 +1012,22 @@ export type ClientCommand =
 
 export function encodeCommand(command: ClientCommand): string {
   switch (command._tag) {
+    case "WatchPlayers":
+      return writeSExpr([sym("watch-players"), command.here]);
+    case "GetPlayers":
+      return writeSExpr([sym("get-players")]);
+    case "ListMe":
+      return writeSExpr([sym("list-me"), command.listed]);
+    case "InvitePlayer":
+      return writeSExpr([sym("invite-player"), command.to]);
+    case "DeclineInvite":
+      return writeSExpr([sym("decline-invite"), command.invite]);
+    case "LeaveInvite":
+      return writeSExpr([sym("leave-invite"), command.to]);
+    case "SeenLeftInvite":
+      return writeSExpr([sym("seen-left-invite"), command.from]);
+    case "BlockPlayer":
+      return writeSExpr([sym("block-player"), command.id]);
     case "ClientHello":
       return writeSExpr([sym("client-hello"), command.platform, command.version]);
     case "SetName":
@@ -899,6 +1047,8 @@ export function encodeCommand(command: ClientCommand): string {
         command.hostEmail,
         command.targetEmail,
       ]);
+    case "MakePartner":
+      return writeSExpr([sym("make-partner"), command.roomName, command.hostEmail, command.targetEmail]);
     case "GetActiveRooms":
       return writeSExpr([sym("get-active-rooms")]);
     case "RoomStatus":

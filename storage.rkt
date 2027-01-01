@@ -34,6 +34,29 @@
          record-session!
          record-match-outcome!
          ops-metrics-json
+         ;; the players list
+         player-seen!
+         list-player!
+         player-card
+         player-behind
+         players-for
+         online-counts
+         block-player!
+         leave-invite!
+         block-id!
+         left-invites
+         forget-left-invite!
+         save-push-token!
+         forget-push-token!
+         take-push-tokens!
+         count-invite!
+         invite-counts
+         ;; reminders
+         take-reminders!
+         reminder-results
+         forget-old-reminders!
+         setting
+         set-setting!
          ;; for tests
          recent-reports
          recent-searches
@@ -41,6 +64,7 @@
 
 (require db)
 (require (only-in file/sha1 bytes->hex-string))
+(require racket/random)
 (require json)
 (require racket/async-channel)
 (require racket/date)
@@ -257,6 +281,55 @@
       humans INTEGER NOT NULL DEFAULT 1)"
    "CREATE INDEX IF NOT EXISTS idx_standings_events_at
       ON standings_events (at)"
+   ;; Who may be shown in the players list, from the first time their app asks for
+   ;; it. public_id is what others know them by: a player id is never sent out.
+   "CREATE TABLE IF NOT EXISTS directory (
+      player_id TEXT PRIMARY KEY,
+      public_id TEXT NOT NULL UNIQUE,
+      listed INTEGER NOT NULL DEFAULT 1,
+      seen_at INTEGER NOT NULL)"
+   "CREATE TABLE IF NOT EXISTS played_together (
+      player_id TEXT NOT NULL,
+      other_id TEXT NOT NULL,
+      PRIMARY KEY (player_id, other_id)) WITHOUT ROWID"
+   "CREATE TABLE IF NOT EXISTS blocks (
+      player_id TEXT NOT NULL,
+      blocked_id TEXT NOT NULL,
+      PRIMARY KEY (player_id, blocked_id)) WITHOUT ROWID"
+   ;; an invite that waits for someone who is away: one from each player to each
+   "CREATE TABLE IF NOT EXISTS left_invites (
+      from_id TEXT NOT NULL,
+      to_id TEXT NOT NULL,
+      at INTEGER NOT NULL,
+      seen INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (from_id, to_id)) WITHOUT ROWID"
+   ;; where a player's phone takes notifications. utc_offset: minutes, for the
+   ;; quiet hours; day and sent: how many invites it has had today; invites and
+   ;; reminders: which of the two it takes
+   "CREATE TABLE IF NOT EXISTS push_tokens (
+      token TEXT PRIMARY KEY,
+      player_id TEXT NOT NULL,
+      utc_offset INTEGER NOT NULL,
+      day INTEGER NOT NULL DEFAULT 0,
+      sent INTEGER NOT NULL DEFAULT 0,
+      invites INTEGER NOT NULL DEFAULT 1,
+      reminders INTEGER NOT NULL DEFAULT 0)"
+   ;; who was sent which reminder. back: they were here within a day of it
+   "CREATE TABLE IF NOT EXISTS reminders (
+      player_id TEXT NOT NULL,
+      what TEXT NOT NULL,
+      at INTEGER NOT NULL,
+      back INTEGER NOT NULL DEFAULT 0)"
+   "CREATE INDEX IF NOT EXISTS idx_reminders_player ON reminders (player_id, at)"
+   "CREATE TABLE IF NOT EXISTS settings (
+      name TEXT PRIMARY KEY,
+      value TEXT NOT NULL)"
+   ;; how many invites were sent, accepted and so on, linked to no one
+   "CREATE TABLE IF NOT EXISTS invites_daily (
+      day TEXT NOT NULL,
+      what TEXT NOT NULL,
+      n INTEGER NOT NULL,
+      PRIMARY KEY (day, what)) WITHOUT ROWID"
    ;; anonymous abandonment log: no email, name, player id, or table name
    "CREATE TABLE IF NOT EXISTS match_abandonments (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -602,7 +675,338 @@
                              (player_id, name, at, kind, won, points, humans)
                              VALUES ($1, $2, $3, 'match', $4, $5, $6)"
                             id name now won pts human-count))))
-           humans)))))))
+           humans)
+          (for* ((one humans) (other humans) #:unless (equal? (car one) (car other)))
+            (query-exec c "INSERT OR IGNORE INTO played_together VALUES ($1, $2)"
+                        (car one) (car other)))))))))
+
+;; ---------------------------------------------------------------------
+;; the players list. Everything here goes by player id (email->player-id), but
+;; what is sent to an app holds only public ids. Nobody is in the list before
+;; their own app has asked for it, without a name, or after they hide.
+;;
+;; The queries say ?1 and not $1: SQLite counts $1, $2 in the order they appear,
+;; whatever their numbers.
+
+(define +listed-days+ 3)       ; away this long: not shown any more, so "2 days ago" is the oldest
+(define +players-shown+ 60)
+(define +invite-days+ 7)       ; an invite waits this long
+(define +invites-a-day+ 10)    ; that one player may leave
+(define +pushes-a-day+ 3)      ; that one phone gets
+(define +phones+ 5)            ; that one player may have
+(define +quiet-from+ 23)       ; no notifications from this hour
+(define +quiet-until+ 8)       ; to this one, where the player is
+
+(define (new-public-id) (string-append "p" (bytes->hex-string (crypto-random-bytes 8))))
+
+;; they are here now
+(define (player-seen! id #:at [now (current-seconds)])
+  (post! (λ (c)
+           (query-exec c "INSERT INTO directory (player_id, public_id, seen_at) VALUES (?1, ?2, ?3)
+                          ON CONFLICT(player_id) DO UPDATE SET seen_at = MAX(seen_at, ?3)"
+                       id (new-public-id) now)
+           (query-exec c "UPDATE reminders SET back = 1 WHERE player_id = ?1 AND at <= ?2 AND at > ?3"
+                       id now (- now 86400)))))
+
+;; shown to others and open to invites, or neither
+(define (list-player! id listed?)
+  (post! (λ (c)
+           (query-exec c "UPDATE directory SET listed = ?2 WHERE player_id = ?1" id (if listed? 1 0)))))
+
+;; a name as others see it, or #f for someone who has none
+(define (listed-name name chosen)
+  (and (string? name) (not (unnamed-player? name)) (shown-name name (eqv? chosen 1))))
+
+;; (list public-id name-or-#f listed?), or #f for someone who isn't in it
+(define (player-card id)
+  (ask #f (λ (c)
+            (match (query-maybe-row
+                    c "SELECT d.public_id, n.name, n.chosen, d.listed FROM directory d
+                       LEFT JOIN player_names n ON n.player_id = d.player_id WHERE d.player_id = ?1" id)
+              ((vector public name chosen listed) (list public (listed-name name chosen) (= listed 1)))
+              (_ #f)))))
+
+;; the id behind a public id, when this viewer may invite them: listed, and
+;; neither has blocked the other
+(define (player-behind public-id viewer)
+  (ask #f (λ (c)
+            (query-maybe-value
+             c "SELECT d.player_id FROM directory d
+                WHERE d.public_id = ?1 AND d.listed = 1 AND d.player_id <> ?2
+                  AND NOT EXISTS (SELECT 1 FROM blocks b
+                                  WHERE (b.player_id = ?2 AND b.blocked_id = d.player_id)
+                                     OR (b.player_id = d.player_id AND b.blocked_id = ?2))"
+             public-id viewer))))
+
+;; Everyone this viewer may see, as (id . fields): the ones who are here first,
+;; then those who were here last. here: id -> status, for whoever is connected.
+(define (players-for viewer here #:at [now (current-seconds)])
+  (define rows
+    (ask '()
+         (λ (c)
+           (query-rows
+            c "SELECT d.player_id, d.public_id, n.name, n.chosen, d.seen_at,
+                      EXISTS (SELECT 1 FROM played_together t
+                              WHERE t.player_id = ?1 AND t.other_id = d.player_id),
+                      EXISTS (SELECT 1 FROM left_invites i
+                              WHERE i.from_id = ?1 AND i.to_id = d.player_id AND i.at > ?3)
+               FROM directory d JOIN player_names n ON n.player_id = d.player_id
+               WHERE d.listed = 1 AND d.player_id <> ?1 AND d.seen_at > ?2
+                 AND NOT EXISTS (SELECT 1 FROM blocks b
+                                 WHERE (b.player_id = ?1 AND b.blocked_id = d.player_id)
+                                    OR (b.player_id = d.player_id AND b.blocked_id = ?1))
+               ORDER BY d.seen_at DESC"
+            viewer (- now (* +listed-days+ 86400)) (- now 86400)))))
+  (define shown
+    (for*/list ((row rows)
+                (name (in-value (listed-name (vector-ref row 2) (vector-ref row 3))))
+                #:when name)
+      (define id (vector-ref row 0))
+      (define status (hash-ref here id 'away))
+      (cons id
+            `((id . ,(vector-ref row 1))
+              (name . ,name)
+              (status . ,status)
+              (ago . ,(if (eq? status 'away) (max 0 (- now (vector-ref row 4))) 0))
+              (together . ,(= 1 (vector-ref row 5)))
+              (invited . ,(= 1 (vector-ref row 6)))))))
+  (define (rank entry)
+    (case (cdr (assq 'status (cdr entry))) ((available) 0) ((away) 2) (else 1)))
+  (define sorted (sort shown < #:key rank))
+  (take sorted (min +players-shown+ (length sorted))))
+
+;; viewer id -> how many of the people here they may see
+(define (online-counts viewers here-ids)
+  (define-values (shown blocks)
+    (match (ask #f (λ (c)
+                     (cons (query-rows c "SELECT d.player_id, n.name, n.chosen FROM directory d
+                                          JOIN player_names n ON n.player_id = d.player_id
+                                          WHERE d.listed = 1")
+                           (query-rows c "SELECT player_id, blocked_id FROM blocks"))))
+      ((cons people blocks)
+       (values (for/set ((row people) #:when (listed-name (vector-ref row 1) (vector-ref row 2)))
+                 (vector-ref row 0))
+               (for*/set ((row blocks)
+                          (pair (list (cons (vector-ref row 0) (vector-ref row 1))
+                                      (cons (vector-ref row 1) (vector-ref row 0)))))
+                 pair)))
+      (_ (values (set) (set)))))
+  (for/hash ((viewer viewers))
+    (values viewer
+            (for/sum ((id here-ids))
+              (if (and (set-member? shown id)
+                       (not (equal? id viewer))
+                       (not (set-member? blocks (cons viewer id))))
+                  1 0)))))
+
+;; neither sees or can invite the other from now on, and what they left is gone
+(define (block-player! id public-id)
+  (post! (λ (c)
+           (define blocked
+             (query-maybe-value c "SELECT player_id FROM directory WHERE public_id = ?1" public-id))
+           (when blocked (block! c id blocked)))))
+
+;; the same for someone whose player id we know, as at a table
+(define (block-id! id blocked) (post! (λ (c) (block! c id blocked))))
+
+(define (block! c id blocked)
+  (unless (equal? blocked id)
+    (query-exec c "INSERT OR IGNORE INTO blocks VALUES (?1, ?2)" id blocked)
+    (query-exec c "DELETE FROM left_invites
+                   WHERE (from_id = ?1 AND to_id = ?2) OR (from_id = ?2 AND to_id = ?1)"
+                id blocked)))
+
+;; 'left; 'already when one from the last day is still waiting or was seen;
+;; 'too-many when this player has left enough today; #f when storage is off
+(define (leave-invite! from to #:at [now (current-seconds)])
+  (define yesterday (- now 86400))
+  (ask #f (λ (c)
+            (query-exec c "DELETE FROM left_invites WHERE at < ?1" (- now (* +invite-days+ 86400)))
+            (cond
+              ((query-maybe-value c "SELECT 1 FROM left_invites
+                                     WHERE from_id = ?1 AND to_id = ?2 AND at > ?3"
+                                  from to yesterday)
+               'already)
+              ((>= (query-value c "SELECT COUNT(*) FROM left_invites WHERE from_id = ?1 AND at > ?2"
+                                from yesterday)
+                   +invites-a-day+)
+               'too-many)
+              (else
+               (query-exec c "INSERT OR REPLACE INTO left_invites (from_id, to_id, at)
+                              VALUES (?1, ?2, ?3)"
+                           from to now)
+               'left)))))
+
+;; the ones waiting for this player that they haven't seen, newest first
+(define (left-invites id here #:at [now (current-seconds)])
+  (define rows
+    (ask '()
+         (λ (c)
+           (query-rows c "SELECT i.from_id, d.public_id, n.name, n.chosen, i.at
+                          FROM left_invites i
+                          JOIN directory d ON d.player_id = i.from_id AND d.listed = 1
+                          JOIN player_names n ON n.player_id = i.from_id
+                          WHERE i.to_id = ?1 AND i.seen = 0 AND i.at > ?2
+                          ORDER BY i.at DESC LIMIT 20"
+                       id (- now (* +invite-days+ 86400))))))
+  (for*/list ((row rows)
+              (name (in-value (listed-name (vector-ref row 2) (vector-ref row 3))))
+              #:when name)
+    `((id . ,(vector-ref row 1))
+      (name . ,name)
+      (status . ,(hash-ref here (vector-ref row 0) 'away))
+      (ago . ,(max 0 (- now (vector-ref row 4)))))))
+
+;; it has been shown. The row stays a while, so that nobody can be asked again by
+;; the same player the same day.
+(define (forget-left-invite! id from-public-id)
+  (post! (λ (c)
+           (query-exec c "UPDATE left_invites SET seen = 1 WHERE to_id = ?1 AND from_id =
+                            (SELECT player_id FROM directory WHERE public_id = ?2)"
+                       id from-public-id))))
+
+;; a phone belongs to whoever played on it last
+(define (save-push-token! id token utc-offset #:invites? [invites? #t] #:reminders? [reminders? #f])
+  (post! (λ (c)
+           (query-exec c "INSERT INTO push_tokens (token, player_id, utc_offset, invites, reminders)
+                          VALUES (?1, ?2, ?3, ?4, ?5)
+                          ON CONFLICT(token) DO UPDATE
+                          SET player_id = ?2, utc_offset = ?3, invites = ?4, reminders = ?5"
+                       token id utc-offset (if invites? 1 0) (if reminders? 1 0))
+           (query-exec c "DELETE FROM push_tokens WHERE player_id = ?1 AND rowid NOT IN
+                            (SELECT rowid FROM push_tokens WHERE player_id = ?1
+                             ORDER BY rowid DESC LIMIT ?2)"
+                       id +phones+))))
+
+;; id: only when it is theirs; #f: whoever's it is
+(define (forget-push-token! token [id #f])
+  (post! (λ (c)
+           (if id
+               (query-exec c "DELETE FROM push_tokens WHERE token = ?1 AND player_id = ?2" token id)
+               (query-exec c "DELETE FROM push_tokens WHERE token = ?1" token)))))
+
+;; the phones that may be sent a notification for this player now, and counts it:
+;; not at night where they are, and only a few a day
+(define (take-push-tokens! id #:at [now (current-seconds)])
+  (ask '()
+       (λ (c)
+         (for*/list ((row (query-rows c "SELECT token, utc_offset, day, sent FROM push_tokens
+                                         WHERE player_id = ?1 AND invites = 1" id))
+                     (local (in-value (+ now (* 60 (vector-ref row 1)))))
+                     (day (in-value (quotient local 86400)))
+                     (hour (in-value (quotient (remainder local 86400) 3600)))
+                     (sent (in-value (if (= day (vector-ref row 2)) (vector-ref row 3) 0)))
+                     #:when (and (<= +quiet-until+ hour) (< hour +quiet-from+)
+                                 (< sent +pushes-a-day+)))
+           (query-exec c "UPDATE push_tokens SET day = ?2, sent = ?3 WHERE token = ?1"
+                       (vector-ref row 0) day (add1 sent))
+           (vector-ref row 0)))))
+
+;; --- reminders (reminders.rkt) ---
+
+(define +reminders-from+ 10)     ; the hours they may come, where the player is
+(define +reminders-until+ 21)
+(define +unanswered+ 3)          ; after so many that didn't bring them back, none
+
+(define (local-time now offset) (+ now (* 60 offset)))
+(define (local-hour now offset) (quotient (remainder (local-time now offset) 86400) 3600))
+(define (weekday now offset) (modulo (+ 4 (quotient (local-time now offset) 86400)) 7)) ; 0: Sunday
+
+;; the last time it became Friday 18:00 there
+(define (weekend-began now offset)
+  (define friday (+ (* 86400 (- (quotient (local-time now offset) 86400) (modulo (- (weekday now offset) 5) 7)))
+                    (* 18 3600)))
+  (- (if (> friday (local-time now offset)) (- friday (* 7 86400)) friday)
+     (* 60 offset)))
+
+;; is someone who last played at that time (0: never) in the group?
+(define (in-group? group played now offset)
+  (define (within? days) (> played (- now (* days 86400))))
+  (case group
+    ((all) #t)
+    ((active-7) (within? 7))
+    ((lapsed-7-30) (and (within? 30) (not (within? 7))))
+    ((not-this-weekend) (and (within? 30) (< played (weekend-began now offset))))
+    ;; the same when Sunday evening has just begun for them: for the one that goes by itself
+    ((sunday-evening) (and (= 0 (weekday now offset)) (= 18 (local-hour now offset))
+                           (in-group? 'not-this-weekend played now offset)))
+    (else #f)))
+
+;; Who in the group gets a reminder now: (values phones counts). phones: their
+;; tokens. counts: reason -> players, where 'send is those who get it and the
+;; rest are held back. take?: note that they get it, in the same step, so that
+;; nobody gets it twice whatever happens next. here: ids of who is in the game.
+;; group: a symbol above, or a player's name, who gets it whatever the limits.
+(define (take-reminders! group what here #:take? [take? #f] #:at [now (current-seconds)])
+  (define (days n) (- now (* n 86400)))
+  (define found
+    (ask '()
+         (λ (c)
+           (define rows
+             (query-rows
+              c "SELECT t.player_id, t.token, t.utc_offset,
+                        COALESCE((SELECT MAX(at) FROM standings_events e WHERE e.player_id = t.player_id), 0),
+                        (SELECT COUNT(*) FROM reminders r WHERE r.player_id = t.player_id AND r.at > ?1),
+                        (SELECT COUNT(*) FROM reminders r WHERE r.player_id = t.player_id AND r.at > ?2),
+                        (SELECT COUNT(*) FROM reminders r WHERE r.player_id = t.player_id AND r.at > COALESCE(d.seen_at, 0)),
+                        COALESCE(n.name, '')
+                 FROM push_tokens t
+                 LEFT JOIN directory d ON d.player_id = t.player_id
+                 LEFT JOIN player_names n ON n.player_id = t.player_id
+                 WHERE t.reminders = 1"
+              (days 3) (days 7)))
+           (define sorted
+             (for/list ((row rows)
+                        #:when (if (string? group)
+                                   (string=? group (vector-ref row 7))
+                                   (in-group? group (vector-ref row 3) now (vector-ref row 2))))
+               (match-define (vector id token offset _ in-3 in-7 unanswered _) row)
+               (list id token
+                     (cond
+                       ((string? group) 'send)
+                       ((member id here) 'here)
+                       ((not (<= +reminders-from+ (local-hour now offset) (sub1 +reminders-until+))) 'night)
+                       ((or (> in-3 0) (> in-7 1)) 'recent)
+                       ((>= unanswered +unanswered+) 'unanswered)
+                       (else 'send)))))
+           (when take?
+             (for ((id (remove-duplicates (for/list ((entry sorted) #:when (eq? 'send (third entry))) (first entry)))))
+               (query-exec c "INSERT INTO reminders (player_id, what, at) VALUES (?1, ?2, ?3)" id what now)))
+           sorted)))
+  (define counts
+    (for/fold ((counts (hasheq))) ((entry (remove-duplicates found #:key first)))
+      (hash-update counts (third entry) add1 0)))
+  (values (for/list ((entry found) #:when (eq? 'send (third entry))) (second entry))
+          counts))
+
+;; kept for 30 days, as the privacy policy says
+(define (forget-old-reminders! #:at [now (current-seconds)])
+  (post! (λ (c) (query-exec c "DELETE FROM reminders WHERE at < ?1" (- now (* 30 86400))))))
+
+;; the last 30 days, newest first: (list day what sent back)
+(define (reminder-results)
+  (map vector->list
+       (ask '() (λ (c) (query-rows c "SELECT date(at, 'unixepoch'), what, COUNT(*), SUM(back) FROM reminders
+                                      GROUP BY 1, 2 ORDER BY 1 DESC, 2")))))
+
+(define (setting name fallback)
+  (ask fallback (λ (c) (query-maybe-value c "SELECT value FROM settings WHERE name = ?1" name))))
+(define (set-setting! name value)
+  (post! (λ (c) (query-exec c "INSERT INTO settings VALUES (?1, ?2)
+                               ON CONFLICT(name) DO UPDATE SET value = ?2" name value))))
+
+;; what: sent, accepted, declined, left, pushed
+(define (count-invite! what)
+  (post! (λ (c)
+           (query-exec c "INSERT INTO invites_daily VALUES (date('now'), ?1, 1)
+                          ON CONFLICT(day, what) DO UPDATE SET n = n + 1"
+                       (format "~a" what)))))
+
+;; today's, as what -> how many
+(define (invite-counts)
+  (for/hash ((row (ask '() (λ (c) (query-rows c "SELECT what, n FROM invites_daily
+                                                 WHERE day = date('now')")))))
+    (values (string->symbol (vector-ref row 0)) (vector-ref row 1))))
 
 ;; Legacy ((name played won) ...) for older apps (v0.1-v0.4): excludes
 ;; players without a name and 0-win entries.
@@ -1347,6 +1751,147 @@
                     (list (list now "android" 'online 2 1 2 'bidding 'pause-expired 21600)
                           (list (- now 5) "web" 'private 6 2 3 'between-hands 'disconnect-timeout 420)
                           (list (- now 10) "android" 'online 2 1 1 'playing 'leave 95)))))
+
+  (test-case "the players list: who is in it, in what order, and what it tells"
+    (define now (current-seconds))
+    (define (public id) (first (player-card id)))
+    (define (names viewer here)
+      (map (λ (entry) (cdr (assq 'name (cdr entry)))) (players-for viewer here)))
+    (for ((id '("dira" "dirb" "dirc" "dird" "dire")) (name '("Ann" "Ben" "Cat" "Dan" "Eve")) (ago (list 0 60 30 90 (+ 60 (* 3 86400)))))
+      (save-player-name! id name)
+      (player-seen! id #:at (- now ago)))
+    (player-seen! "dirx") ; has no name
+    (save-player-name! "diry" "Yan") ; never opened the list
+    (check-equal? (names "dira" (hash "dird" 'available "dirb" 'in-match)) '("Dan" "Ben" "Cat"))
+    (define seen (cdr (assoc "dirc" (players-for "dira" (hash) #:at now))))
+    (check-equal? (cdr (assq 'status seen)) 'away)
+    (check-equal? (cdr (assq 'ago seen)) 30)
+    (check-false (string-contains? (format "~s" (map cdr (players-for "dira" (hash)))) "dir") "no player ids")
+    (check-equal? (online-counts '("dira" "dirb") '("dira" "dirb" "dirx" "diry")) (hash "dira" 1 "dirb" 1))
+    (check-equal? (player-behind (public "dirb") "dira") "dirb")
+    (check-false (player-behind (public "dirb") "dirb") "not yourself")
+    (check-false (player-behind "pnobody" "dira"))
+    ;; hidden, and back
+    (list-player! "dirb" #f)
+    (check-equal? (names "dira" (hash)) '("Cat" "Dan"))
+    (check-false (player-behind (public "dirb") "dira"))
+    (player-seen! "dirb") ; being here doesn't undo it
+    (check-equal? (names "dira" (hash)) '("Cat" "Dan"))
+    (list-player! "dirb" #t)
+    (check-equal? (names "dira" (hash)) '("Ben" "Cat" "Dan"))
+    ;; a match makes them acquaintances, bots aside
+    (record-match! "t" now 2 'evens 2 0 '("ann-dira@game.local" "ben-dirb@game.local" "bot-1" "bot-2"))
+    (check-true (cdr (assq 'together (cdr (assoc "dirb" (players-for "dira" (hash)))))))
+    (check-false (cdr (assq 'together (cdr (assoc "dirc" (players-for "dira" (hash)))))))
+    ;; blocked: gone for both
+    (check-equal? (leave-invite! "dirc" "dira") 'left)
+    (block-player! "dira" (public "dirc"))
+    (check-equal? (names "dira" (hash)) '("Ben" "Dan"))
+    (check-false (member "Ann" (names "dirc" (hash))))
+    (check-false (player-behind (public "dira") "dirc"))
+    (check-equal? (left-invites "dira" (hash)) '())
+    (check-equal? (online-counts '("dirc") '("dira" "dirb")) (hash "dirc" 1)))
+
+  (test-case "invites that wait: one a day to each, a few a day in all, a week at most"
+    (define now (current-seconds))
+    (define old (- now (* 8 86400)))
+    (check-equal? (leave-invite! "dirb" "dira" #:at old) 'left)
+    (check-equal? (left-invites "dira" (hash)) '() "too old")
+    (check-equal? (leave-invite! "dirb" "dira" #:at (- now 7200)) 'left)
+    (check-equal? (leave-invite! "dirb" "dira") 'already)
+    (match (left-invites "dira" (hash "dirb" 'available) #:at now)
+      ((list invite)
+       (check-equal? (cdr (assq 'name invite)) "Ben")
+       (check-equal? (cdr (assq 'ago invite)) 7200)
+       (check-equal? (cdr (assq 'status invite)) 'available)))
+    (forget-left-invite! "dira" (first (player-card "dirb")))
+    (check-equal? (left-invites "dira" (hash)) '())
+    (check-equal? (leave-invite! "dirb" "dira") 'already "seen, but still today's")
+    (check-equal? (for/list ((n 10)) (leave-invite! "dirb" (format "many~a" n)))
+                  (append (make-list 9 'left) '(too-many))))
+
+  (test-case "reminders: who is in each group, and who is left alone"
+    ;; 1 January 2027 was a Friday
+    (define friday 1798761600) ; 00:00 UTC
+    (define (at day hour) (+ friday (* 86400 day) (* 3600 hour)))
+    (define sunday (at 2 18))
+    (define (phones group now #:here (here '()) #:take? (take? #f))
+      (define-values (tokens counts) (take-reminders! group "test" here #:take? take? #:at now))
+      (values (sort tokens string<?) counts))
+    (define (tokens group now #:here (here '()) #:take? (take? #f))
+      (let-values (((t _) (phones group now #:here here #:take? take?))) t))
+    (define (played! id time)
+      (record-hand! 0 #t (list (format "~a-~a@game.local" id id) "bot-1" "bot-2" "bot-3") #:at time))
+    (played! "remfri" (at 0 17))  ; just before the weekend
+    (played! "remsat" (at 1 12))
+    (played! "remold" (at -20 12))
+    (for ((id '("remfri" "remsat" "remold" "remnew" "remoff")))
+      (player-seen! id #:at (at -20 12))
+      (save-push-token! id id 0 #:reminders? (not (equal? id "remoff"))))
+    (check-equal? (tokens 'all sunday) '("remfri" "remnew" "remold" "remsat"))
+    (check-equal? (tokens 'active-7 sunday) '("remfri" "remsat"))
+    (check-equal? (tokens 'lapsed-7-30 sunday) '("remold"))
+    (check-equal? (tokens 'not-this-weekend sunday) '("remfri" "remold"))
+    (check-equal? (tokens 'sunday-evening sunday) '("remfri" "remold"))
+    (check-equal? (tokens 'sunday-evening (sub1 sunday)) '())
+    (check-equal? (tokens 'sunday-evening (at 3 18)) '() "Monday")
+    (check-equal? (tokens 'nobody-knows sunday) '())
+    ;; where they are: 18:00 there is 12:30 UTC
+    (for ((id '("remfri" "remold"))) (save-push-token! id id 330 #:reminders? #t))
+    (check-equal? (tokens 'sunday-evening (+ (at 2 12) 1800)) '("remold") "17:00 on Friday was their weekend")
+    (for ((id '("remfri" "remold"))) (save-push-token! id id 0 #:reminders? #t))
+    ;; the hours, and who is here
+    (define-values (_ at-night) (phones 'all (at 2 21)))
+    (check-equal? at-night (hasheq 'night 4))
+    (check-equal? (tokens 'all (at 2 9)) '())
+    (check-equal? (tokens 'all sunday #:here '("remfri")) '("remnew" "remold" "remsat"))
+    ;; counting takes nothing; taking does, for three days
+    (check-equal? (tokens 'sunday-evening sunday #:take? #t) '("remfri" "remold"))
+    (define-values (rest counts) (phones 'all (+ sunday 600)))
+    (check-equal? rest '("remnew" "remsat"))
+    (check-equal? counts (hasheq 'send 2 'recent 2))
+    (check-equal? (tokens 'lapsed-7-30 (at 5 17) #:take? #t) '())
+    (check-equal? (tokens 'lapsed-7-30 (at 5 19) #:take? #t) '("remold"))
+    (check-equal? (tokens 'lapsed-7-30 (at 8 20)) '("remfri" "remsat") "two in a week is the most")
+    (check-equal? (tokens 'lapsed-7-30 (at 9 20) #:take? #t) '("remfri" "remold" "remsat"))
+    (define-values (none tired) (phones 'lapsed-7-30 (at 9 20 )))
+    (check-equal? tired (hasheq 'recent 3))
+    (define-values (nobody too-many) (phones 'all (at 20 12)))
+    (check-equal? (hash-ref too-many 'unanswered) 1 "three that didn't bring them back")
+    (player-seen! "remold" #:at (at 9 21))
+    (define-values (back again) (phones 'all (at 20 12)))
+    (check-false (hash-ref again 'unanswered #f))
+    (check-equal? (apply + (map fourth (reminder-results))) 1 "who came back within a day")
+    (forget-old-reminders! #:at (at 33 0))
+    (check-equal? (map third (reminder-results)) '(3 1) "30 days")
+    ;; by name, whatever the limits
+    (save-player-name! "remsat" "Testy")
+    (check-equal? (tokens "Testy" (at 2 23)) '("remsat"))
+    (check-equal? (setting "x" "off") "off")
+    (set-setting! "x" "on")
+    (check-equal? (setting "x" "off") "on")
+    (check-equal? (take-push-tokens! "remfri" #:at sunday) '("remfri") "invites have their own count")
+    (save-push-token! "remfri" "remfri" 0 #:invites? #f #:reminders? #t)
+    (check-equal? (take-push-tokens! "remfri" #:at sunday) '())
+    (for ((id '("remfri" "remsat" "remold" "remnew" "remoff"))) (forget-push-token! id)))
+
+  (test-case "phones: the last player's, a few notifications a day, none at night"
+    (define noon (* 86400 20000)) ; midnight UTC, and noon at +12:00
+    (save-push-token! "dira" "phone-1" 720)
+    (save-push-token! "dirb" "phone-1" 720)
+    (check-equal? (take-push-tokens! "dira" #:at (+ noon 1)) '())
+    (check-equal? (for/list ((n 4)) (take-push-tokens! "dirb" #:at (+ noon n)))
+                  '(("phone-1") ("phone-1") ("phone-1") ()))
+    (check-equal? (take-push-tokens! "dirb" #:at (+ noon 86400)) '("phone-1") "a new day")
+    (check-equal? (take-push-tokens! "dirb" #:at (+ noon (* 11 3600))) '() "23:00")
+    (check-equal? (take-push-tokens! "dirb" #:at (+ noon 86400 (* 19 3600))) '() "07:00")
+    (forget-push-token! "phone-1" "dira")
+    (check-equal? (take-push-tokens! "dirb" #:at (+ noon (* 2 86400))) '("phone-1") "not theirs to remove")
+    (forget-push-token! "phone-1")
+    (check-equal? (take-push-tokens! "dirb" #:at (+ noon (* 3 86400))) '())
+    (count-invite! 'sent)
+    (count-invite! 'sent)
+    (check-equal? (hash-ref (invite-counts) 'sent) 2))
 
   (test-case "an asker who goes before the answer doesn't stop the jobs after it"
     (let ((asker (thread (λ () (ask #f (λ (_) (sleep 0.2) 'too-late))))))

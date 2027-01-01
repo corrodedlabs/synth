@@ -59,6 +59,7 @@ for (const button of earlyTaps) button.click();
 // survived, instead of showing a frozen table until the next heartbeat.
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') gameState.wake();
+  gameState.looking(document.visibilityState === 'visible');
 });
 window.addEventListener('online', () => gameState.wake());
 window.addEventListener('pagehide', releasePlaying);
