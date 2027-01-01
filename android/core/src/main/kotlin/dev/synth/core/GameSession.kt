@@ -435,7 +435,12 @@ class GameSession(
     // Background warm-up on the start screen: connects quietly and fetches standings without
     // showing errors or leaving IDLE if offline.
     fun warmStandings(playerName: String, window: StandingsWindow = StandingsWindow.WEEK) {
-        if (live || inRoom || searching || reconnecting != null) return
+        if (inRoom || searching || reconnecting != null) return
+        if (live) {
+            // They may have typed their name since this connection was made, and without one nobody sees them.
+            if (isRealName(playerName)) rename(playerName)
+            return
+        }
         startSession(playerName, SessionIntent.STANDINGS, standingsWindow = window, silent = true)
     }
 

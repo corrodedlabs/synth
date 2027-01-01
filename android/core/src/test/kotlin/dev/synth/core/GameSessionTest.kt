@@ -645,6 +645,20 @@ class GameSessionTest {
     }
 
     @Test
+    fun `a name typed after connecting reaches the server before they play`() = runTest {
+        val h = harness()
+        h.session.warmStandings("")
+        settle()
+        h.socket.receive("user-connected")
+        settle()
+        h.session.warmStandings("Asha")
+        h.session.warmStandings("Asha")
+        settle()
+        assertEquals(1, h.connections)
+        assertEquals(listOf("(set-name \"Asha\")"), h.socket.sent.filter { it.startsWith("(set-name \"Asha") })
+    }
+
+    @Test
     fun `standings tap does not lose a play-online tap while connecting`() = runTest {
         val gate = CompletableDeferred<Unit>()
         val h = harness()

@@ -85,6 +85,8 @@ data class EmoteNote(val seat: Int, val glyph: String, val key: Long)
 data class TrumpReveal(val suit: Suit, val shownBy: String)
 data class TrickWin(val seat: Int, val key: Long)
 
+private const val NAME_SETTLES_MS = 1_500L
+
 /**
  * Owns the session and the model, as GameState.ts does on the web: every action updates the model, then
  * the Compose screens (through state) and the native table (through commands). The server decides
@@ -255,6 +257,7 @@ class GameController(context: Context) : SessionCallbacks {
     fun updatePlayerName(name: String) {
         savedPlayerName = name.trim()
         saveName(name)
+        watchIn(NAME_SETTLES_MS) // once they stop typing, the others see who is here
     }
     val isActingHost: Boolean get() = actingHostEmail(uiModel.members) == session.email
     val canExpose: Boolean get() = canExposeTrump(uiModel)

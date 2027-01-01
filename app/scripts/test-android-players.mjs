@@ -120,6 +120,7 @@ const shows = (selector, text, timeout = 15_000) =>
 
 try {
   adb("shell", "pm", "clear", APP);
+  await sleep(3_000); // for a moment after that Android closes the app again
   launch();
   // a busy emulator can lose a letter, and one that has just started all of them
   let me = "";
@@ -154,6 +155,12 @@ try {
   await tap("invite-list");
   const person = await find((n) => n.text.includes("Invite Dev, Online"));
   input("tap", `${person.x}`, `${person.y}`);
+  // A build with google-services.json asks about notifications at the first invite.
+  const allow = await find((n) => n.id === "com.android.permissioncontroller:id/permission_allow_button", 5_000);
+  if (allow) {
+    adb("shell", "input", "tap", `${allow.x}`, `${allow.y}`); // Android's own question, not the app's
+    console.log("the phone asked about notifications, and may send them");
+  }
   check("a tap marks them as asked", await says("Dev, Online, invite sent"));
   check("and nobody sits at the table yet", nodes().filter((n) => n.text.trim() === "Empty seat").length === 3);
   apart("while they are asked");
