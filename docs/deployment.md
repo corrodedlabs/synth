@@ -116,7 +116,7 @@ Notes:
   503 with the reason when it can't. fly.io asks it every minute (`[checks]` in
   `fly.toml`): `fly checks list -a <app>`.
 - **A frozen server is started again by itself**, after about 3 to 4 minutes. `keep-running.sh` starts the server and
-  asks `/health` every 30 seconds. Five times in a row without an answer, or without a table, and it logs what the
+  asks `/health` every 30 seconds. A new server has 3 minutes for its first answer; after that, five times in a row without one, or without a table, and it logs what the
   server was doing and replaces it. Matches come back as after a deploy. To see whether it happened, and the evidence:
   `fly logs -a <app> --no-tail | grep keep-running`. That shows recent logs only. By hand:
   `fly machine restart <machine id> -a <app>`.

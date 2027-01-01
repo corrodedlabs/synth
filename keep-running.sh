@@ -15,6 +15,7 @@
 # dash can't read a name with a dash in it, so these are set in underscores.
 every=${CHECK_SECONDS:-30}
 allowed=${CHECK_FAILURES:-5}
+starting=${CHECK_START:-180} # seconds a new server has for its first good answer; before that, silence is no failure
 patience=${CHECK_PATIENCE:-10} # seconds for one answer; /health itself gives up after 5
 url=${CHECK_URL:-http://127.0.0.1:8080/health}
 
@@ -44,14 +45,16 @@ evidence() {
 watch() {
   trap - INT TERM
   failures=0
+  ready_by=$(($(date +%s) + starting)) # 0 once it has answered
   while sleep "$every"; do
     answer=$(curl -s --max-time "$patience" "$url")
     case "$?:$answer" in
-      0:ok) failures=0; continue ;;
+      0:ok) failures=0; ready_by=0; continue ;;
       0:"making a table takes too long" | [1-9]*) ;;
       # it answers, and a new start wouldn't help: the database, or matches on their way back
       *) say "health: $answer"; failures=0; continue ;;
     esac
+    [ "$(date +%s)" -ge "$ready_by" ] || continue
     failures=$((failures + 1))
     say "no good answer, $failures of $allowed: ${answer:-nothing}"
     [ "$failures" -ge "$allowed" ] || continue
