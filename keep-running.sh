@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash
 # Runs the game server, and starts it again when it has frozen: still running,
 # and answering nobody. That happened on 1 January 2027, for two hours. It can't
 # be noticed from inside, where the same fault may hold up whoever looks.
@@ -10,9 +10,12 @@
 # A server that ends by itself is left to fly.io: this ends too, with the same
 # exit code, and the machine starts again.
 #
-#   sh keep-running.sh racket server.rkt --port 8080
+#   bash keep-running.sh racket server.rkt --port 8080
 #
-# dash can't read a name with a dash in it, so these are set in underscores.
+# Only with bash: Debian's sh is dash, which drops every setting with a dash in
+# its name, and the server would never hear of GAME-DB. Neither can read such a
+# name, so the script's own are set in underscores.
+[ -n "$BASH_VERSION" ] || { echo "keep-running: run this with bash, not sh" >&2; exit 1; }
 every=${CHECK_SECONDS:-30}
 allowed=${CHECK_FAILURES:-5}
 starting=${CHECK_START:-180} # seconds a new server has for its first good answer; before that, silence is no failure

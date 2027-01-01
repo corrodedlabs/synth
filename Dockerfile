@@ -23,5 +23,5 @@ RUN raco make server.rkt
 
 EXPOSE 8080
 
-# it starts the server again when that has frozen
-CMD ["sh", "keep-running.sh", "racket", "server.rkt", "--port", "8080"]
+# it starts the server again when that has frozen. Not with sh, which would drop GAME-DB
+CMD ["bash", "keep-running.sh", "racket", "server.rkt", "--port", "8080"]
