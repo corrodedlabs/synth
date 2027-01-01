@@ -393,8 +393,7 @@ class GameController(context: Context) : SessionCallbacks {
             session.rename(name)
         }
         if (player.status == PlayerStatus.AWAY) players.leaveInvite(player.id) else players.invite(player)
-        // Once, when invites first matter to them. After that Android's own settings have the switch.
-        if (inviteNotices == InviteNotices.OFF && !store.noticesAsked) askForNotices?.invoke()
+        askAboutNotices()
     }
 
     fun shareTable() { click(); players.share() }
@@ -402,6 +401,14 @@ class GameController(context: Context) : SessionCallbacks {
 
     /** Whether Android has put its question already: past that only its settings can say yes. */
     var noticesAsked: Boolean by store::noticesAsked
+
+    /** Once, at the first invite or back home from the first match. After that Android's own settings have the switch. */
+    private fun askAboutNotices() {
+        if (inviteNotices == InviteNotices.OFF && !store.noticesAsked) askForNotices?.invoke()
+    }
+
+    /** A tapped reminder brought them here: the start screen opens the invite list, and sets this back. */
+    var showPeople by mutableStateOf(false)
 
     fun noticesChanged() {
         inviteNotices = push.state
@@ -629,7 +636,14 @@ class GameController(context: Context) : SessionCallbacks {
         session.playHere(playerName, place)
     }
     fun sendEmote(id: String) { session.sendEmote(id) }
-    fun goHome() { click(); statusText = ""; session.goHome(); watchIn(WATCH_SOON_MS) }
+    fun goHome() {
+        click()
+        val played = current.phase == GamePhase.FINISHED
+        statusText = ""
+        session.goHome()
+        watchIn(WATCH_SOON_MS)
+        if (played) askAboutNotices()
+    }
     fun playAgain() {
         click()
         statusText = ""

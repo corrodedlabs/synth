@@ -13,6 +13,9 @@ primary_region = "sin"
 
 [env]
   GAME-DB = "/data/game.db"
+  # Where notify.sh sends reminders from. Never list it under a service: it has
+  # no password, and only fly's private network reaches it.
+  REMINDERS-PORT = "8081"
 
 [mounts]
   source = "data"

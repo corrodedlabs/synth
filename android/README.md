@@ -127,7 +127,8 @@ The app is "here" while it is on screen (`GameController.looking`).
 An invite that comes while the app is closed is a notification (`InvitePush.kt`), carried by Firebase. That needs
 `android/app/google-services.json`, which only the Firebase project's owner can get (`docs/deployment.md`). Without the
 file the app builds and runs, without notifications. Android's question comes once, when the player first invites
-somebody; after that the switch is in Android's settings. To see what a tapped notification does,
+somebody or goes home from their first match; after that the switches are in Android's settings: one for invites and
+one for reminders (`reminders.rkt` on the server). A tapped reminder opens the invite list (`--es kind reminder`). To see what a tapped notification does,
 without Firebase:
 `adb shell am start -n com.respawnfi.twentyeight/dev.synth.app.GameActivity --es kind invite --es table "NAME"`.
 

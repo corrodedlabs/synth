@@ -2730,6 +2730,7 @@
 (require "./names.rkt")
 (require "./storage.rkt")
 (require "./push.rkt")
+(require (only-in "./reminders.rkt" start-reminders!))
 
 (define (find-member room email)
   (match room
@@ -3585,8 +3586,9 @@
      (presence-changed!)
      `(player-blocked ,whom))
     ;; minutes ahead of UTC, for the hours when nothing is sent
-    ((list 'push-token (? push-token? token) (? exact-integer? offset))
-     (save-push-token! id token (max -840 (min 840 offset)))
+    ;; and which kinds the phone takes: invites, reminders
+    ((list 'push-token (? push-token? token) (? exact-integer? offset) (? boolean? invites?) (? boolean? reminders?))
+     (save-push-token! id token (max -840 (min 840 offset)) #:invites? invites? #:reminders? reminders?)
      '(done))
     ((list 'forget-push-token (? push-token? token)) (forget-push-token! token id) '(done))
     (_ '(error invalid-message))))
@@ -4120,6 +4122,8 @@
   ;; auto-rejoin within the grace window)
   (storage-start! (or (getenv "GAME-DB") "game.db"))
   (define stop-service (start-and-restore!))
+  (start-reminders! (string->number (or (getenv "REMINDERS-PORT") ""))
+                    (λ () (map email->player-id (get-connected-users-email))))
   (printf "Server running. Hit enter to stop service.\n")
   (let ((line (read-line)))
     ;; under a container/supervisor there is no stdin: serve forever

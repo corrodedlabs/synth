@@ -20,6 +20,8 @@
 
 (provide push-on?
          push!
+         remind!
+         drop-reminders!
          ;; for tests
          set-post!
          sign-in-text)
@@ -121,24 +123,41 @@
 (define *sender* #f)
 (define sender-lock (make-semaphore 1))
 
-(struct job (token title body data gone))
+(struct job (token title body data gone reminder?))
+
+;; reminders go to many at once, so they wait here, and every invite goes first
+(define later (make-async-channel))
 
 ;; Returns at once. data: symbol -> string, for the app that opens. gone: called
 ;; when the phone doesn't take notifications from this app any more.
 (define (push! token title body #:data (data (hasheq)) #:gone (gone void))
   (when (push-on?)
-    (call-with-semaphore
-     sender-lock
-     (λ ()
-       (unless (and *sender* (thread-running? *sender*))
-         (set! *sender* (parameterize ((current-custodian home)) (thread send-all))))))
+    (start-sender!)
     ;; an async channel that is full would make its sender wait
-    (unless (sync/timeout 0 (async-channel-put-evt waiting (job token title body data gone)))
+    (unless (sync/timeout 0 (async-channel-put-evt waiting (job token title body data gone #f)))
       (displayln "too many notifications waiting: one dropped"))
     (void)))
 
+;; The same for a reminder (reminders.rkt), which waits its turn.
+(define (remind! token title body #:gone (gone void))
+  (when (push-on?)
+    (start-sender!)
+    (async-channel-put later (job token title body (hasheq 'kind "reminder") gone #t))))
+
+;; those that haven't gone yet never will; how many
+(define (drop-reminders!)
+  (let loop ((n 0))
+    (if (async-channel-try-get later) (loop (add1 n)) n)))
+
+(define (start-sender!)
+  (call-with-semaphore
+   sender-lock
+   (λ ()
+     (unless (and *sender* (thread-running? *sender*))
+       (set! *sender* (parameterize ((current-custodian home)) (thread send-all)))))))
+
 (define (send-all)
-  (define next (async-channel-get waiting))
+  (define next (or (async-channel-try-get waiting) (sync waiting later)))
   ;; never what was in it, nor whose it was
   (define (problem text) (displayln (format "notification not sent: ~a" text)))
   (define sending
@@ -162,9 +181,14 @@
                        (hasheq 'token (job-token next)
                                'notification (hasheq 'title (job-title next) 'body (job-body next))
                                'data (job-data next)
-                               'android (hasheq 'priority "HIGH"
-                                                'ttl "21600s" ; six hours: later it's no use
-                                                'notification (hasheq 'channel_id "invites")))))))
+                               ;; the channels are the app's (InvitePush.kt). Later than the ttl it's no use
+                               'android (if (job-reminder? next)
+                                            (hasheq 'priority "NORMAL"
+                                                    'ttl "7200s"
+                                                    'notification (hasheq 'channel_id "reminders"))
+                                            (hasheq 'priority "HIGH"
+                                                    'ttl "21600s"
+                                                    'notification (hasheq 'channel_id "invites"))))))))
     (cond
       ((= status 200) (void))
       ;; the app was removed, or the token replaced

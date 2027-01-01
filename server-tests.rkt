@@ -929,7 +929,7 @@
                        (values 200 #"{}")))))
        ;; the hour there is noon, whatever it is here
        (define hour (quotient (remainder (current-seconds) 86400) 3600))
-       (check-equal? (ask ben `(push-token "bens-phone" ,(* 60 (- 12 hour))) (tagged 'done)) '(done))
+       (check-equal? (ask ben `(push-token "bens-phone" ,(* 60 (- 12 hour)) #t #f) (tagged 'done)) '(done))
        (ws-close! ben)
        (check-equal? (count-of ann 1) '(players-online 1))
        (check-equal? (status ann "Ben") 'away)

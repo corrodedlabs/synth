@@ -159,7 +159,11 @@ Off until both halves are in place. Only the project's owner can do these:
 5. Before the release goes out, update the Play Console's Data safety form: other players see the name and activity, and
    a device ID (the token) goes to the game's server and Google for the app's own working.
 
-To switch them off for everyone, unset the secret. Problems show in the server's log as `notification not sent: …`,
+**Reminders** to many players at once go through `./notify.sh`, which explains itself. It reaches the server over fly's
+private network (`fly proxy`), on the port in `REMINDERS-PORT`. That port has no password, so never list it as a service
+in `fly.toml`. The Sunday one is off until `./notify.sh --weekend on`.
+
+To switch all notifications off for everyone, unset the secret. Problems show in the server's log as `notification not sent: …`,
 never with whose it was.
 
 ### Link previews

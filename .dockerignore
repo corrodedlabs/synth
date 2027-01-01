@@ -6,5 +6,6 @@
 !listener.rkt
 !names.rkt
 !push.rkt
+!reminders.rkt
 !storage.rkt
 !rows.sh

@@ -862,7 +862,7 @@ sealed interface PlayerCommand : ClientCommand {
     data class SeenLeftInvite(val from: String) : PlayerCommand
     data class BlockPlayer(val id: String) : PlayerCommand
     /** Where this phone's notifications go, and its clock's distance from UTC, so none comes at night. */
-    data class PushToken(val token: String, val utcOffsetMinutes: Int) : PlayerCommand
+    data class PushToken(val token: String, val utcOffsetMinutes: Int, val invites: Boolean, val reminders: Boolean) : PlayerCommand
     data class ForgetPushToken(val token: String) : PlayerCommand
 }
 
@@ -923,6 +923,6 @@ fun encodeCommand(command: ClientCommand): String = when (command) {
     is PlayerCommand.DeclineInvite -> message("decline-invite", SNum(command.invite))
     is PlayerCommand.SeenLeftInvite -> message("seen-left-invite", SStr(command.from))
     is PlayerCommand.BlockPlayer -> message("block-player", SStr(command.id))
-    is PlayerCommand.PushToken -> message("push-token", SStr(command.token), SNum(command.utcOffsetMinutes))
+    is PlayerCommand.PushToken -> message("push-token", SStr(command.token), SNum(command.utcOffsetMinutes), SBool(command.invites), SBool(command.reminders))
     is PlayerCommand.ForgetPushToken -> message("forget-push-token", SStr(command.token))
 }

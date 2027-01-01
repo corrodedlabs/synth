@@ -278,7 +278,7 @@ Every message is one s-expression in a WebSocket text frame. `dispatch` checks w
 | `(invite-player "<id>")`, `(leave-invite "<id>")` | `(invite-result "<id>" <word>)`: `sent` or `left`, else why not: `already`, `too-many`, `wait`, `away`, `busy`, `full`, `no-table`, `no-name`, `hidden`, `gone` |
 | `(decline-invite <n>)`, `(seen-left-invite "<id>")` | `(done)` |
 | `(block-player "<id>")` | `(player-blocked "<id>")` |
-| `(push-token "<token>" <minutes from UTC>)`, `(forget-push-token "<token>")` | `(done)` |
+| `(push-token "<token>" <minutes from UTC> <invites?> <reminders?>)`, `(forget-push-token "<token>")` | `(done)` |
 | `(ping)` | `pong` |
 | anything else | `invalid-request` |
 

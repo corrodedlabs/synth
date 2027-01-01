@@ -313,6 +313,12 @@ private fun StartScreen(
     var chosen by remember { mutableStateOf<String?>(null) }
     val canInvite = invite == null && !friends && (!seated || controller.uiModel.members.size < 4)
     val shelf = inviting && canInvite
+    LaunchedEffect(controller.showPeople) {
+        if (controller.showPeople) {
+            inviting = !controller.isUnnamed // nobody can be invited without a name
+            controller.showPeople = false
+        }
+    }
     if (seated && !shelf && controller.uiModel.members.size < 2) ClosesOnBack { controller.leaveTable() }
     val news = inviteNews(controller)
 

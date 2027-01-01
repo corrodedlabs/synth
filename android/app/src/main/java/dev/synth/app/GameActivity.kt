@@ -301,9 +301,16 @@ class GameActivity : SDLActivity(), LifecycleOwner, SavedStateRegistryOwner {
         }
     }
 
-    /** A tapped invite notification brings what push.rkt sent with it. Without a table, the invite's card says the rest. */
+    /** A tapped notification brings what push.rkt sent with it. A reminder shows who is here. An invite without a table
+     * has a card that says the rest. */
     private fun openedByNotice(intent: Intent?) {
-        if (intent?.getStringExtra("kind") != "invite") return
+        val kind = intent?.getStringExtra("kind") ?: return
+        if (kind == "reminder") {
+            intent.removeExtra("kind")
+            if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) controller.showPeople = true
+            return
+        }
+        if (kind != "invite") return
         val table = intent.getStringExtra("table")?.takeIf { it.isNotBlank() } ?: return
         // Once only: Android brings the same intent along with a rebuilt screen, or from the recent apps.
         intent.removeExtra("table")

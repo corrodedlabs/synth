@@ -48,6 +48,8 @@ jobs:
         run: raco test names.rkt
       - name: Notification sender unit tests
         run: raco test push.rkt
+      - name: Reminders
+        run: raco test reminders.rkt
       - name: Storage unit tests
         run: raco test storage.rkt
       # rows.sh runs on it, here as on fly.io
