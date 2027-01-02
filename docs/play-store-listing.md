@@ -235,16 +235,16 @@ Have a native speaker review before publishing.
 
 ## Visual Assets & Store Listing Experiments
 
-All Play Store art lives in `android/icon/store/`. `app/scripts/bake-store.mjs` bakes the screenshots and the feature
-graphic; the icons are drawn elsewhere. It needs no server:
+Each version's art has its own folder, `android/icon/store/<version>/`, and older art stays where it was. Two scripts
+in `app/` make it: `shoot-store.mjs` takes the screenshots from the Android app (its header says what it needs), and
+`bake-store.mjs` frames them and draws the feature graphic. Set `VERSION` in the second for a new release. The icons are
+drawn elsewhere.
 
 ```sh
 cd app
-node scripts/bake-store.mjs <raw screenshots dir>                  # en screenshots + feature graphic
-node scripts/bake-store.mjs --lang=hi <raw screenshots dir>        # android/icon/store/hi-IN/screenshot-1..5.png
-node scripts/bake-store.mjs --lang=ml <raw screenshots dir>        # android/icon/store/ml-IN/screenshot-1..5.png
-node scripts/bake-store.mjs --icons-only                           # only the feature graphic
-node scripts/bake-store.mjs --tablet <tablet screenshots dir>      # 7-inch & 10-inch landscape tablet screenshots
+node scripts/shoot-store.mjs <phone dir> <url>                 # TABLET=1 for the tablet ones
+node scripts/bake-store.mjs [--lang=hi|ml] <phone dir>         # without --lang: English, and the feature graphic
+node scripts/bake-store.mjs [--lang=hi|ml] --tablet <tablet dir>
 ```
 
 ### App Icon Store Listing Experiment
@@ -257,15 +257,14 @@ Store presence → Store listing experiments, 7–14 days, target 90% confidence
   bold ivory `28` seal)
 
 ### Screenshots, in listing order (parchment, with a teal phone frame)
-Upload `android/icon/store/screenshot-1.png` … `screenshot-5.png` for `en-US` / `en-IN` / `en-GB`, and the matching
-localized sets from `android/icon/store/hi-IN/` and `android/icon/store/ml-IN/`:
+Upload `android/icon/store/0.9/screenshot-1.png` … `screenshot-5.png` for `en-US` / `en-IN` / `en-GB`, and the sets in
+its `hi-IN/` and `ml-IN/` for those languages. `tablet-7in-*` and `tablet-10in-*` go in the tablet boxes:
 
-1. `screenshot-1.png` — **Play 28 Online** (`NO ADS · NO SIGNUP`, full 8-card hand mid-trick with revealed trump)
-2. `screenshot-2.png` — **Play With Friends** (`WHATSAPP INVITE`, private table lobby with share link & bots)
-3. `screenshot-3.png` — **Bid 16 to 28** (`CLASSIC AUCTION`, real Android bidding grid). Shows the bid panel from before
-   0.8: take it again in every language, phone and tablet
-4. `screenshot-4.png` — **Hide the Trump** (`HIDDEN THURUPPU`, secret 4-suit trump picker)
-5. `screenshot-5.png` — **Instant 28 Tables** (`HAND-DRAWN CARDS`, start screen with online & friends entry)
+1. **Play 28 Online**: the middle of a hand
+2. **See Who's Online**: the invite list
+3. **Play With Friends**: three friends at the table, the partner opposite
+4. **Bid 16 to 28**: the bid panel
+5. **Hide the Trump**: choosing trump
 
 ### Promo Video
 Upload a tight 20–30 s gameplay clip (cards shuffling, dealing 4-at-a-time, trump reveal — action in the first 3

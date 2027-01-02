@@ -1,4 +1,4 @@
-// Bakes the Google Play listing art into android/icon/store/:
+// Bakes the Google Play listing art into android/icon/store/<version>/, from what shoot-store.mjs took:
 //   - five high-contrast phone screenshots (screenshot-1.png … screenshot-5.png, 1080 × 1920)
 //   - localized Hindi/Malayalam phone screenshots into hi-IN/ and ml-IN/ with --lang=hi or --lang=ml
 //   - the feature graphic (feature-graphic-1024x500.png, 1024 × 500)
@@ -32,7 +32,9 @@ for (const a of rawArgs) {
   else args.push(a);
 }
 
-const defaultOut = join(here, "..", "..", "android", "icon", "store");
+// A folder for each version, so that the art of earlier ones stays.
+const VERSION = "0.9";
+const defaultOut = join(here, "..", "..", "android", "icon", "store", VERSION);
 let shotsDir;
 let outDir;
 let url;
@@ -50,25 +52,25 @@ if (iconsOnly) {
 // [screenshot file, badge (optional), headline, subline], in high-conversion listing order.
 const COPY = {
   en: [
-    ["trick.png", "NO ADS · NO SIGNUP", "Play 28 Online", "Full 8-card tricks · Real rules · Free"],
-    ["lobby.png", "WHATSAPP INVITE", "Play With Friends", "Share a table link · Bots fill empty seats"],
+    ["play.png", "NO ADS · NO SIGNUP", "Play 28 Online", "Full 8-card tricks · Real rules · Free"],
+    ["people.png", "INVITE LIST", "See Who's Online", "Invite players to your table with a tap"],
+    ["friends.png", "PRIVATE TABLE", "Play With Friends", "Share a WhatsApp link · Choose your partner"],
     ["bid.png", "CLASSIC AUCTION", "Bid 16 to 28", "Partner opposite you · Make your bid to score"],
     ["trump.png", "HIDDEN THURUPPU", "Hide the Trump", "Pick in secret · Reveal only when asked"],
-    ["start.png", "HAND-DRAWN CARDS", "Instant 28 Tables", "Play online, with friends or smart bots"],
   ],
   hi: [
-    ["trick.png", "बिना विज्ञापन · मुफ़्त", "28 ऑनलाइन खेलें", "असली नियम · बिना साइन-अप · तुरंत शुरू"],
-    ["lobby.png", "WHATSAPP लिंक", "दोस्तों के साथ खेलें", "टेबल लिंक भेजें · खाली सीट पर बॉट्स"],
+    ["play.png", "बिना विज्ञापन · मुफ़्त", "28 ऑनलाइन खेलें", "असली नियम · बिना साइन-अप · तुरंत शुरू"],
+    ["people.png", "खिलाड़ियों की सूची", "देखें कौन ऑनलाइन है", "एक टैप में अपनी टेबल पर बुलाएँ"],
+    ["friends.png", "निजी टेबल", "दोस्तों के साथ खेलें", "WhatsApp लिंक भेजें · अपना पार्टनर चुनें"],
     ["bid.png", "असली बोली", "16 से 28 तक बोली", "पार्टनर के साथ खेलें · बोली जीतें"],
     ["trump.png", "छुपा हुआ ट्रम्प", "ट्रम्प छुपाकर चुनें", "माँगे जाने पर ही खुलेगा ट्रम्प"],
-    ["start.png", "हाथ से बने पत्ते", "तुरंत टेबल शुरू", "ऑनलाइन, दोस्तों या स्मार्ट बॉट्स के साथ"],
   ],
   ml: [
-    ["trick.png", "പരസ്യങ്ങളില്ല · സൗജന്യം", "28 ഓൺലൈൻ കളിക്കൂ", "യഥാർത്ഥ നിയമങ്ങൾ · സൈൻ-അപ്പ് വേണ്ട"],
-    ["lobby.png", "WHATSAPP ലിങ്ക്", "കൂട്ടുകാരോടൊപ്പം", "ലിങ്ക് അയക്കൂ · ഒഴിഞ്ഞ സീറ്റിൽ ബോട്ടുകൾ"],
+    ["play.png", "പരസ്യങ്ങളില്ല · സൗജന്യം", "28 ഓൺലൈൻ കളിക്കൂ", "യഥാർത്ഥ നിയമങ്ങൾ · സൈൻ-അപ്പ് വേണ്ട"],
+    ["people.png", "കളിക്കാരുടെ പട്ടിക", "ആരൊക്കെ ഓൺലൈനിൽ?", "ഒറ്റ ടാപ്പിൽ മേശയിലേക്ക് ക്ഷണിക്കൂ"],
+    ["friends.png", "സ്വകാര്യ മേശ", "കൂട്ടുകാരോടൊപ്പം", "WhatsApp ലിങ്ക് അയക്കൂ · പങ്കാളിയെ തിരഞ്ഞെടുക്കൂ"],
     ["bid.png", "ലേലം വിളി", "16 മുതൽ 28 വരെ", "പങ്കാളിയോടൊപ്പം ലേലം നേടി ജയിക്കൂ"],
     ["trump.png", "രഹസ്യ തുറുപ്പ്", "തുറുപ്പ് ഒളിപ്പിക്കൂ", "ആവശ്യപ്പെടുമ്പോൾ മാത്രം തുറക്കും"],
-    ["start.png", "കൈകൊണ്ട് വരച്ച ചീട്ട്", "നിമിഷങ്ങൾക്കകം കളി", "ഓൺലൈൻ, കൂട്ടുകാർ അല്ലെങ്കിൽ ബോട്ടുകൾ"],
   ],
 };
 
@@ -185,7 +187,7 @@ const renderFeatureGraphic = async () => {
       <div class="chips">
         <span class="chip">Play Online</span>
         <span class="chip">WhatsApp Tables</span>
-        <span class="chip">Smart Bots</span>
+        <span class="chip">Invite Players</span>
       </div>
     </div>
   </div>
