@@ -100,8 +100,7 @@ try {
   // no larger than the frames show them: an emulator draws in software
   const [size, density] = process.env.TABLET ? ["1600x900", "200"] : ["810x1440", "315"];
   adb("shell", "settings", "put", "secure", "immersive_mode_confirmations", "confirmed");
-  // The name is typed upright: a tablet on its side closes the keyboard again at once, in 0.9 and before.
-  adb("shell", "wm", "size", size.split("x").sort((a, b) => a - b).join("x"));
+  adb("shell", "wm", "size", size);
   adb("shell", "wm", "density", density);
   adb("shell", "pm", "clear", APP);
   adb("shell", "pm", "grant", APP, "android.permission.POST_NOTIFICATIONS");
@@ -124,8 +123,7 @@ try {
   }
   // Escape puts the keyboard away. Enter would do too, but Android then shades the table, as for somebody on real keys.
   adb("shell", "input", "keyevent", "111");
-  adb("shell", "wm", "size", size);
-  await sleep(4_000);
+  await sleep(1_000);
   if (adb("shell", "dumpsys input_method").includes("mInputShown=true")) adb("shell", "input", "keyevent", "4");
   await sleep(1_500);
   await tap("invite-list");

@@ -482,9 +482,12 @@ private fun StartScreen(
             }
         }, chosen, onChosen = { chosen = it }) { window -> BoxWithConstraints(Modifier.fillMaxSize()) {
             val (maxWidth, height) = sizeNow()
-            // Two columns only on a phone that's really on its side. A keyboard also makes a portrait phone wider
-            // than it is tall, and two columns there are too narrow for the buttons.
-            if (window.width > window.height && window.height < SIDEWAYS_HEIGHT && window.width >= SIDEWAYS_WIDTH) {
+            // Two columns only on a phone that's really on its side, so the keyboard's height counts as the window's.
+            // Without it a tablet or an open foldable changes to them as the keyboard comes up, which makes the name
+            // box anew, and that closes the keyboard.
+            val keyboard = with(LocalDensity.current) { WindowInsets.ime.getBottom(this).toDp() }
+            val tall = window.height + keyboard
+            if (window.width > tall && tall < SIDEWAYS_HEIGHT && window.width >= SIDEWAYS_WIDTH) {
                 Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                     // The keyboard leaves room only for the name.
                     val beside = height >= 210.dp
@@ -501,7 +504,6 @@ private fun StartScreen(
                 }
             } else {
                 // A split screen is short. A phone with its keyboard up only looks it, and its buttons keep their size.
-                val keyboard = with(LocalDensity.current) { WindowInsets.ime.getBottom(this).toDp() }
                 val compact = height + keyboard < 600.dp
                 val inset = if (maxWidth < 340.dp) 20.dp else 44.dp
                 HomePicture(
