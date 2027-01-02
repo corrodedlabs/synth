@@ -6,6 +6,7 @@
 #                         only the game core's tests and the app's unit tests run.
 #   SYNTH_KEYSTORE_BASE64, SYNTH_KEYSTORE_PASSWORD, SYNTH_KEY_ALIAS, SYNTH_KEY_PASSWORD
 #                         sign the release bundle.
+#   GOOGLE_SERVICES_JSON  Firebase's file for the app, which notifications need. A release isn't built without it.
 name: Android
 
 on:
@@ -100,8 +101,11 @@ jobs:
           SYNTH_KEY_ALIAS: ${{ secrets.SYNTH_KEY_ALIAS }}
           SYNTH_KEY_PASSWORD: ${{ secrets.SYNTH_KEY_PASSWORD }}
           KEYSTORE_BASE64: ${{ secrets.SYNTH_KEYSTORE_BASE64 }}
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
           umask 077
+          : "${GOOGLE_SERVICES_JSON:?Set GOOGLE_SERVICES_JSON before requesting a release, or it has no notifications}"
+          printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
           : "${KEYSTORE_BASE64:?Set SYNTH_KEYSTORE_BASE64 before requesting a release}"
           : "${SYNTH_KEYSTORE_PASSWORD:?Set SYNTH_KEYSTORE_PASSWORD before requesting a release}"
           : "${SYNTH_KEY_ALIAS:?Set SYNTH_KEY_ALIAS before requesting a release}"
@@ -114,6 +118,8 @@ jobs:
           unzip -l app/build/outputs/bundle/release/app-release.aab > "$RUNNER_TEMP/bundle.txt"
           grep -q "debugsymbols/arm64-v8a/libmain.so" "$RUNNER_TEMP/bundle.txt" ||
             { echo "::error::The bundle has no native symbols"; exit 1; }
+          unzip -p app/build/outputs/bundle/release/app-release.aab base/resources.pb | grep -aq google_app_id ||
+            { echo "::error::The bundle has no Firebase settings, so no notifications"; exit 1; }
       - uses: actions/upload-artifact@v4
         if: env.HAS_APSIS == 'true' && github.event_name == 'workflow_dispatch'
         with:
