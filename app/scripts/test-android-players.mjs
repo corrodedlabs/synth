@@ -136,6 +136,19 @@ try {
   check("the start screen says somebody is online", await says("Invite list, players online"));
   check("and doesn't show who until asked", !nodes().some((n) => n.id === "invite-shelf"));
   shot("1-home");
+  for (const [name, wide] of [["a tablet on its side", "1280x720"], ["an open foldable", "841x674"], ["a phone on its side", "800x360"]]) {
+    adb("shell", "wm", "size", wide);
+    adb("shell", "wm", "density", "160");
+    await sleep(2_500);
+    await tap("name-input");
+    await sleep(2_500);
+    shot(`1-name-${wide}`);
+    check(`the keyboard stays up for the name on ${name}`, adb("shell", "dumpsys input_method").includes("mInputShown=true"));
+    input("keyevent", "4");
+    await sleep(500);
+  }
+  screenAsBefore();
+  await sleep(2_000);
   await tap("invite-list");
   check("Invite list brings up who is here", await says("Invite Rohan, Online"));
   apart("with the shelf up");
